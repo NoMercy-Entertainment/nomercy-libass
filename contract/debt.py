@@ -19,6 +19,13 @@ SCOPES = {
 
 
 def copies(root: Path, paths: list[str]) -> int:
+    # Renamed modules can leave empty source directories in existing checkouts.
+    extensions = {".ts", ".mts", ".kt", ".py", ".sh", ".swift"}
+    missing = [path for path in paths if not any(
+        file.suffix in extensions and file.is_file() for file in (root / path).rglob("*")
+    )]
+    if missing:
+        raise SystemExit(f"No sources for duplicate check in {root.name}: {', '.join(missing)}")
     tool = ROOT / "engine-web/node_modules/.bin" / ("jscpd.cmd" if os.name == "nt" else "jscpd")
     report = ROOT / "build/copies" / root.name
     (report / "jscpd-report.json").unlink(missing_ok=True)
