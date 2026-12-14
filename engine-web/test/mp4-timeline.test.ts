@@ -324,3 +324,20 @@ it.each([
 	expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140 });
 	presenter.reset();
 });
+
+it('does not anchor a live seek to an RGB callback overtaken by multiple samples', async () => {
+	const { presenter, paint, renderer, video } = countedVideo(0.14);
+	await presenter.present({ mediaTimeMs: 140, rate: 1, discontinuity: 0 }, video);
+	presenter.seek();
+	video.currentTime = 0.04;
+	const jump = { mediaTimeMs: 80, rate: 1, discontinuity: 1 };
+	const stale = presenter.present(jump, video);
+	video.frames += 2;
+	video.currentTime = 0.14;
+	expect((await stale).kind).toBe('unchanged');
+	expect(paint).toHaveBeenCalledOnce();
+	await presenter.present({ ...jump, mediaTimeMs: 140 }, video);
+	expect(renderer.render).toHaveBeenCalledTimes(2);
+	expect(renderer.render).toHaveBeenLastCalledWith({ ...jump, mediaTimeMs: 140 });
+	presenter.reset();
+});

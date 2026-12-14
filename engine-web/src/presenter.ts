@@ -337,7 +337,15 @@ export class FramePresenter {
         await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
         if (serial !== this.serial || video.seeking || video.paused)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
-        updateCount(counter());
+        const after = counter();
+        // On a live seek the first RGB callback can announce a picture
+        // more than one sample ahead. If multiple pictures passed during
+        // the wait, it cannot identify the pixels that are readable now.
+        // Leave the previous pair intact until a fresh callback can anchor.
+        if (at === undefined && last?.seeking && time.rate <= 1 &&
+            count !== undefined && after !== undefined && after - count > 1)
+          return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+        updateCount(after);
       }
     }
     let packet = video && this.capture(video, time.mediaTimeMs);
