@@ -1,0 +1,1786 @@
+{
+  "webPlayer": "b884e65c1fb78fcbf01f131710d66404f4bc11dd",
+  "os": "Windows",
+  "scope": "Local generated counters, including pauses and repeats. Screenshots sample the display. They cannot establish alignment of unsampled frames or the original movie or episodes.",
+  "criterion": "Both counters must be readable and equal on every capture. Passing the full run also requires progress and all 11 native seek completions in order. A newer currentTime assignment may cancel an unfinished request.",
+  "intervalMs": 500,
+  "requestedSeconds": [
+    20,
+    8,
+    25,
+    11,
+    45,
+    19,
+    7,
+    30,
+    20,
+    45,
+    12
+  ],
+  "sha256": {
+    "fixture.mp4": "bbad0c87475bf238d519e48d837e209802180c4a8d345c2567c8f8ac65424191",
+    "counter.ass": "a10c2440bc1c393a88b52a89390e04dc6c12236b61b0ad613656948046c3f645",
+    "1080.mp4": "be54681545a711f3cfbfdadf670a15f30dad7b95f203e0093dc3ea611113dd9a",
+    "1080.ass": "5ee987cec367a9b64c21110f6b6bb8551518b56e4a279387d98ca63e02c9a29e",
+    "1080g24.mp4": "79e51c854c323f7bf7e79dac44ecf360f1cdacc85b41fca834b4532a102373a9",
+    "1080g24-no-b.mp4": "072349ca597202ec0106e6c027e877f566247dc51a9451d72273d0b180b2b899"
+  },
+  "mismatchFields": [
+    "screenshot",
+    "recordingPTS",
+    "video",
+    "overlay",
+    "difference"
+  ],
+  "nativeVideoOnly": {
+    "baseline": {
+      "log": [
+        {
+          "position": 20,
+          "ms": 808,
+          "target": 20
+        },
+        {
+          "position": 8
+        },
+        {
+          "position": 25,
+          "ms": 377,
+          "target": 25
+        },
+        {
+          "position": 11,
+          "ms": 59,
+          "target": 11
+        },
+        {
+          "position": 45,
+          "ms": 270,
+          "target": 45
+        },
+        {
+          "position": 19
+        },
+        {
+          "position": 7
+        },
+        {
+          "position": 30
+        },
+        {
+          "position": 20
+        },
+        {
+          "position": 45,
+          "ms": 267,
+          "target": 45
+        },
+        {
+          "position": 12,
+          "ms": 142,
+          "target": 12
+        }
+      ],
+      "completed": 6,
+      "format": "BGRA"
+    },
+    "wmfbuffered": {
+      "log": [
+        {
+          "position": 20,
+          "ms": 322,
+          "target": 20
+        },
+        {
+          "position": 8,
+          "ms": 269,
+          "target": 8
+        },
+        {
+          "position": 25,
+          "ms": 156,
+          "target": 25
+        },
+        {
+          "position": 11,
+          "ms": 47,
+          "target": 11
+        },
+        {
+          "position": 45,
+          "ms": 127,
+          "target": 45
+        },
+        {
+          "position": 19,
+          "ms": 277,
+          "target": 19
+        },
+        {
+          "position": 7,
+          "ms": 238,
+          "target": 7
+        },
+        {
+          "position": 30,
+          "ms": 356,
+          "target": 30
+        },
+        {
+          "position": 20,
+          "ms": 319,
+          "target": 20
+        },
+        {
+          "position": 45,
+          "ms": 134,
+          "target": 45
+        },
+        {
+          "position": 12,
+          "ms": 75,
+          "target": 12
+        }
+      ],
+      "completed": 11,
+      "format": "BGRA"
+    },
+    "method": "Firefox 159.0 on Windows, 1080.mp4 in a plain video element, same 500 ms sequence. No subtitles, player or screenshots. baseline uses the default profile. wmfbuffered sets only media.wmf.low-latency.enabled=false."
+  },
+  "checks": {
+    "engine": "9aa7686dba61299dcd338da72bcddc2be1f414cd",
+    "series": {
+      "720": {
+        "clip": "fixture.mp4",
+        "browser": "Firefox",
+        "firefoxUserPrefs": {},
+        "totals": {
+          "matching": 972,
+          "captured": 972,
+          "started": 55,
+          "completed": 55,
+          "passed": 5
+        },
+        "runs": [
+          {
+            "id": "recheck-720-1",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 196,
+            "captured": 196,
+            "distinct": 110,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              88,
+              100,
+              49,
+              49,
+              56,
+              43,
+              46,
+              87,
+              85,
+              45,
+              85
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-720-2",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 189,
+            "captured": 189,
+            "distinct": 97,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              97,
+              104,
+              59,
+              56,
+              72,
+              84,
+              51,
+              93,
+              94,
+              48,
+              93
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-720-3",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 198,
+            "captured": 198,
+            "distinct": 97,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              93,
+              100,
+              57,
+              52,
+              60,
+              50,
+              50,
+              89,
+              104,
+              47,
+              91
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-720-4",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 195,
+            "captured": 195,
+            "distinct": 99,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              93,
+              93,
+              55,
+              50,
+              51,
+              50,
+              61,
+              92,
+              109,
+              60,
+              103
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-720-5",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 194,
+            "captured": 194,
+            "distinct": 104,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              92,
+              104,
+              51,
+              61,
+              48,
+              51,
+              50,
+              93,
+              110,
+              53,
+              92
+            ],
+            "mismatches": []
+          }
+        ]
+      },
+      "default": {
+        "clip": "1080.mp4",
+        "browser": "Firefox",
+        "firefoxUserPrefs": {},
+        "totals": {
+          "matching": 520,
+          "captured": 520,
+          "started": 33,
+          "completed": 18,
+          "passed": 0
+        },
+        "runs": [
+          {
+            "id": "recheck-default-1",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 6,
+            "matching": 172,
+            "captured": 172,
+            "distinct": 52,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              25,
+              11,
+              45,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              915,
+              420,
+              75,
+              314,
+              301,
+              168
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-default-2",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 6,
+            "matching": 174,
+            "captured": 174,
+            "distinct": 54,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              25,
+              11,
+              45,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              903,
+              403,
+              68,
+              306,
+              301,
+              175
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-default-3",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 6,
+            "matching": 174,
+            "captured": 174,
+            "distinct": 55,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              25,
+              11,
+              45,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              903,
+              420,
+              77,
+              303,
+              321,
+              155
+            ],
+            "mismatches": []
+          }
+        ]
+      },
+      "short": {
+        "clip": "1080g24.mp4",
+        "browser": "Firefox",
+        "firefoxUserPrefs": {},
+        "totals": {
+          "matching": 481,
+          "captured": 481,
+          "started": 33,
+          "completed": 33,
+          "passed": 3
+        },
+        "runs": [
+          {
+            "id": "recheck-short-1",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 160,
+            "captured": 160,
+            "distinct": 90,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              117,
+              124,
+              110,
+              109,
+              110,
+              109,
+              110,
+              106,
+              113,
+              118,
+              120
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-short-2",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 161,
+            "captured": 161,
+            "distinct": 93,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              104,
+              110,
+              147,
+              106,
+              107,
+              121,
+              131,
+              110,
+              107,
+              122,
+              109
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-short-3",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 160,
+            "captured": 160,
+            "distinct": 91,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              105,
+              121,
+              108,
+              105,
+              109,
+              112,
+              123,
+              125,
+              110,
+              112,
+              125
+            ],
+            "mismatches": []
+          }
+        ]
+      },
+      "wmf": {
+        "clip": "1080.mp4",
+        "browser": "Firefox",
+        "firefoxUserPrefs": {
+          "media.wmf.low-latency.enabled": false
+        },
+        "totals": {
+          "matching": 735,
+          "captured": 741,
+          "started": 55,
+          "completed": 55,
+          "passed": 4
+        },
+        "runs": [
+          {
+            "id": "recheck-wmf-1",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 147,
+            "captured": 147,
+            "distinct": 80,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              383,
+              316,
+              207,
+              47,
+              179,
+              389,
+              277,
+              369,
+              381,
+              154,
+              81
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-wmf-2",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 150,
+            "captured": 150,
+            "distinct": 84,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              340,
+              311,
+              194,
+              65,
+              183,
+              323,
+              283,
+              368,
+              407,
+              156,
+              82
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-wmf-3",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 141,
+            "captured": 147,
+            "distinct": 75,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              369,
+              311,
+              196,
+              52,
+              172,
+              318,
+              278,
+              373,
+              368,
+              176,
+              83
+            ],
+            "mismatches": [
+              [
+                "114",
+                "4.5600",
+                "1080",
+                "1079",
+                "-1"
+              ],
+              [
+                "115",
+                "4.6000",
+                "1082",
+                "1081",
+                "-1"
+              ],
+              [
+                "116",
+                "4.6400",
+                "1083",
+                "1082",
+                "-1"
+              ],
+              [
+                "117",
+                "4.6800",
+                "1084",
+                "1083",
+                "-1"
+              ],
+              [
+                "118",
+                "4.7200",
+                "1084",
+                "1083",
+                "-1"
+              ],
+              [
+                "119",
+                "4.7600",
+                "1086",
+                "1085",
+                "-1"
+              ]
+            ]
+          },
+          {
+            "id": "recheck-wmf-4",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 153,
+            "captured": 153,
+            "distinct": 81,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              346,
+              321,
+              184,
+              55,
+              138,
+              307,
+              305,
+              394,
+              371,
+              179,
+              83
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "recheck-wmf-5",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 144,
+            "captured": 144,
+            "distinct": 77,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              382,
+              304,
+              177,
+              46,
+              190,
+              331,
+              258,
+              406,
+              374,
+              186,
+              98
+            ],
+            "mismatches": []
+          }
+        ]
+      },
+      "chrome": {
+        "clip": "1080.mp4",
+        "browser": "Chrome",
+        "firefoxUserPrefs": {},
+        "totals": {
+          "matching": 202,
+          "captured": 202,
+          "started": 11,
+          "completed": 11,
+          "passed": 1
+        },
+        "runs": [
+          {
+            "id": "recheck-chrome-1",
+            "browser": "158.0.8127.108",
+            "started": 11,
+            "completed": 11,
+            "matching": 202,
+            "captured": 202,
+            "distinct": 116,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              293,
+              224,
+              104,
+              4,
+              98,
+              297,
+              202,
+              257,
+              272,
+              77,
+              26
+            ],
+            "mismatches": []
+          }
+        ]
+      }
+    }
+  },
+  "playerWorkflowUpdate": "98229ae4ce38cf326b77c99a82b28fde99ad1344",
+  "verified": {
+    "engine": "fca9cc85fa06cbc89b5c672d6c16c7eb6d9deac9",
+    "series": {
+      "720": {
+        "clip": "fixture.mp4",
+        "browser": "Firefox",
+        "firefoxUserPrefs": {},
+        "totals": {
+          "matching": 984,
+          "captured": 984,
+          "started": 55,
+          "completed": 55,
+          "passed": 5
+        },
+        "runs": [
+          {
+            "id": "verified-720-1",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 197,
+            "captured": 197,
+            "distinct": 102,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              94,
+              103,
+              90,
+              53,
+              51,
+              54,
+              51,
+              93,
+              99,
+              49,
+              103
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-720-2",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 197,
+            "captured": 197,
+            "distinct": 95,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              98,
+              100,
+              51,
+              57,
+              61,
+              50,
+              60,
+              128,
+              94,
+              48,
+              91
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-720-3",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 197,
+            "captured": 197,
+            "distinct": 96,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              98,
+              100,
+              51,
+              51,
+              49,
+              53,
+              52,
+              92,
+              90,
+              50,
+              93
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-720-4",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 196,
+            "captured": 196,
+            "distinct": 106,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              103,
+              96,
+              56,
+              52,
+              55,
+              60,
+              53,
+              95,
+              94,
+              55,
+              104
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-720-5",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 197,
+            "captured": 197,
+            "distinct": 102,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              90,
+              95,
+              61,
+              51,
+              50,
+              53,
+              51,
+              92,
+              99,
+              50,
+              93
+            ],
+            "mismatches": []
+          }
+        ]
+      },
+      "default": {
+        "clip": "1080.mp4",
+        "browser": "Firefox",
+        "firefoxUserPrefs": {},
+        "totals": {
+          "matching": 523,
+          "captured": 523,
+          "started": 33,
+          "completed": 18,
+          "passed": 0
+        },
+        "runs": [
+          {
+            "id": "verified-default-1",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 6,
+            "matching": 173,
+            "captured": 173,
+            "distinct": 50,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              25,
+              11,
+              45,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              903,
+              401,
+              67,
+              316,
+              302,
+              165
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-default-2",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 6,
+            "matching": 174,
+            "captured": 174,
+            "distinct": 55,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              25,
+              11,
+              45,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              922,
+              394,
+              70,
+              310,
+              303,
+              158
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-default-3",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 6,
+            "matching": 176,
+            "captured": 176,
+            "distinct": 52,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              25,
+              11,
+              45,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              908,
+              384,
+              67,
+              308,
+              314,
+              155
+            ],
+            "mismatches": []
+          }
+        ]
+      },
+      "short": {
+        "clip": "1080g24.mp4",
+        "browser": "Firefox",
+        "firefoxUserPrefs": {},
+        "totals": {
+          "matching": 470,
+          "captured": 472,
+          "started": 33,
+          "completed": 33,
+          "passed": 2
+        },
+        "runs": [
+          {
+            "id": "verified-short-1",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 160,
+            "captured": 160,
+            "distinct": 89,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              111,
+              127,
+              106,
+              109,
+              113,
+              116,
+              112,
+              127,
+              109,
+              128,
+              106
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-short-2",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 157,
+            "captured": 157,
+            "distinct": 89,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              122,
+              130,
+              107,
+              106,
+              114,
+              109,
+              122,
+              111,
+              127,
+              111,
+              112
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-short-3",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 153,
+            "captured": 155,
+            "distinct": 89,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              114,
+              111,
+              111,
+              112,
+              150,
+              113,
+              146,
+              130,
+              125,
+              115,
+              117
+            ],
+            "mismatches": [
+              [
+                "129",
+                "5.1600",
+                "289",
+                "288",
+                "-1"
+              ],
+              [
+                "130",
+                "5.2000",
+                "289",
+                "288",
+                "-1"
+              ]
+            ]
+          }
+        ]
+      },
+      "wmf": {
+        "clip": "1080.mp4",
+        "browser": "Firefox",
+        "firefoxUserPrefs": {
+          "media.wmf.low-latency.enabled": false
+        },
+        "totals": {
+          "matching": 759,
+          "captured": 760,
+          "started": 55,
+          "completed": 55,
+          "passed": 4
+        },
+        "runs": [
+          {
+            "id": "verified-wmf-1",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 153,
+            "captured": 153,
+            "distinct": 76,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              349,
+              307,
+              176,
+              48,
+              158,
+              353,
+              287,
+              393,
+              394,
+              184,
+              97
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-wmf-2",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 153,
+            "captured": 153,
+            "distinct": 74,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              337,
+              301,
+              235,
+              64,
+              147,
+              337,
+              287,
+              396,
+              414,
+              147,
+              78
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-wmf-3",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 151,
+            "captured": 151,
+            "distinct": 78,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              399,
+              338,
+              185,
+              58,
+              165,
+              361,
+              294,
+              379,
+              446,
+              145,
+              84
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-wmf-4",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 151,
+            "captured": 152,
+            "distinct": 79,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              347,
+              305,
+              175,
+              50,
+              141,
+              326,
+              282,
+              356,
+              360,
+              142,
+              80
+            ],
+            "mismatches": [
+              [
+                "75",
+                "3.0000",
+                "1080",
+                "1079",
+                "-1"
+              ]
+            ]
+          },
+          {
+            "id": "verified-wmf-5",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 151,
+            "captured": 151,
+            "distinct": 73,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              362,
+              323,
+              193,
+              47,
+              167,
+              320,
+              273,
+              379,
+              358,
+              145,
+              96
+            ],
+            "mismatches": []
+          }
+        ]
+      },
+      "chrome": {
+        "clip": "1080.mp4",
+        "browser": "Chrome",
+        "firefoxUserPrefs": {},
+        "totals": {
+          "matching": 197,
+          "captured": 197,
+          "started": 11,
+          "completed": 11,
+          "passed": 1
+        },
+        "runs": [
+          {
+            "id": "verified-chrome-1",
+            "browser": "158.0.8127.108",
+            "started": 11,
+            "completed": 11,
+            "matching": 197,
+            "captured": 197,
+            "distinct": 113,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              294,
+              225,
+              105,
+              3,
+              82,
+              390,
+              219,
+              257,
+              274,
+              77,
+              27
+            ],
+            "mismatches": []
+          }
+        ]
+      },
+      "nob": {
+        "clip": "1080g24-no-b.mp4",
+        "browser": "Firefox",
+        "firefoxUserPrefs": {},
+        "totals": {
+          "matching": 822,
+          "captured": 823,
+          "started": 55,
+          "completed": 55,
+          "passed": 4
+        },
+        "runs": [
+          {
+            "id": "verified-nob-1",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 165,
+            "captured": 165,
+            "distinct": 96,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              94,
+              94,
+              98,
+              98,
+              90,
+              97,
+              96,
+              99,
+              91,
+              96,
+              95
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-nob-2",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 165,
+            "captured": 165,
+            "distinct": 96,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              94,
+              95,
+              103,
+              95,
+              87,
+              103,
+              103,
+              95,
+              103,
+              85,
+              93
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-nob-3",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 165,
+            "captured": 165,
+            "distinct": 93,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              91,
+              101,
+              101,
+              98,
+              90,
+              99,
+              92,
+              130,
+              100,
+              96,
+              110
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-nob-4",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 166,
+            "captured": 166,
+            "distinct": 95,
+            "passed": true,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              90,
+              99,
+              98,
+              103,
+              88,
+              98,
+              93,
+              90,
+              93,
+              88,
+              98
+            ],
+            "mismatches": []
+          },
+          {
+            "id": "verified-nob-5",
+            "browser": "159.0",
+            "started": 11,
+            "completed": 11,
+            "matching": 161,
+            "captured": 162,
+            "distinct": 92,
+            "passed": false,
+            "targetsSeconds": [
+              20,
+              8,
+              25,
+              11,
+              45,
+              19,
+              7,
+              30,
+              20,
+              45,
+              12
+            ],
+            "elapsedMs": [
+              95,
+              128,
+              104,
+              101,
+              93,
+              99,
+              99,
+              104,
+              104,
+              90,
+              95
+            ],
+            "mismatches": [
+              [
+                "111",
+                "4.4400",
+                "726",
+                "725",
+                "-1"
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "additionalEncode": {
+    "source": "1080.mp4",
+    "clip": "1080g24-no-b.mp4",
+    "track": "1080.ass",
+    "frames": 1439,
+    "matchingPresentationTimestamps": 1439,
+    "encoder": "libx264",
+    "maxKeyframeInterval": 24,
+    "bFrames": 0
+  }
+}

@@ -263,6 +263,52 @@ node conformance/tools/frame-counter/check-player-seeks.mjs build/counter/buffer
   --browser firefox --clip "$CLIP" --ass "$ASS" --firefox-wmf-buffered
 ```
 
+### Firefox on Windows with the updated presenter
+
+The [Windows comparison](conformance/results/timing-firefox-wmf.json) uses the same
+source counters and 500 ms interval. Revision `9aa7686` passed five 720p runs. All
+520 captures on the original 1080p video matched, but Firefox completed 18 of 33 seeks.
+The separate buffered profile completed 55 of 55 seeks with six mismatches near 45 s.
+At that boundary a callback can arrive more than one sample ahead, or the decoder
+counter can change while the presenter waits for a picture. Revision `fca9cc8` also
+checks the clock after a delayed capture. The following totals include every run on
+that revision in this comparison.
+
+| Browser and generated clip | Matching captures | Completed seeks | Passed runs |
+| --- | ---: | ---: | ---: |
+| Firefox 720p | 984/984 | 55/55 | 5/5 |
+| Firefox 1080p | 523/523 | 18/33 | 0/3 |
+| Firefox 1080p, 24-frame keyframe interval | 470/472 | 33/33 | 2/3 |
+| Firefox 1080p, 24-frame keyframe interval, no B-frames | 822/823 | 55/55 | 4/5 |
+| Firefox 1080p, temporary buffered WMF profile | 759/760 | 55/55 | 4/5 |
+| Chrome 1080p | 197/197 | 11/11 | 1/1 |
+
+A plain video element with the original 1080p file, no player and no screenshots
+completed 6 of 11 seeks. The first seek took 808 ms. With just the WMF preference
+changed, the same control completed 11 of 11. The server can provide a rendition with
+more frequent keyframes to reduce the amount of video Firefox must decode per seek.
+Keep both diagnostics separate from the original clip with default settings.
+The original 1080p test still fails. In the buffered profile, capture 75 in
+`verified-wmf-4` showed picture 1080 with subtitle 1079. With the shorter keyframe
+interval, captures 129 and 130 in `verified-short-3` showed picture 289 with
+subtitle 288. The original film and episode checks on the media server remain open.
+
+#### 1080p test rendition for Windows Firefox
+
+To test a server-side alternative on this 24000/1001 fps counter, keep the short
+keyframe interval and turn off B-frames. This removes frame reordering. The output
+is larger and requires a separate encode. Use a new file and the original `1080.ass`.
+All 1,439 decoded presentation timestamps matched the input in the test copy.
+The browser settings, jump interval and scoring rules stay unchanged. Capture 111
+in `verified-nob-5` showed picture 726 with subtitle 725 after the seek to 30 s.
+
+```sh
+ffmpeg -nostdin -n -i 1080.mp4 -c:v libx264 -bf 0 -g 24 -threads 5 -preset veryfast \
+  -fps_mode passthrough -video_track_timescale 16000 -c:a copy 1080g24-no-b.mp4
+node conformance/tools/frame-counter/check-player-seeks.mjs build/counter/short-no-b \
+  --browser firefox --clip 1080g24-no-b.mp4 --ass 1080.ass
+```
+
 ### Delayed font check
 
 After building the web engine with the staged worker, run the following in `engine-web`
