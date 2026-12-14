@@ -18,6 +18,7 @@ const { values, positionals: [output] } = parseArgs({
     clip: { type: 'string' },
     ass: { type: 'string' },
     'player-root': { type: 'string' },
+    'interval-ms': { type: 'string', default: '500' },
   },
 });
 if (!['chrome', 'firefox'].includes(values.browser)) throw Error('Expected chrome or firefox');
@@ -31,6 +32,8 @@ const clip = values.clip ?? path.join(fixtures, 'fixture.mp4');
 const track = values.ass ?? path.join(fixtures, 'counter.ass');
 fs.accessSync(clip);
 fs.accessSync(track);
+const intervalMs = Number(values['interval-ms']);
+if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) throw Error('Expected a positive interval in milliseconds');
 const jumps = [8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
 if (!output || fs.existsSync(output)) throw Error('Supply a new output directory');
 fs.mkdirSync(path.join(output, 'shots'), { recursive: true });
@@ -68,12 +71,13 @@ async function measure(page, url) {
     fs.writeFileSync(path.join(output, 'shots', 's' + String(captured++).padStart(5, '0') + '.png'), image);
   };
   await sample();
-  const playback = page.evaluate(async targets => {
+  const playback = page.evaluate(async ({ targets, interval }) => {
     const video = window.player.videoElement;
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const seeks = [];
     let start;
-    video.addEventListener('seeking', () => { start = performance.now(); });
+    let started = 0;
+    video.addEventListener('seeking', () => { started++; start = performance.now(); });
     video.addEventListener('seeked', () => {
       seeks.push({ seconds: video.currentTime, elapsedMs: Math.round(performance.now() - start) });
     });
@@ -87,14 +91,14 @@ async function measure(page, url) {
     await wait(600);
     for (const target of targets) {
       video.currentTime = target;
-      await wait(500);
+      await wait(interval);
     }
     await wait(800);
     video.pause();
     await wait(300);
-    return { seeks, finalTime: video.currentTime };
-  }, jumps).finally(() => { playing = false; });
-  const [, { seeks, finalTime }] = await Promise.all([
+    return { started, seeks, finalTime: video.currentTime };
+  }, { targets: jumps, interval: intervalMs }).finally(() => { playing = false; });
+  const [, { started, seeks, finalTime }] = await Promise.all([
     (async () => { while (playing) await sample(); })(), playback,
   ]);
   await page.evaluate(() => window.player.dispose());
@@ -109,10 +113,11 @@ async function measure(page, url) {
   const completed = seeks.length;
   const requested = [20, ...jumps];
   const onTarget = seeks.every((seek, i) => Math.abs(seek.seconds - requested[i]) < 0.5);
-  const passed = !errors.length && completed === requested.length && onTarget && finalTime > jumps.at(-1) + 0.5 &&
-    captured > 100 && distinct > 50 && rows.length === captured && matching === captured;
-  const report = { browser: page.context().browser().version(), jumps: requested, completed, seeks, finalTime,
-    captured, distinct, matching, errors, passed };
+  const aligned = rows.length === captured && matching === captured;
+  const passed = !errors.length && started === requested.length && completed === requested.length &&
+    onTarget && finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
+  const report = { browser: page.context().browser().version(), jumps: requested, intervalMs, started, completed, seeks, finalTime,
+    captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
   if (!passed) throw Error('Player seek timing failed. See ' + output);
 }

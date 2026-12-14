@@ -181,8 +181,9 @@ it('pairs the stabilized frame count with the seek sample even when the callback
   video.currentTime = 0.14;
   await presenter.present({ ...time, mediaTimeMs: 80, rate: 1 }, video);
   expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140, rate: 1 });
-  expect(closed).toHaveBeenCalledTimes(3);
+  expect(closed).toHaveBeenCalledTimes(2);
   presenter.reset();
+  expect(closed).toHaveBeenCalledTimes(3);
 });
 
 function countedVideo(currentTime: number) {
@@ -222,8 +223,9 @@ it('retains the first picture of a live seek until the sample counter advances',
   video.frames++;
   await presenter.present({ ...target, mediaTimeMs: 80 }, video);
   expect(paint.mock.calls[2]![1]).not.toBe(first);
-  expect(closed).toHaveBeenCalledTimes(3);
+  expect(closed).toHaveBeenCalledTimes(2);
   presenter.reset();
+  expect(closed).toHaveBeenCalledTimes(3);
 });
 
 it('rebases an extra decoder count when the next callback is already ahead of playback', async () => {
@@ -268,6 +270,57 @@ it('keeps the sample index when the first playing callback precedes the counter 
   await presenter.present({ ...time, mediaTimeMs: 140, rate: 1 }, video);
   expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 80, rate: 1 });
   expect(paint.mock.calls[2]![1]).not.toBe(paused);
-  expect(closed).toHaveBeenCalledTimes(3);
+  expect(closed).toHaveBeenCalledTimes(2);
   presenter.reset();
+  expect(closed).toHaveBeenCalledTimes(3);
+});
+
+it('waits for the indexed RGB picture if its counter advances before the media clock', async () => {
+	const { presenter, video } = countedVideo(0.04);
+	const time = { mediaTimeMs: 40, rate: 1, discontinuity: 1 };
+	await presenter.present(time, video);
+	const acquired: number[] = [];
+	vi.stubGlobal('VideoFrame', class {
+		timestamp = 0;
+		format = 'BGRA';
+		constructor() { acquired.push(video.currentTime); }
+		close = vi.fn();
+	});
+	video.frames++;
+	video.currentTime = 0.076;
+	const pending = presenter.present({ ...time, mediaTimeMs: 80 }, video);
+	expect(acquired).toHaveLength(0);
+	video.currentTime = 0.08;
+	await pending;
+	expect(acquired).toEqual([0.08]);
+	presenter.reset();
+});
+
+it('retains the last playing picture when pausing before the RGB count changes', async () => {
+	const { presenter, paint, video } = countedVideo(0.04);
+	const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+	await presenter.present(time, video);
+	video.frames++;
+	video.currentTime = 0.081;
+	await presenter.present({ ...time, mediaTimeMs: 80 }, video);
+	await presenter.present({ ...time, mediaTimeMs: 80, rate: 0 }, video);
+	expect(paint.mock.calls[2]![1]).toBe(paint.mock.calls[1]![1]);
+	presenter.reset();
+});
+
+it.each([
+	{ change: 'counter', initial: 40, clock: 78, callback: 80 },
+	{ change: 'clock', initial: 55, clock: 138, callback: 140 },
+])('rechecks the $change when a sample changes during acquisition', async ({ change, initial, clock, callback }) => {
+	const { presenter, renderer, video } = countedVideo(initial / 1000);
+	const time = { mediaTimeMs: initial, rate: 1, discontinuity: 0 };
+	await presenter.present(time, video);
+	video.frames++;
+	video.currentTime = clock / 1000;
+	const pending = presenter.present({ ...time, mediaTimeMs: callback }, video);
+	if (change === 'counter') video.frames++;
+	else video.currentTime = 0.141;
+	await pending;
+	expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140 });
+	presenter.reset();
 });

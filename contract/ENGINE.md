@@ -24,7 +24,7 @@ The next event boundary can wake an idle renderer. Animated cues still need inte
 | Operation | Behaviour in this candidate |
 | --- | --- |
 | Creation | Returns an idle engine. The web worker starts on demand. Kotlin receives a platform renderer. |
-| Load | A new selection invalidates the previous generation. Resolve the source and font references before exposing the new track. Failure is reported through the error listener. |
+| Load | A new selection invalidates the previous generation. Install the script as soon as it arrives. External fonts can arrive after the first frame. Report failures through the error listener. |
 | Render | Idle, loading, failed without recovery, and closed engines return an empty layer. A loaded track needs a usable surface. Web render requests are serialized and superseded results are discarded. |
 | Timing | Both engines search a sorted index of event boundaries. A seek or surface change forces an update even inside the FPS interval. |
 | Storage | Web holds leases on selected URLs during playback. Its memory store indexes font collection faces by digest and face number. The Kotlin adapter optionally accepts a two-tier cache. |
@@ -62,7 +62,7 @@ files fall back to the browser clock. Frame alignment at the seek boundary remai
 unverified in those cases.
 
 The compositor draws the video and masks on the same canvas. The presenter closes each
-frame after drawing, except for one pinned RGB picture at pause or after a seek. It releases
+frame after drawing, except for one pinned RGB picture for the current indexed or paused sample. It releases
 that picture on the next sample, seek, reset or fallback. An unchanged subtitle reuses the last masks.
 When a video callback arrives during a render, the presenter accepts one pending picture and
 its timestamp. A later callback replaces a still waiting picture to bound memory and latency.
@@ -70,9 +70,11 @@ its timestamp. A later callback replaces a still waiting picture to bound memory
 and waiting pictures. Queued work is discarded if the source, track or generation has changed.
 Only paused frames stay on screen indefinitely. A 250 ms stall during playback exposes the native video.
 If the source is seeking when the player invalidates its clock, the presenter holds the previous
-picture and masks together for up to 500 ms. The browser may finish seeking before the first
-decoded picture arrives. Notifications during the seek cannot replace that pair. If the seek
-times out, the presenter clears both layers so old masks cannot appear over the new position.
+picture and masks together for 500 ms. If the decoder is still seeking with only metadata
+available and no media error, it grants up to 1,500 ms more for that seek. The browser may
+finish seeking before the first decoded picture arrives. Notifications during the seek cannot
+replace that pair. At timeout the presenter clears both layers. A newer seek replaces the
+previous target and starts its own timeout. The browser can cancel an unfinished seek.
 Video decoding, audio and playback controls still belong to the media element. Compositing
 can add a display refresh of video latency and costs a video texture on WebGL2.
 
@@ -89,7 +91,19 @@ video layer before the overlay, so this path has no frame alignment guarantee.
 
 [errors.json](errors.json) and [governor.json](governor.json) generate both bindings with
 `node --experimental-strip-types contract/generate.ts`. Shared manifest, override, TTF and TTC cases live in [cases](cases).
-Both loaders currently resolve the selected font set before completing the load. A missing optional font can fall back to the bundled face.
+The players prefer an embedded list of font files. Otherwise they can request a manifest in
+parallel with the subtitle script. Web `loadTrack` returns after installing the script. Observe
+`fontsReady` for completion of background downloads. Kotlin exposes `Ready` to the render
+loop before awaiting optional fonts, while the suspending load returns a final count.
+Each installed font invalidates the previous generation, including on pause. A new track
+discards outstanding results. The web download limit uses available CPU, memory and connection
+hints. An explicit `fontTiming.maxConcurrentDownloads` overrides it. The JVM and Android
+limit uses processor count and heap size. Apple uses active processors.
+
+Libass resolves exact faces first. Its single fallback family follows the Default dialogue
+style or the first style in the header. If a serif or monospace face of that class is
+already available it can serve as the fallback. Otherwise the bundled sans-serif face
+is available immediately. Mixed missing styles share this fallback until their files arrive.
 
 The Kotlin API currently exposes fewer diagnostics and source colour fields than TypeScript.
 Playback ranges invalidate cached frames. Range-based prefetch, full shared storage leases, waiting-line handling,

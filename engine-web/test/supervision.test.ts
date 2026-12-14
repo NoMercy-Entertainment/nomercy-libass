@@ -438,6 +438,19 @@ it('holds the pair while the decoder is still seeking, with a bounded fallback',
   await engine.close();
 });
 
+it('preserves both layers across overlapping long seeks but bounds a stalled decoder', async () => {
+  const { engine, paint, presenter, element } = await beginSeek();
+  element.readyState = 1;
+  await vi.advanceTimersByTimeAsync(510);
+  expect(presenter.seek()).toBe(true);
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(paint).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(paint.mock.calls[1]).toEqual([expect.objectContaining({ kind: 'empty' })]);
+  expect(presenter.seek()).toBe(false);
+  await engine.close();
+});
+
 it('keeps the previous pair across seeked until the first decoded picture arrives', async () => {
   const { engine, paint, presenter, element } = await beginSeek();
   const target = { ...time, mediaTimeMs: 9000, discontinuity: 1 };

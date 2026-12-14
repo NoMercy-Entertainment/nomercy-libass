@@ -70,13 +70,23 @@ export class FramePresenter {
     this.paired.seeking = true;
     // The browser can clear video.seeking before it delivers the first
     // decoded picture. Reserve the full seek grace period at the start.
-    this.watchPlayback(this.paired.source.seeking ? 500 : 250);
+    const source = this.paired.source;
+    this.watchPlayback(source.seeking ? 500 : 250, source);
     return true;
   }
 
-  private watchPlayback(timeoutMs = 250): void {
+  private watchPlayback(timeoutMs = 250, seeking?: HTMLVideoElement): void {
     clearTimeout(this.expiry);
-    this.expiry = setTimeout(() => this.releaseVideo(), timeoutMs);
+    this.expiry = setTimeout(() => {
+      // A long GOP can take longer than the next seek command to decode.
+      // HAVE_METADATA exposes the old pixels. Keep their masks until the
+      // decoder progresses, with a hard limit for a stuck or lost source.
+      if (seeking?.seeking && seeking.readyState === 1 && !seeking.error) {
+        this.watchPlayback(1500);
+        return;
+      }
+      this.releaseVideo();
+    }, timeoutMs);
   }
 
   private resetPrediction(): void {
@@ -190,7 +200,9 @@ export class FramePresenter {
         // together until their sample changes, including during a live seek.
         const held = !jumped && last?.time.mediaTimeMs === at ? last.pinned : undefined;
         this.commit(frame, at, held ?? video);
-        const pinned = held ?? (this.callbackClock && (!time.rate || anchor) ? video : undefined);
+        // A pause or a font redraw can expose the next RGB picture while
+        // both clocks still name this sample. Retain one indexed picture.
+        const pinned = held ?? (this.callbackClock && (!time.rate || origin !== undefined) ? video : undefined);
         if (!held) last?.pinned?.close();
         this.paired = { source, frame, time: sample, count: origin, pinned };
         if (!time.rate) clearTimeout(this.expiry);
@@ -215,7 +227,7 @@ export class FramePresenter {
   // Pin the picture at notification time, even while the worker is busy.
   // One waiting frame absorbs a short overrun without building up latency.
   present(time: PresentationTime, video?: HTMLVideoElement): Promise<RenderedFrame> {
-    if (video?.seeking || (this.paired?.seeking && video && video.readyState < 2)) {
+    if (video?.seeking || (this.paired && video && video.readyState < 2)) {
       return Promise.resolve({ ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null });
     }
     if (!this.running) return this.start(time, video);
@@ -225,16 +237,15 @@ export class FramePresenter {
     }
     this.queued++;
     const { token, generation } = this.engine.stats();
-    // During a live seek Firefox can announce the next RGB frame before its
-    // pixels are available. Without a sample counter origin the queued frame
-    // needs the same media-clock wait as an idle presenter.
-    const early = video && this.callbackClock && time.rate > 0 &&
-      (this.paired?.count === undefined || this.paired.time.discontinuity !== time.discontinuity) &&
-      time.mediaTimeMs > video.currentTime * 1000;
+    // A queued RGB capture must go through the same clock and counter
+    // checks as an idle presenter. Its timestamp alone cannot identify it.
+    const deferCapture = video && this.callbackClock && time.rate > 0 &&
+      (time.rate <= 1 || (time.mediaTimeMs > video.currentTime * 1000 &&
+        (this.paired?.count === undefined || this.paired.time.discontinuity !== time.discontinuity)));
     const snapshot: Snapshot = {
       url: video?.currentSrc,
       count: video && !video.mediaKeys ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined,
-      packet: video && !early ? this.capture(video, time.mediaTimeMs) : undefined,
+      packet: video && !deferCapture ? this.capture(video, time.mediaTimeMs) : undefined,
     };
     return new Promise((resolve, reject) => {
       const cancel = () => {
@@ -250,7 +261,7 @@ export class FramePresenter {
             cancel();
             return;
           }
-          this.start(time, video, early ? undefined : snapshot).then(resolve, reject);
+          this.start(time, video, deferCapture ? undefined : snapshot).then(resolve, reject);
         },
       };
     });
@@ -295,22 +306,38 @@ export class FramePresenter {
     };
     let count = snapshot ? snapshot.count : counter();
     let at = indexed(count);
+    // After a wait the callback still refers to the original sample.
+    // Apply each observed increment once instead of clamping a new count
+    // to that stale callback or charging the same correction twice.
+    const updateCount = (value: number | undefined) => {
+      if (value === count) {
+        // The media clock can cross the boundary while the counter stays
+        // put. Re-evaluate the independent clock evidence after the wait.
+        const confirmed = indexed(value);
+        if (confirmed !== undefined && at !== undefined && confirmed > at) at = confirmed;
+        return;
+      }
+      const next = video && at !== undefined && count !== undefined && value !== undefined
+        ? advanceVideoTime(video, at, value - count) : undefined;
+      at = next ?? indexed(value);
+      count = value;
+    };
     if (snapshot) {
       if (video && snapshot.packet) return this.composite(time, snapshot.packet, video, count, at);
       this.releaseVideo();
       return this.presentOverlay(time);
     }
-    if (video && this.callbackClock && !this.overlayOnly && time.rate > 0 && at === undefined) {
-      // Without a sample index, wait for the media clock when the callback
-      // is early. Indexed playback can reuse the paused picture instead.
-      const delay = (time.mediaTimeMs - video.currentTime * 1000) / time.rate;
+    if (video && this.callbackClock && !this.overlayOnly && time.rate > 0 &&
+        (at === undefined || (time.rate <= 1 && at !== last?.time.mediaTimeMs))) {
+      // Firefox may count the new picture a few milliseconds before it
+      // becomes readable. Never pin those old pixels for a future sample.
+      const delay = ((at ?? time.mediaTimeMs) - video.currentTime * 1000) / time.rate;
       if (delay > 0 && delay < 250) {
         const serial = ++this.serial;
         await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
         if (serial !== this.serial || video.seeking || video.paused)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
-        count = counter();
-        at = indexed(count);
+        updateCount(counter());
       }
     }
     let packet = video && this.capture(video, time.mediaTimeMs);
@@ -333,13 +360,16 @@ export class FramePresenter {
     // If playback advanced during acquisition, retry with the new counter.
     for (let i = 0; video && packet && at !== undefined && i < 2; i++) {
       const after = counter();
-      if (after === count) break;
+      const before = at;
+      const previousCount = count;
+      updateCount(after);
+      if (after === previousCount && at === before) break;
       packet.close();
-      count = after;
-      at = indexed(count);
       packet = this.capture(video, time.mediaTimeMs);
     }
     if (video && packet) return this.composite(time, packet, video, count, at);
+    if (video?.seeking || (last && video && video.readyState < 2))
+      return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
     this.releaseVideo();
     return this.presentOverlay(time);
   }
