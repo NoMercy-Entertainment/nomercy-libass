@@ -191,6 +191,17 @@ only 307/310 captures matched. After the jump to 11 seconds, video samples 267, 
 and 270 had subtitle counters one frame behind. The longer interval is diagnostic only.
 Frame-exact 1080p playback is still an open release gate.
 
+[Additional runs and final verification](conformance/results/timing-firefox-repeats.json)
+include two more 720p runs and three more 1080p runs on the first revision. Together these
+gave 973/977 matches on 720p and 870/870 on 1080p. A diagnostic with repeated jumps showed
+an early RGB callback overtaken by two frames while the player waited to capture the picture.
+The presenter now leaves the last pair on screen until a fresh callback arrives in this case.
+
+The five new 500 ms runs per resolution gave 973/973 matches and 55/55 completed seeks on 720p
+and 866/866 matches and 30/55 completed seeks on 1080p. The five 1080p runs still failed
+the full gate. The separate 1,250 ms diagnostic gave 311/311 matches with 11/11 completed.
+These tests use generated MP4 files and do not resolve the original movie or episode reports.
+
 For comparison a new H.264 encode of the 1080p counter with a shorter keyframe interval
 matched 160/160 and completed 11/11 in Firefox. This changes the input and is a diagnostic
 only. Reproduce it from the long GOP counter with the same ASS file.
