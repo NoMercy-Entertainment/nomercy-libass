@@ -354,12 +354,12 @@ export class FramePresenter {
         if (serial !== this.serial || video.seeking || video.paused)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
         const after = counter();
-        // A single count can belong to the requested sample. If a newer
-        // callback is already queued, the decoder may instead have made
-        // that next sample readable. Let it establish the counter origin.
+        // A single tick can belong to the requested sample. Once the clock
+        // has passed it or another callback is queued, a tick during the
+        // wait could belong to the next picture. Wait for a fresh origin.
         if (at === undefined && last?.seeking && time.rate <= 1 &&
             count !== undefined && after !== undefined &&
-            (after - count > 1 || (after > count && this.waiting)))
+            (after - count > 1 || (after > count && (this.waiting || video.currentTime * 1000 > time.mediaTimeMs))))
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
         updateCount(after);
       }
@@ -391,7 +391,19 @@ export class FramePresenter {
       packet.close();
       packet = this.capture(video, time.mediaTimeMs);
     }
-    if (video && packet) return this.composite(time, packet, video, count, at);
+    if (video && packet) {
+      // A late capture can cross multiple ticks, including one for a
+      // future picture. At normal speed, once the callback itself is late,
+      // the readable picture can lead the media clock by at most one sample.
+      if (at !== undefined && time.rate > 0 && time.rate <= 1) {
+        const clock = video.currentTime * 1000;
+        if (time.mediaTimeMs < clock && at > clock) {
+          const next = nextVideoSample(video, clock);
+          if (next !== undefined && at > next) at = next;
+        }
+      }
+      return this.composite(time, packet, video, count, at);
+    }
     if (video?.seeking || (last && video && video.readyState < 2))
       return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
     this.releaseVideo();

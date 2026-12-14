@@ -53,9 +53,11 @@ This includes dropped frames. A seek establishes a new counter origin. At normal
 a decoder task can update the count just after the pixels change. The presenter rechecks
 the counter and uses the media clock and callback time to correct a conflicting estimate
 at a known sample boundary. On a live seek, an RGB callback beyond the next indexed
-sample can arrive before an earlier one. The presenter skips that prediction. If a
-newer callback arrives and the count advances while awaiting the first sample, the
-new callback establishes the origin. At higher speeds it uses the sample index directly.
+sample can arrive before an earlier one. The presenter skips that prediction. If the
+counter advances while waiting and the media clock passes the callback time or a new
+callback arrives, the next callback establishes the origin. For a late RGB capture
+at normal speed the presenter caps an estimate ahead of the clock at the next indexed
+sample. At higher speeds it uses the sample index directly.
 
 The lookup uses the media element's resolved URL and credential mode. It starts with a
 64 KiB range, can skip media boxes, and accepts at most 4 MiB of movie metadata and one

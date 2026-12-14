@@ -336,6 +336,7 @@ async function beginLiveSeek() {
 it.each([
 	{ steps: 2, queued: false },
 	{ steps: 1, queued: true },
+	{ steps: 1, queued: false },
 ])('discards an overtaken seek callback (advance $steps, queued $queued)', async ({ steps, queued }) => {
 	const { presenter, paint, renderer, video } = await beginLiveSeek();
 	video.currentTime = 0.04;
@@ -344,11 +345,12 @@ it.each([
 	const next = () => presenter.present({ ...jump, mediaTimeMs: 140 }, video);
 	const waiting = queued ? next() : undefined;
 	video.frames += steps;
-	video.currentTime = 0.14;
+	video.currentTime = queued ? 0.08 : 0.14;
 	await vi.advanceTimersByTimeAsync(42);
+	video.currentTime = 0.14;
 	expect((await stale).kind).toBe('unchanged');
 	const fresh = waiting ?? next();
-	await vi.advanceTimersByTimeAsync(1);
+	await vi.advanceTimersByTimeAsync(61);
 	await fresh;
 	expect(paint).toHaveBeenCalledTimes(2);
 	expect(renderer.render).toHaveBeenCalledTimes(2);
@@ -368,5 +370,21 @@ it('lets the next sample through when a seek callback skips ahead of the decoder
 	await vi.advanceTimersByTimeAsync(1);
 	await actual;
 	expect(renderer.render.mock.calls.map(call => call[0].mediaTimeMs)).toEqual([140, 80]);
+	presenter.reset();
+});
+
+it('bounds a decoder count that runs ahead during a delayed RGB capture', async () => {
+	const { presenter, renderer, video } = countedVideo(0);
+	const start = { mediaTimeMs: 0, rate: 1, discontinuity: 0 };
+	await presenter.present(start, video);
+	vi.useFakeTimers();
+	video.currentTime = 0.039;
+	video.frames++;
+	const pending = presenter.present({ ...start, mediaTimeMs: 40 }, video);
+	video.frames += 2;
+	video.currentTime = 0.074;
+	await vi.advanceTimersByTimeAsync(5);
+	await pending;
+	expect(renderer.render).toHaveBeenLastCalledWith({ ...start, mediaTimeMs: 80 });
 	presenter.reset();
 });
