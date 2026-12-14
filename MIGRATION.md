@@ -14,10 +14,10 @@ No remote release, package publication, repository archival or production deploy
 | JNA, cinterop, font processing, rendering, caches and benchmarks | [engine-kmp](engine-kmp). No player repository dependency. |
 | Player-owned Android libraries and Apple download | Removed from the KMP player. The engine stages runtime files from a common release. |
 | Web font parsers and style scaling | [engine-web](engine-web/src/fonts). The old helper paths have been removed. |
-| Web player and apps | New LibassPlugin, worker copying in Vite, video-frame clock when available, subtitle event on item change. Removed committed worker copies. |
-| KMP player and Android app | New optional libass module and plugin. Track changes in both players now follow the core subtitle event. Kotlin caches the published track list to resolve the index. Neither plugin selects a track on item or media readiness. Removed unused third-party bindings. The UI still drives the native renderer with its existing frame clock. |
+| Web player and apps | New AssSubtitlesPlugin, worker copying in Vite, video-frame clock when available, subtitle event on item change. Removed committed worker copies. |
+| KMP player and Android app | New optional `ass-subtitles` module and plugin. Track changes in both players now follow the core subtitle event. Kotlin caches the published track list to resolve the index. Neither plugin selects a track on item or media readiness. Removed unused third-party bindings. The UI still drives the native renderer with its existing frame clock. |
 | Swift renderer | Retained for the interim player. Its former build script now consumes a SwiftPM zip. The new merged Apple archive still requires a Mac build. |
-| Older plugins and remote repositories | The KMP tests exercise LibassPlugin. Both former web exports alias LibassPlugin. The web wrapper dependency has been removed. Remote retirement is pending. |
+| Older plugins and remote repositories | Both players use `AssSubtitlesPlugin` with id `ass-subtitles`. The former plugin aliases were removed. The web wrapper dependency has been removed. Remote retirement is pending. |
 
 ## Local evidence
 
@@ -175,9 +175,30 @@ matched 1,343/1,343 pictures across 60 jumps. Five player runs matched 911/911 a
 On Firefox, the local HTTP server advertised bytes beyond the end of the H.264 copy.
 Limiting the response to the remaining bytes let the presenter read the MP4 sample table.
 The local offset was +1 for 13 pictures. With the corrected server, five plain playback runs
-matched 595/595. The reported −4 to −2 on movie 17473 still needs a repeat on that exact copy.
+matched 595/595. The [reported −4 to −2 on movie 17473](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11#issuecomment-7709497928)
+is a separate playback case. The exact H.264 copy was deleted.
 Separate Firefox player stress runs matched 528/532 on 720p and 216/319 on 1080p. On 1080p
 only 12 of 22 jumps completed. Some seeks took longer than the 500 ms between commands.
+
+The [Firefox follow-up](conformance/results/timing-firefox-followup.json) separates visible
+alignment from seek completion. The same 500 ms schedule on the updated player gave
+584/584 matches and 33/33 completions on 720p, then 347/347 matches and 12/22 completions
+on 1080p. Both 1080p Firefox runs failed the full gate. The first seek to 20 seconds took
+896 and 967 ms. Direct changes to `video.currentTime` can replace a pending native seek.
+Chrome matched 194/194 on 1080p with 11/11 completed. A separate Firefox diagnostic
+on the original 1080p clip spaced jumps 1,250 ms apart. All 11 jumps completed, but
+only 307/310 captures matched. After the jump to 11 seconds, video samples 267, 268
+and 270 had subtitle counters one frame behind. The longer interval is diagnostic only.
+Frame-exact 1080p playback is still an open release gate.
+
+For comparison a new H.264 encode of the 1080p counter with a shorter keyframe interval
+matched 160/160 and completed 11/11 in Firefox. This changes the input and is a diagnostic
+only. Reproduce it from the long GOP counter with the same ASS file.
+
+```sh
+ffmpeg -i 1080.mp4 -c:v libx264 -bf 3 -g 24 -threads 5 -preset veryfast -fps_mode passthrough \
+  -video_track_timescale 16000 -c:a copy 1080g24.mp4
+```
 
 To investigate [issue 11](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11),
 use the same counter video and matching ASS in both browsers. Set `CLIP` and `ASS` to their paths.
@@ -213,7 +234,24 @@ The check starts the local Vite server, pauses, seeks to 20 seconds and then mak
 and writes `pairs.txt` and `timing.json`. Any unreadable or mismatched pair fails the run.
 For Chrome add `--browser chrome`. To test a different counter clip, add `--clip "$CLIP" --ass "$ASS"`.
 The player test needs at least 46 seconds of video. Use `--player-root` to select another web
-player checkout. Both the original and renamed subtitle plugin are supported.
+player checkout. The recorder can also load the original plugin for historical comparisons.
+Use `--interval-ms 1250` only as a separate diagnostic for slow decoding. The standard
+run uses 500 ms. A canceled seek still fails the test even if every visible pair matches.
+
+### Delayed font check
+
+After building the web engine with the staged worker, run the following in `engine-web`
+with Chrome and Playwright Firefox installed.
+
+```sh
+node test/font-playback.ts
+BROWSER=firefox node test/font-playback.ts
+```
+
+This loads 26,433 synthetic events, blocks the manifest until a paused line has rendered
+and checks that its masks change after Gelasio arrives. It counts requests and rejects
+browser errors. The timings start at engine creation and exclude app startup and subtitle
+selection. They cannot establish where time was spent before a live app selected its track.
 
 ### Protected playback checks
 
@@ -227,7 +265,8 @@ python3 "$tool/check-clearkey.py" --browser firefox --packager packager --output
 
 ## Reproduce the local integration
 
-Check out `feat/unified-libass` in all five repositories side by side. Source revisions before the migration were
+For the Firefox and font follow-up, check out `fix/issue-11-web-timing` in the engine, both
+players and the web app. Use `feat/unified-libass` in the KMP app. Source revisions before the migration were
 `78ad5d3` (libass), `8b9c8c5` (web player), `f76c0d4` (KMP player), `59c7862` (web app)
 and `1e027e9` (KMP app, based on `feat/sdui-kit`). The web app had no corresponding SDUI branch.
 Keep web app changes isolated until the coordinated integration window.
@@ -241,7 +280,7 @@ Keep web app changes isolated until the coordinated integration window.
    with the pinned release 2 bootstrap worker. Use candidate native builds for device comparisons.
 4. The KMP player includes the sibling engine build for development. For Android integration set
    `-PsubtitleRepository=<absolute path to nomercy-libass/build/maven>` on both player and app.
-   Publish the Android and KotlinMultiplatform publications to StagingRepository for core, core:testing, video-player, video-player:libass,
+   Publish the Android and KotlinMultiplatform publications to StagingRepository for core, core:testing, video-player, video-player:ass-subtitles,
    music-player and both ui-compose modules. This is a local Maven directory.
 5. The app also needs the SDUI dependencies. Use its `scripts/sdui-publish` init script for Rune and the Compose kit.
    Local runs used `-Dmaven.repo.local=<same absolute path>` for isolation. Rune master `5c0cf5e` supplies the realtime API missing from the kit's pinned submodule. The kit uses the metadata exclusion in

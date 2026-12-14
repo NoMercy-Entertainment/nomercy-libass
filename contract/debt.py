@@ -13,8 +13,8 @@ LEGACY = re.compile(r"OctopusPlugin|nomercy-subtitle-octopus|SubtitlePlugin|subt
 SCOPES = {
     "nomercy-libass": ["native/scripts", "native/swift", "contract", "engine-web/src",
                        "engine-web/test", "engine-api/src", "engine-kmp/src", "conformance/tools"],
-    "nomercy-player-web": ["packages/video-player/src/plugins/libass"],
-    "nomercy-player-kmp": ["packages/video-player/libass/src"],
+    "nomercy-player-web": ["packages/video-player/src/plugins/ass-subtitles"],
+    "nomercy-player-kmp": ["packages/video-player/ass-subtitles/src"],
 }
 
 

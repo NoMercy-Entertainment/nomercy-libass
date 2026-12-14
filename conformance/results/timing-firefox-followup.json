@@ -1,0 +1,394 @@
+{
+  "environment": {
+    "os": "Windows",
+    "engine": "646f5e0f4e40a99c63cc11f9f021e114f10929e8",
+    "webPlayer": "b884e65c1fb78fcbf01f131710d66404f4bc11dd",
+    "playbackRate": 1
+  },
+  "scope": "Local generated counters, including pauses and repeats. Screenshots sample the display. They cannot establish alignment of unsampled frames or the original movie or episodes.",
+  "previous": "timing-issue-11.json",
+  "criterion": "Both counters must be readable and equal on every capture. Passing the full run also requires progress and all 11 native seek completions in order. A newer currentTime assignment may cancel an unfinished request.",
+  "requestedSeconds": [
+    20,
+    8,
+    25,
+    11,
+    45,
+    19,
+    7,
+    30,
+    20,
+    45,
+    12
+  ],
+  "sha256": {
+    "fixture.mp4": "bbad0c87475bf238d519e48d837e209802180c4a8d345c2567c8f8ac65424191",
+    "counter.ass": "a10c2440bc1c393a88b52a89390e04dc6c12236b61b0ad613656948046c3f645",
+    "1080.mp4": "be54681545a711f3cfbfdadf670a15f30dad7b95f203e0093dc3ea611113dd9a",
+    "1080.ass": "5ee987cec367a9b64c21110f6b6bb8551518b56e4a279387d98ca63e02c9a29e",
+    "1080g24.mp4": "79e51c854c323f7bf7e79dac44ecf360f1cdacc85b41fca834b4532a102373a9"
+  },
+  "standardInterval": {
+    "firefox720p": [
+      {
+        "browser": "159.0",
+        "intervalMs": 500,
+        "started": 11,
+        "completed": 11,
+        "finalTime": 13.216701,
+        "captured": 196,
+        "distinct": 99,
+        "matching": 196,
+        "aligned": true,
+        "errors": [],
+        "passed": true,
+        "completedTargets": [
+          20,
+          8,
+          25,
+          11,
+          45,
+          19,
+          7,
+          30,
+          20,
+          45,
+          12.0
+        ],
+        "elapsedMs": [
+          98,
+          93,
+          51,
+          49,
+          49,
+          51,
+          51,
+          91,
+          96,
+          51,
+          103
+        ],
+        "mismatches": []
+      },
+      {
+        "browser": "159.0",
+        "intervalMs": 500,
+        "started": 11,
+        "completed": 11,
+        "finalTime": 13.172803,
+        "captured": 196,
+        "distinct": 105,
+        "matching": 196,
+        "aligned": true,
+        "errors": [],
+        "passed": true,
+        "completedTargets": [
+          20,
+          8,
+          25,
+          11,
+          45,
+          19,
+          7,
+          30,
+          20,
+          45,
+          12
+        ],
+        "elapsedMs": [
+          90,
+          89,
+          49,
+          47,
+          48,
+          51,
+          47,
+          88,
+          87,
+          48,
+          88
+        ],
+        "mismatches": []
+      },
+      {
+        "browser": "159.0",
+        "intervalMs": 500,
+        "started": 11,
+        "completed": 11,
+        "finalTime": 13.176602,
+        "captured": 192,
+        "distinct": 100,
+        "matching": 192,
+        "aligned": true,
+        "errors": [],
+        "passed": true,
+        "completedTargets": [
+          20,
+          8,
+          25.0,
+          11,
+          45,
+          19,
+          7,
+          30,
+          20,
+          45,
+          12
+        ],
+        "elapsedMs": [
+          103,
+          106,
+          63,
+          52,
+          50,
+          52,
+          54,
+          103,
+          93,
+          51,
+          92
+        ],
+        "mismatches": []
+      }
+    ],
+    "firefox1080p": [
+      {
+        "browser": "159.0",
+        "intervalMs": 500,
+        "started": 11,
+        "completed": 6,
+        "finalTime": 13.137754,
+        "captured": 172,
+        "distinct": 53,
+        "matching": 172,
+        "aligned": true,
+        "errors": [],
+        "passed": false,
+        "completedTargets": [
+          20,
+          25,
+          11,
+          45,
+          45,
+          12
+        ],
+        "elapsedMs": [
+          896,
+          400,
+          68,
+          307,
+          301,
+          161
+        ],
+        "mismatches": []
+      },
+      {
+        "browser": "159.0",
+        "intervalMs": 500,
+        "started": 11,
+        "completed": 6,
+        "finalTime": 13.095454,
+        "captured": 175,
+        "distinct": 58,
+        "matching": 175,
+        "aligned": true,
+        "errors": [],
+        "passed": false,
+        "completedTargets": [
+          20,
+          25,
+          11,
+          45,
+          45,
+          12
+        ],
+        "elapsedMs": [
+          967,
+          407,
+          65,
+          308,
+          323,
+          165
+        ],
+        "mismatches": []
+      }
+    ],
+    "chrome1080p": [
+      {
+        "browser": "158.0.8127.108",
+        "intervalMs": 500,
+        "started": 11,
+        "completed": 11,
+        "finalTime": 13.233986,
+        "captured": 194,
+        "distinct": 113,
+        "matching": 194,
+        "aligned": true,
+        "errors": [],
+        "passed": true,
+        "completedTargets": [
+          20,
+          8.0,
+          25.0,
+          11.0,
+          45.0,
+          19.0,
+          7.0,
+          30.0,
+          20.0,
+          45.0,
+          12.0
+        ],
+        "elapsedMs": [
+          298,
+          234,
+          105,
+          4,
+          78,
+          400,
+          232,
+          259,
+          275,
+          77,
+          27
+        ],
+        "mismatches": []
+      }
+    ]
+  },
+  "diagnosticsOnly": {
+    "firefox1080pShortGop": {
+      "browser": "159.0",
+      "intervalMs": 500,
+      "started": 11,
+      "completed": 11,
+      "finalTime": 13.177836,
+      "captured": 160,
+      "distinct": 88,
+      "matching": 160,
+      "aligned": true,
+      "errors": [],
+      "passed": true,
+      "completedTargets": [
+        20,
+        8.0,
+        25.0,
+        11,
+        45,
+        19,
+        7,
+        30,
+        20,
+        45,
+        12
+      ],
+      "elapsedMs": [
+        104,
+        126,
+        130,
+        107,
+        109,
+        105,
+        113,
+        110,
+        111,
+        112,
+        106
+      ],
+      "mismatches": []
+    },
+    "firefox1080pSlowerCommands": {
+      "browser": "159.0",
+      "intervalMs": 1250,
+      "started": 11,
+      "completed": 11,
+      "finalTime": 13.868661,
+      "captured": 310,
+      "distinct": 120,
+      "matching": 307,
+      "aligned": false,
+      "errors": [],
+      "passed": false,
+      "completedTargets": [
+        20.0,
+        8,
+        25,
+        11.0,
+        45,
+        19,
+        7,
+        30,
+        20,
+        45.0,
+        12
+      ],
+      "elapsedMs": [
+        980,
+        739,
+        386,
+        80,
+        303,
+        794,
+        654,
+        878,
+        886,
+        318,
+        157
+      ],
+      "mismatches": [
+        {
+          "capture": 107,
+          "video": "267",
+          "subtitle": "266"
+        },
+        {
+          "capture": 108,
+          "video": "268",
+          "subtitle": "267"
+        },
+        {
+          "capture": 109,
+          "video": "270",
+          "subtitle": "269"
+        }
+      ]
+    }
+  },
+  "normalPlayback720p": {
+    "chrome": {
+      "normalCaptures": 238,
+      "normalAligned": 238,
+      "passed": true
+    },
+    "firefox": {
+      "normalCaptures": 125,
+      "normalAligned": 125,
+      "passed": true
+    }
+  },
+  "blockedManifest": {
+    "events": 26433,
+    "bytes": 2142036,
+    "clock": "From engine creation, excluding app startup and subtitle selection.",
+    "chrome": {
+      "requestsMs": {
+        "sub.ass": 0.8,
+        "fonts.json": 6.5,
+        "face.ttf": 202.4
+      },
+      "firstRenderMs": 201.7,
+      "pausedMasksChanged": true,
+      "consoleErrors": 0
+    },
+    "firefox": {
+      "requestsMs": {
+        "sub.ass": 1.0,
+        "fonts.json": 1.0,
+        "face.ttf": 457.0
+      },
+      "firstRenderMs": 457.0,
+      "pausedMasksChanged": true,
+      "consoleErrors": 0
+    }
+  }
+}
