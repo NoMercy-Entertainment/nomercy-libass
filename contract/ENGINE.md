@@ -52,7 +52,10 @@ through the sample table by the change in `getVideoPlaybackQuality().totalVideoF
 This includes dropped frames. A seek establishes a new counter origin. At normal speed
 a decoder task can update the count just after the pixels change. The presenter rechecks
 the counter and uses the media clock and callback time to correct a conflicting estimate
-at a known sample boundary. At higher speeds it uses the sample index directly.
+at a known sample boundary. On a live seek, an RGB callback beyond the next indexed
+sample can arrive before an earlier one. The presenter skips that prediction. If a
+newer callback arrives and the count advances while awaiting the first sample, the
+new callback establishes the origin. At higher speeds it uses the sample index directly.
 
 The lookup uses the media element's resolved URL and credential mode. It starts with a
 64 KiB range, can skip media boxes, and accepts at most 4 MiB of movie metadata and one
@@ -74,7 +77,9 @@ picture and masks together for 500 ms. If the decoder is still seeking with only
 available and no media error, it grants up to 1,500 ms more for that seek. The browser may
 finish seeking before the first decoded picture arrives. Notifications during the seek cannot
 replace that pair. At timeout the presenter clears both layers. A newer seek replaces the
-previous target and starts its own timeout. The browser can cancel an unfinished seek.
+previous target and starts its own timeout. If the target has changed while the element
+is still seeking, the presenter allows up to 250 ms for its new seeking event. The
+browser can cancel an unfinished seek.
 Video decoding, audio and playback controls still belong to the media element. Compositing
 can add a display refresh of video latency and costs a video texture on WebGL2.
 

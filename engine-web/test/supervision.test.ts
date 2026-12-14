@@ -451,6 +451,21 @@ it('preserves both layers across overlapping long seeks but bounds a stalled dec
   await engine.close();
 });
 
+it('keeps the previous pair when a new currentTime precedes the seeking event', async () => {
+	const { engine, paint, presenter, element } = await beginSeek();
+	await vi.advanceTimersByTimeAsync(499);
+	element.readyState = 4;
+	element.currentTime = 30;
+	await vi.advanceTimersByTimeAsync(2);
+	expect(paint).toHaveBeenCalledOnce();
+	element.readyState = 1;
+	expect(presenter.seek()).toBe(true);
+	await vi.advanceTimersByTimeAsync(300);
+	expect(paint).toHaveBeenCalledOnce();
+	presenter.reset();
+	await engine.close();
+});
+
 it('keeps the previous pair across seeked until the first decoded picture arrives', async () => {
   const { engine, paint, presenter, element } = await beginSeek();
   const target = { ...time, mediaTimeMs: 9000, discontinuity: 1 };

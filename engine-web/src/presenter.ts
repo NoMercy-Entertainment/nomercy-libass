@@ -1,5 +1,5 @@
 import type { PresentationTime, RenderedFrame, TrackRenderer } from './contract.js';
-import { advanceVideoTime, videoSampleTime } from './mp4-timeline.js';
+import { advanceVideoTime, nextVideoSample, videoSampleTime } from './mp4-timeline.js';
 
 interface Snapshot {
   packet: VideoFrame | undefined;
@@ -77,7 +77,14 @@ export class FramePresenter {
 
   private watchPlayback(timeoutMs = 250, seeking?: HTMLVideoElement): void {
     clearTimeout(this.expiry);
+    const target = seeking?.currentTime;
     this.expiry = setTimeout(() => {
+      // currentTime changes synchronously. The corresponding seeking event
+      // can arrive one task after the previous target's timer expires.
+      if (seeking?.seeking && !seeking.error && target !== seeking.currentTime) {
+        this.watchPlayback(250);
+        return;
+      }
       // A long GOP can take longer than the next seek command to decode.
       // HAVE_METADATA exposes the old pixels. Keep their masks until the
       // decoder progresses, with a hard limit for a stuck or lost source.
@@ -331,19 +338,28 @@ export class FramePresenter {
         (at === undefined || (time.rate <= 1 && at !== last?.time.mediaTimeMs))) {
       // Firefox may count the new picture a few milliseconds before it
       // becomes readable. Never pin those old pixels for a future sample.
-      const delay = ((at ?? time.mediaTimeMs) - video.currentTime * 1000) / time.rate;
+      const clock = video.currentTime * 1000;
+      if (at === undefined && last?.seeking && time.rate <= 1 && time.mediaTimeMs > clock) {
+        // After a decoder flush Firefox can announce a picture several
+        // samples ahead and immediately follow it with an earlier one.
+        // Waiting for that first timestamp would block the valid callback.
+        const next = nextVideoSample(video, clock);
+        if (next !== undefined && time.mediaTimeMs > next + 0.001)
+          return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+      }
+      const delay = ((at ?? time.mediaTimeMs) - clock) / time.rate;
       if (delay > 0 && delay < 250) {
         const serial = ++this.serial;
         await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
         if (serial !== this.serial || video.seeking || video.paused)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
         const after = counter();
-        // On a live seek the first RGB callback can announce a picture
-        // more than one sample ahead. If multiple pictures passed during
-        // the wait, it cannot identify the pixels that are readable now.
-        // Leave the previous pair intact until a fresh callback can anchor.
+        // A single count can belong to the requested sample. If a newer
+        // callback is already queued, the decoder may instead have made
+        // that next sample readable. Let it establish the counter origin.
         if (at === undefined && last?.seeking && time.rate <= 1 &&
-            count !== undefined && after !== undefined && after - count > 1)
+            count !== undefined && after !== undefined &&
+            (after - count > 1 || (after > count && this.waiting)))
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
         updateCount(after);
       }

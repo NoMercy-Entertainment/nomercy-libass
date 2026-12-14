@@ -325,19 +325,48 @@ it.each([
 	presenter.reset();
 });
 
-it('does not anchor a live seek to an RGB callback overtaken by multiple samples', async () => {
-	const { presenter, paint, renderer, video } = countedVideo(0.14);
-	await presenter.present({ mediaTimeMs: 140, rate: 1, discontinuity: 0 }, video);
-	presenter.seek();
+async function beginLiveSeek() {
+	const state = countedVideo(0.14);
+	await state.presenter.present({ mediaTimeMs: 140, rate: 1, discontinuity: 0 }, state.video);
+	vi.useFakeTimers();
+	state.presenter.seek();
+	return state;
+}
+
+it.each([
+	{ steps: 2, queued: false },
+	{ steps: 1, queued: true },
+])('discards an overtaken seek callback (advance $steps, queued $queued)', async ({ steps, queued }) => {
+	const { presenter, paint, renderer, video } = await beginLiveSeek();
 	video.currentTime = 0.04;
 	const jump = { mediaTimeMs: 80, rate: 1, discontinuity: 1 };
 	const stale = presenter.present(jump, video);
-	video.frames += 2;
+	const next = () => presenter.present({ ...jump, mediaTimeMs: 140 }, video);
+	const waiting = queued ? next() : undefined;
+	video.frames += steps;
 	video.currentTime = 0.14;
+	await vi.advanceTimersByTimeAsync(42);
 	expect((await stale).kind).toBe('unchanged');
-	expect(paint).toHaveBeenCalledOnce();
-	await presenter.present({ ...jump, mediaTimeMs: 140 }, video);
+	const fresh = waiting ?? next();
+	await vi.advanceTimersByTimeAsync(1);
+	await fresh;
+	expect(paint).toHaveBeenCalledTimes(2);
 	expect(renderer.render).toHaveBeenCalledTimes(2);
 	expect(renderer.render).toHaveBeenLastCalledWith({ ...jump, mediaTimeMs: 140 });
+	presenter.reset();
+});
+
+it('lets the next sample through when a seek callback skips ahead of the decoder', async () => {
+	const { presenter, renderer, video } = await beginLiveSeek();
+	video.currentTime = 0.055;
+	const jump = { mediaTimeMs: 140, rate: 1, discontinuity: 1 };
+	const stale = presenter.present(jump, video);
+	await vi.advanceTimersByTimeAsync(0);
+	expect((await stale).kind).toBe('unchanged');
+	video.currentTime = 0.08;
+	const actual = presenter.present({ ...jump, mediaTimeMs: 80 }, video);
+	await vi.advanceTimersByTimeAsync(1);
+	await actual;
+	expect(renderer.render.mock.calls.map(call => call[0].mediaTimeMs)).toEqual([140, 80]);
 	presenter.reset();
 });

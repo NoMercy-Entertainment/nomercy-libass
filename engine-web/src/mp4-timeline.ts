@@ -162,6 +162,14 @@ const cache = new WeakMap<HTMLVideoElement, {
   index?: Float64Array;
 }>();
 
+// Unlike a callback timestamp, the playback clock can be inside a sample.
+export function nextVideoSample(video: HTMLVideoElement, clockMs: number): number | undefined {
+  const entry = cache.get(video);
+  if (!entry?.index || entry.url !== video.currentSrc) return;
+  const index = sampleIndex(entry.index, clockMs);
+  return index < 0 ? undefined : entry.index[index + 1];
+}
+
 // The next callback can be announced while the previous
 // pixels are still being displayed. Count samples from a known timestamp,
 // including dropped frames. This preserves variable sample durations.
