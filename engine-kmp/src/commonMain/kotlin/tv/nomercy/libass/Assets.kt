@@ -11,7 +11,22 @@ import tv.nomercy.player.video.subtitles.TtfNameParser
 
 internal expect fun fontConcurrency(): Int
 
-internal data class ResolvedTrack(val text: String, val refs: List<AssetRef>)
+internal data class ResolvedTrack(val refs: List<AssetRef>)
+
+// Keep a large script in its original UTF-8 array. Decode at most one line at
+// a time for the metadata readers, handling LF, CRLF and legacy CR scripts.
+internal fun ByteArray.assLines(): Sequence<String> = sequence {
+    var start = 0
+    var i = 0
+    while (i < size) {
+        val ch = this@assLines[i++].toInt()
+        if (ch != 10 && ch != 13) continue
+        yield(decodeToString(start, i - 1))
+        if (ch == 13 && i < size && this@assLines[i].toInt() == 10) i++
+        start = i
+    }
+    if (start < size) yield(decodeToString(start, size))
+}
 
 internal class Assets(
     private val fetch: RendererFetch,
@@ -39,22 +54,22 @@ internal class Assets(
         size += data.size
     }
 
-    suspend fun resolve(track: TrackInput, ready: (String) -> Unit = {}): ResolvedTrack = coroutineScope {
+    suspend fun resolve(track: TrackInput, ready: (ByteArray) -> Unit = {}): ResolvedTrack = coroutineScope {
         val refs = mutableListOf<AssetRef>()
         val manifest = track.fonts.manifestUrl?.takeIf { track.fonts.urls.isEmpty() }
         val list = manifest?.let {
             async(start = CoroutineStart.UNDISPATCHED) { read(it, Failure.FONT_MANIFEST_INVALID) }
         }
-        val text = when (val source = track.source) {
-            is TrackSource.Text -> source.text
+        val bytes = when (val source = track.source) {
+            is TrackSource.Text -> source.text.encodeToByteArray()
             is TrackSource.Url -> {
                 refs += AssetRef(source.url, AssetKind.Subtitle)
-                fetch.fetch(source.url, AssetKind.Subtitle).decodeToString()
+                fetch.fetch(source.url, AssetKind.Subtitle)
             }
         }
-        ready(text)
+        ready(bytes)
         val urls = track.fonts.urls.toMutableSet()
-        val wanted = if (list == null) emptySet() else AssFontNames.parse(text).map { it.lowercase() }.toSet()
+        val wanted = if (list == null) emptySet() else AssFontNames.parse(bytes.assLines()).map { it.lowercase() }.toSet()
         manifest?.takeIf { wanted.isNotEmpty() }?.let { url ->
             val json = list?.await()?.decodeToString() ?: return@let
             val files = FontManifest.parse(json, url)
@@ -66,7 +81,7 @@ internal class Assets(
                 else urls -= path
             }
         }
-        ResolvedTrack(text, refs + urls.map { AssetRef(it, AssetKind.Font) })
+        ResolvedTrack(refs + urls.map { AssetRef(it, AssetKind.Font) })
     }
 
     private suspend fun read(url: String, failure: Failure): ByteArray? = try {

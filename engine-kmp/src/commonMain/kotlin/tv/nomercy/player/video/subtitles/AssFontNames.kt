@@ -13,11 +13,6 @@ private val FONT_OVERRIDE = Regex("""\\fn([^\\}]+)""")
 
 // Which fonts an .ass file actually asks for.
 //
-// This has to happen before the track is handed to the renderer: libass resolves
-// a font at the moment it draws, and a font added afterwards is a cue that
-// rendered in the wrong typeface with nothing reported. So the subtitle is read
-// first, its fonts fetched, and only then does the track load.
-//
 // A faithful port of the Android extractor rather than a fresh reading of the
 // spec, because the Android one has been in front of real files for a year and
 // this must not disagree with it.
@@ -26,11 +21,13 @@ public object AssFontNames {
     // Fonts are named in two places and both matter. A style names one for every
     // line that uses it; an inline \fn override names one for a single line, and
     // a file whose styles all say Arial can still need three others.
-    public fun parse(content: String): List<String> {
+    public fun parse(content: String): List<String> = parse(content.lineSequence())
+
+    internal fun parse(lines: Sequence<String>): List<String> {
         val fonts: MutableSet<String> = linkedSetOf()
         var section: Section = Section.Other
 
-        for (raw in content.lineSequence()) {
+        for (raw in lines) {
             val line: String = raw.trim()
             val heading: Section? = sectionOf(line)
             if (heading != null) {

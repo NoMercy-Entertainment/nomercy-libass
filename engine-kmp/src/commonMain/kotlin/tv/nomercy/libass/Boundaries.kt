@@ -3,7 +3,9 @@ package tv.nomercy.libass
 import tv.nomercy.player.video.ass.timing.AssTrackModel
 
 /** A sorted time index. Keeping dialogue text here duplicates libass's entire track. */
-internal class Boundaries(script: String) {
+internal class Boundaries(lines: Sequence<String>) {
+    constructor(script: String) : this(script.lineSequence())
+
     private var times = LongArray(128)
     private var size = 0
     val events: Int get() = size / 2
@@ -11,7 +13,7 @@ internal class Boundaries(script: String) {
     init {
         var start = 1
         var end = 2
-        for (raw in script.lineSequence()) {
+        for (raw in lines) {
             val line = raw.trimStart()
             if (line.startsWith("Format:", ignoreCase = true)) {
                 val fields = line.substringAfter(':').split(',').map { it.trim().lowercase() }

@@ -96,7 +96,7 @@ internal class NativeAssRenderer(
     override fun loadTrackBytes(content: ByteArray): Unit = lock.withLock {
         if (released) return
         // Only the header is decoded; the guard and the PlayRes keys live there.
-        val header: String = content.decodeToString(0, minOf(content.size, HEADER_BYTES))
+        val header: String = content.assHeader()
         // Structural gate before ass_read_memory — see AssContentGuard.
         if (!looksLikeAssScript(header)) {
             trackBytes = null
@@ -349,9 +349,6 @@ internal class NativeAssRenderer(
         // Every ASS header ends well inside this; [Events] on the densest track
         // here is line 40.
         const val HEADER_LINES = 200
-
-        // 200 header lines fit well inside this.
-        const val HEADER_BYTES = 128 * 1024
     }
 }
 

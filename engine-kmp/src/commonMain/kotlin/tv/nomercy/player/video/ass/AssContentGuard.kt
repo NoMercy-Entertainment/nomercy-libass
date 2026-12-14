@@ -8,6 +8,10 @@
 
 package tv.nomercy.player.video.ass
 
+internal fun ByteArray.assHeader(): String = decodeToString(0, minOf(size, ASS_HEADER_BYTES))
+
+private const val ASS_HEADER_BYTES = 128 * 1024
+
 // Structural gate before any native ass_read_memory call — not a parser,
 // just rejects content with no recognisable ASS header before it reaches
 // a native call that Kotlin/Native can't always guard with runCatching.

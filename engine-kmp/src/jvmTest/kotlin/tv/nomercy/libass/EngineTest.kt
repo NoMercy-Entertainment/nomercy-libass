@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 
 internal fun renderer(): LibassEngine =
     LibassEngine(assertNotNull(AssRenderers.create(AssPlatformContext()))) { _, _ -> error("Unexpected fetch") }
@@ -18,6 +19,36 @@ internal fun renderer(): LibassEngine =
 internal val screen = Size(320, 180)
 
 class EngineTest {
+    @Test
+    fun metadataUsesOriginalUtf8BytesWithMixedLineEndings() = runTest {
+        val lines = listOf("[Script Info]", "Title: \u65e5\u672c", "[Events]", "Dialogue: 0,0:00:01.00,0:00:02.00,sample")
+        val bytes = ("\uFEFF" + lines[0] + "\r\n" + lines[1] + "\r" + lines[2] + "\n" + lines[3]).encodeToByteArray()
+        val assets = Assets({ _, _ -> bytes }) { throw it }
+        assets.resolve(TrackInput("id", TrackSource.Url("/test.ass"))) { original ->
+            assertSame(bytes, original)
+            assertEquals(lines, original.assLines().map { it.removePrefix("\uFEFF") }.toList())
+            assertEquals(1000L, Boundaries(original.assLines()).nextBoundaryAfter(0))
+        }
+    }
+
+    @Test
+    fun exhaustionFailsTheTrackAndAllowsAnExplicitReplacement() = runTest {
+        val engine = LibassEngine(assertNotNull(AssRenderers.create(AssPlatformContext()))) { _, _ ->
+            throw OutOfMemoryError("test")
+        }
+        try {
+            val error = assertFailsWith<RendererError> {
+                engine.loadTrack(TrackInput("large", TrackSource.Url("/large.ass")))
+            }
+            assertEquals(Failure.ENGINE_OUT_OF_MEMORY, error.failure)
+            assertEquals(RendererState.Failed, engine.state())
+            engine.loadTrack(TrackInput("small", TrackSource.Text(fixture("static.ass"))))
+            assertEquals(RendererState.Ready, engine.state())
+        } finally {
+            engine.close()
+        }
+    }
+
 	@Test
 	fun missingDialogueUsesAnAvailableFaceOfTheSameStyle() {
 		val fallback = FallbackFamily()

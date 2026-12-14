@@ -6,9 +6,12 @@ import kotlinx.coroutines.ensureActive
 import tv.nomercy.player.video.ass.ByteTrackRenderer
 import tv.nomercy.player.video.ass.fonts.TwoTierFontCache
 import tv.nomercy.player.video.subtitles.TtfNameParser
+import tv.nomercy.player.video.ass.assHeader
 import tv.nomercy.player.video.ass.looksLikeAssScript
 import tv.nomercy.player.video.subtitles.AssRenderer
 import kotlin.math.roundToInt
+
+internal expect fun Error.isMemoryExhausted(): Boolean
 
 public class RendererError(public val failure: Failure, cause: Throwable? = null) :
     Exception(failure.code, cause)
@@ -125,15 +128,14 @@ public class LibassEngine(
         val current = token
         status = RendererState.Loading
         try {
-            val resolved = assets.resolve(track) { text ->
+            val resolved = assets.resolve(track) { bytes ->
                 if (current != token) throw RendererError(Failure.TRACK_SUPERSEDED)
-                if (!looksLikeAssScript(text)) throw RendererError(Failure.TRACK_INVALID)
+                if (!looksLikeAssScript(bytes.assHeader())) throw RendererError(Failure.TRACK_INVALID)
                 if (!replacing) native.clearFonts()
-                val bytes = text.encodeToByteArray()
                 currentBytes = bytes
                 install(bytes)
                 if (!native.hasTrack()) throw RendererError(Failure.TRACK_INVALID)
-                model = Boundaries(text)
+                model = Boundaries(bytes.assLines())
                 // The native frame loop can draw while manifest and font I/O suspend.
                 status = RendererState.Ready
             }
@@ -150,9 +152,11 @@ public class LibassEngine(
             if (token == current) reset(blank = currentBytes != null)
             report(RendererError(Failure.TRACK_ABORTED, cancelled))
             throw cancelled
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
             val error = when {
+                failure is Error && !failure.isMemoryExhausted() -> throw failure
                 current != token -> RendererError(Failure.TRACK_SUPERSEDED, failure)
+                failure is Error -> RendererError(Failure.ENGINE_OUT_OF_MEMORY, failure)
                 failure is RendererError -> failure
                 else -> RendererError(Failure.TRACK_INVALID, failure)
             }

@@ -103,7 +103,7 @@ internal class AppleAssRenderer(
 
     override fun loadTrackBytes(content: ByteArray) {
         if (released) return
-        val header: String = content.decodeToString(0, minOf(content.size, HEADER_BYTES))
+        val header: String = content.assHeader()
         // Structural gate before ass_read_memory — see AssContentGuard.
         // Primary defence here: a libass trap generally isn't catchable
         // from Kotlin/Native, unlike the JVM binding's runCatching.
@@ -287,4 +287,3 @@ private const val APPLE_BITMAP_CACHE_MEGABYTES: Int = 1
 // and one only macOS could see, because appleMain compiles nowhere else. It
 // reached CI as "Name expected" and had never failed a local build.
 private const val HEADER_LINES: Int = 200
-private const val HEADER_BYTES: Int = 128 * 1024
