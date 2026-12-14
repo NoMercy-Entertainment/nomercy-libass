@@ -75,6 +75,7 @@ internal class AppleAssRenderer(
     private var storageHeight: Int = 0
     private var hostStorage: Boolean = false
     private var fontScale: Double = 1.0
+    private val fallback = FallbackFamily()
     private var released: Boolean = false
 
     override fun addFont(name: String, data: ByteArray) {
@@ -82,6 +83,7 @@ internal class AppleAssRenderer(
         memScoped {
             ass_add_font(library, name.cstr.ptr, data.refTo(0), data.size)
         }
+        fallback.add(name)
         disposeRenderer()
     }
 
@@ -93,6 +95,7 @@ internal class AppleAssRenderer(
         if (released) return
         ass_clear_fonts(library)
         nm_fallback(library)
+        fallback.clear()
         disposeRenderer()
     }
 
@@ -109,6 +112,7 @@ internal class AppleAssRenderer(
             disposeTrack()
             return
         }
+        fallback.select(header)
         trackBytes = content
         // Primed from the script, because one title ships tracks authored in
         // different spaces — No Game No Life's alternative track is 1280x720
@@ -217,7 +221,7 @@ internal class AppleAssRenderer(
         val created: CPointer<ASS_Renderer> = ass_renderer_init(library) ?: return null
         // Not optional. Without a font provider libass renders nothing, and
         // every other call still succeeds.
-        ass_set_fonts(created, null, "Roboto", FONT_PROVIDER_NONE, null, 1)
+        ass_set_fonts(created, null, fallback.family("Roboto"), FONT_PROVIDER_NONE, null, 1)
 
         // Before anything is drawn. libass defaults to 128MB of bitmap cache,
         // and the Apple target that matters most here is a television box with

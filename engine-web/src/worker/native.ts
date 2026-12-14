@@ -1,6 +1,8 @@
+import { fallbackFamily } from '../fonts/fallback.js';
+import { readFontFamilyNames } from '../fonts/font-names.js';
 import { scaleAssFontSize } from '../fonts/style-scale.js';
 import type { SubtitleImage } from '../contract.js';
-import type { Command } from './protocol.js';
+import type { Command, Font } from './protocol.js';
 
 export interface Module {
   HEAPU8: Uint8Array;
@@ -26,6 +28,8 @@ export interface Module {
 export class Native {
   private script = '';
   private appliedScale = 1;
+  private fontsChanged = false;
+  private families: string[] = [];
   private library = 0;
   private renderer = 0;
   private track = 0;
@@ -51,6 +55,8 @@ export class Native {
     if (this.library) this.api._ass_library_done(this.library);
     if (this.changed) this.api._free(this.changed);
     this.track = this.library = this.renderer = this.changed = 0;
+    this.families = [];
+    this.script = '';
   }
 
   load(input: Extract<Command, { kind: 'load' }>): void {
@@ -59,19 +65,35 @@ export class Native {
     this.library = api._ass_library_init();
     if (!this.library) throw Error('No library');
     api._ass_set_extract_fonts?.(this.library, 1);
-    for (const { name, bytes } of input.fonts) {
-      this.buffer(bytes, ptr => api.ccall('ass_add_font', null,
-        ['number', 'string', 'number', 'number'], [this.library, name, ptr, bytes.length]));
-    }
+    for (const font of input.fonts) this.register(font);
     this.script = input.text;
     this.appliedScale = 1;
     this.parse(this.script);
     this.renderer = api._ass_renderer_init(this.library);
     this.changed = api._malloc(4);
     if (!this.renderer || !this.changed) throw Error('No renderer');
-    api.ccall('ass_set_fonts', null, ['number', 'string', 'string', 'number', 'number', 'number'],
-      [this.renderer, '/fonts/fallback.ttf', 'sans-serif', 0, 0, 1]);
+    this.refreshFonts();
     api._ass_set_cache_limits(this.renderer, input.glyphs, input.megabytes);
+  }
+
+  private register({ name, bytes }: Font): void {
+    const buffer = bytes.buffer instanceof ArrayBuffer && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer : bytes.slice().buffer;
+    this.families.push(...readFontFamilyNames(buffer));
+    this.buffer(bytes, ptr => this.api.ccall('ass_add_font', null,
+      ['number', 'string', 'number', 'number'], [this.library, name, ptr, bytes.length]));
+  }
+
+  addFont(font: Font): void {
+    this.register(font);
+    this.fontsChanged = true;
+  }
+
+  private refreshFonts(): void {
+    this.fontsChanged = false;
+    const fallback = fallbackFamily(this.script.slice(0, 65536), this.families);
+    this.api.ccall('ass_set_fonts', null, ['number', 'string', 'string', 'number', 'number', 'number'],
+      [this.renderer, '/fonts/fallback.ttf', fallback, 0, 0, 1]);
   }
 
   private parse(text: string): void {
@@ -88,6 +110,7 @@ export class Native {
   render(input: Extract<Command, { kind: 'render' }>): SubtitleImage[] | undefined {
     const { api, renderer } = this;
     if (!this.track) return [];
+    if (this.fontsChanged) this.refreshFonts();
     api._ass_set_frame_size(renderer, input.width, input.height);
     api._ass_set_storage_size(renderer, input.sourceWidth || input.width, input.sourceHeight || input.height);
     api._ass_set_pixel_aspect?.(renderer, input.aspect);

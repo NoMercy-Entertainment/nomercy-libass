@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { nextBoundary, timeline } from '../src/frame.js';
-import { Assets } from '../src/fonts/assets.js';
+import { fallbackFamily } from '../src/fonts/fallback.js';
+import { Assets, downloadLimit } from '../src/fonts/assets.js';
 import { expect, it } from 'vitest';
 import { createLibassEngine, memoryStorage } from '../src/index.js';
 
@@ -52,12 +53,18 @@ it('resolves all matching faces, direct fonts and the source without creating a 
 it('bounds all selected fonts together and preserves order under parallel fetch', async () => {
   const face = new Uint8Array(await readFile('../native/fonts/default.ttf'));
   const issues: string[] = [];
-  const assets = new Assets({ fetch: async () => face, governor: { maxFontBytes: face.length } },
+  const storage = memoryStorage(face.length * 2);
+  const assets = new Assets({ storage, fetch: async () => face, governor: { maxFontBytes: face.length } },
     error => issues.push(error.code));
   const result = await assets.fonts([{ url: 'a.ttf', kind: 'font' }, { url: 'b.ttf', kind: 'font' }],
     new AbortController().signal);
   expect(result.map(font => font.name)).toEqual(['a.ttf']);
   expect(issues).toEqual(['libass:engine/out-of-memory']);
+  expect(await storage.get('b.ttf')).toBeNull();
+  const cached = await assets.fonts([{ url: 'a.ttf', kind: 'font' }, { url: 'b.ttf', kind: 'font' }],
+    new AbortController().signal);
+  expect(cached.map(font => font.name)).toEqual(['a.ttf']);
+  expect(issues).toHaveLength(2);
 });
 
 it('finds the next edge after overlapping events in a reordered format', () => {
@@ -84,4 +91,36 @@ it('indexes each face in a collection by family and file digest', async () => {
   expect(two.id.faceIndex).toBe(1);
   expect(one.id.hash).toMatch(/^[a-f0-9]{64}$/u);
   expect(one.id.hash).toBe(two.id.hash);
+});
+
+it('caps concurrent requests by available resources and respects a configured limit', async () => {
+	expect(downloadLimit({ hardwareConcurrency: 16, deviceMemory: 8 })).toBe(12);
+	expect(downloadLimit({ hardwareConcurrency: 16, deviceMemory: 1 })).toBe(2);
+	expect(downloadLimit({ hardwareConcurrency: 12, connection: { effectiveType: '3g' } })).toBe(3);
+	expect(downloadLimit({ hardwareConcurrency: 8, connection: { saveData: true } })).toBe(1);
+	const face = new Uint8Array(await readFile('../native/fonts/default.ttf'));
+	let active = 0;
+	let maximum = 0;
+	const assets = new Assets({
+		fontTiming: { maxConcurrentDownloads: 3 },
+		fetch: async () => {
+			maximum = Math.max(maximum, ++active);
+			await new Promise(resolve => setTimeout(resolve, 5));
+			active--;
+			return face;
+		},
+	}, error => { throw error; });
+	const refs = Array.from({ length: 7 }, (_, index) => ({ kind: 'font' as const, url: index + '.ttf' }));
+	const result = await assets.fonts(refs, new AbortController().signal);
+	expect(result.map(font => font.name)).toEqual(refs.map(ref => ref.url));
+	expect(maximum).toBe(3);
+});
+
+it('prefers an available face of the dialogue style for a missing family', () => {
+	const fonts = ['Gelasio', 'Cousine'];
+	const style = (face: string) => 'Style: Signs,Times,36\nStyle: Default,' + face + ',24';
+	expect(fallbackFamily(style('Courier New'), fonts)).toBe('Cousine');
+	expect(fallbackFamily(style('Noto Serif'), fonts)).toBe('Gelasio');
+	expect(fallbackFamily(style('sans-serif'), fonts)).toBe('sans-serif');
+	expect(fallbackFamily(style('Cambria'), [])).toBe('sans-serif');
 });

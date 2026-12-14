@@ -1,10 +1,15 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import tv.nomercy.player.video.ass.fonts.TwoTierFontCache
 import tv.nomercy.player.video.subtitles.AssFontNames
 import tv.nomercy.player.video.subtitles.FontManifest
 import tv.nomercy.player.video.subtitles.TtfNameParser
+
+internal expect fun fontConcurrency(): Int
 
 internal data class ResolvedTrack(val text: String, val refs: List<AssetRef>)
 
@@ -34,8 +39,12 @@ internal class Assets(
         size += data.size
     }
 
-    suspend fun resolve(track: TrackInput): ResolvedTrack {
+    suspend fun resolve(track: TrackInput, ready: (String) -> Unit = {}): ResolvedTrack = coroutineScope {
         val refs = mutableListOf<AssetRef>()
+        val manifest = track.fonts.manifestUrl?.takeIf { track.fonts.urls.isEmpty() }
+        val list = manifest?.let {
+            async(start = CoroutineStart.UNDISPATCHED) { read(it, Failure.FONT_MANIFEST_INVALID) }
+        }
         val text = when (val source = track.source) {
             is TrackSource.Text -> source.text
             is TrackSource.Url -> {
@@ -43,10 +52,11 @@ internal class Assets(
                 fetch.fetch(source.url, AssetKind.Subtitle).decodeToString()
             }
         }
+        ready(text)
         val urls = track.fonts.urls.toMutableSet()
-        val wanted = AssFontNames.parse(text).map { it.lowercase() }.toSet()
-        track.fonts.manifestUrl?.takeIf { wanted.isNotEmpty() }?.let { url ->
-            val json = read(url, Failure.FONT_MANIFEST_INVALID)?.decodeToString() ?: return@let
+        val wanted = if (list == null) emptySet() else AssFontNames.parse(text).map { it.lowercase() }.toSet()
+        manifest?.takeIf { wanted.isNotEmpty() }?.let { url ->
+            val json = list?.await()?.decodeToString() ?: return@let
             val files = FontManifest.parse(json, url)
             if (files.isEmpty() && json.trim() != "[]") report(RendererError(Failure.FONT_MANIFEST_INVALID))
             val families = FontManifest.families(json)
@@ -56,7 +66,7 @@ internal class Assets(
                 else urls -= path
             }
         }
-        return ResolvedTrack(text, refs + urls.map { AssetRef(it, AssetKind.Font) })
+        ResolvedTrack(text, refs + urls.map { AssetRef(it, AssetKind.Font) })
     }
 
     private suspend fun read(url: String, failure: Failure): ByteArray? = try {
@@ -68,37 +78,48 @@ internal class Assets(
         null
     }
 
-    suspend fun load(refs: List<AssetRef>, active: () -> Boolean): List<Pair<String, ByteArray>> {
+    suspend fun load(
+        refs: List<AssetRef>,
+        attach: (String, ByteArray) -> Unit = { _, _ -> },
+        active: () -> Boolean,
+    ): List<Pair<String, ByteArray>> = coroutineScope {
         val result = mutableListOf<Pair<String, ByteArray>>()
         val attached = mutableListOf<String>()
         val seen = mutableSetOf<String>()
         var remaining = Defaults.maxFontBytes
-        for (ref in refs) {
-            if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
-            if (ref.kind != AssetKind.Font) continue
-            val file = ref.url.substringBefore('?').substringBefore('#').substringAfterLast('/').lowercase()
-            val stored = cache[ref.url] ?: disk?.get(ref.url)?.bytes
-            val bytes = stored ?: read(ref.url, Failure.FONT_MISSING) ?: continue
-            if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
-            if (bytes.size > remaining) {
-                report(RendererError(Failure.ENGINE_OUT_OF_MEMORY))
-                continue
+        val queue = refs.filter { it.kind == AssetKind.Font }.iterator()
+        suspend fun consume() {
+            while (queue.hasNext()) {
+                if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
+                val ref = queue.next()
+                val file = ref.url.substringBefore('?').substringBefore('#').substringAfterLast('/').lowercase()
+                val stored = cache[ref.url] ?: disk?.get(ref.url)?.bytes
+                val bytes = stored ?: read(ref.url, Failure.FONT_MISSING) ?: continue
+                if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
+                if (bytes.size > remaining) {
+                    report(RendererError(Failure.ENGINE_OUT_OF_MEMORY))
+                    continue
+                }
+                val names = TtfNameParser.extractFontNames(bytes, "").filter { it.isNotBlank() }
+                if (names.isEmpty()) {
+                    report(RendererError(Failure.FONT_UNREADABLE))
+                    continue
+                }
+                if (disk == null) remember(ref.url, bytes)
+                if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
+                val fresh = names.filter { seen.add(it.lowercase()) }
+                if (fresh.isEmpty()) continue
+                remaining -= bytes.size
+                attached += file
+                result += fresh.first() to bytes
+                attach(fresh.first(), bytes)
+                if (stored == null) disk?.put(ref.url, bytes)
             }
-            val names = TtfNameParser.extractFontNames(bytes, "").filter { it.isNotBlank() }
-            if (names.isEmpty()) {
-                report(RendererError(Failure.FONT_UNREADABLE))
-                continue
-            }
-            if (stored == null) disk?.put(ref.url, bytes)
-            if (disk == null) remember(ref.url, bytes)
-            val fresh = names.filter { seen.add(it.lowercase()) }
-            if (fresh.isEmpty()) continue
-            remaining -= bytes.size
-            attached += file
-            result += fresh.first() to bytes
         }
+        val workers = List(minOf(refs.size, fontConcurrency())) { async { consume() } }
+        workers.forEach { it.await() }
         if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
         files = attached
-        return result
+        result
     }
 }

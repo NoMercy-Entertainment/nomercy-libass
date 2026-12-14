@@ -504,3 +504,25 @@ it.each(['seek', 'reset'] as const)('cancels the active and queued frames on %s'
   expect(paint).not.toHaveBeenCalled();
   await engine.close();
 });
+
+it('never attaches a delayed manifest to the next track', async () => {
+	let release: (value: Uint8Array) => void = () => {};
+	const pending = new Promise<Uint8Array>(resolve => { release = resolve; });
+	const calls: string[] = [];
+	const engine = await createLibassEngine({ fetch: async url => {
+		calls.push(url);
+		return pending;
+	} });
+	const readyTokens: number[] = [];
+	engine.on('fontsReady', token => readyTokens.push(token));
+	const first = await engine.loadTrack({ ...track, fonts: { manifestUrl: 'fonts.json' } });
+	expect(first.fontsNow).toBe(0);
+	expect(engine.state()).toBe('ready');
+	const second = await engine.loadTrack({ ...track, id: 'next' });
+	release(new TextEncoder().encode('["late.ttf"]'));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(calls).toEqual(['fonts.json']);
+	expect(readyTokens).toEqual([second.token]);
+	expect(engine.stats().fonts).toBe(0);
+	await engine.close();
+});

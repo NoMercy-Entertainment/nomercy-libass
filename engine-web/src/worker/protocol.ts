@@ -5,6 +5,7 @@ export type Command =
   | { kind: 'load'; text: string; fonts: Font[]; glyphs: number; megabytes: number }
   | { kind: 'render'; time: number; width: number; height: number; sourceWidth: number;
       sourceHeight: number; aspect: number; scale: number; limit: number; force: boolean }
+  | { kind: 'font'; font: Font }
   | { kind: 'clear' };
 
 export type Reply = { id: number; images?: SubtitleImage[]; error?: string };

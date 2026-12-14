@@ -1,8 +1,11 @@
 package tv.nomercy.libass
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import tv.nomercy.player.video.ass.AssPlatformContext
 import tv.nomercy.player.video.ass.AssRenderers
+import tv.nomercy.player.video.ass.FallbackFamily
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -15,6 +18,20 @@ internal fun renderer(): LibassEngine =
 internal val screen = Size(320, 180)
 
 class EngineTest {
+	@Test
+	fun missingDialogueUsesAnAvailableFaceOfTheSameStyle() {
+		val fallback = FallbackFamily()
+		fallback.select("Style: Signs,Courier New,18\nStyle: Default,Noto Serif,24")
+		assertEquals("Roboto", fallback.family("Roboto"))
+		fallback.add("Cousine")
+		fallback.add("Gelasio")
+		assertEquals("Gelasio", fallback.family("Roboto"))
+		fallback.select("Style: Default,Consolas,24")
+		assertEquals("Cousine", fallback.family("Roboto"))
+		fallback.clear()
+		assertEquals("Roboto", fallback.family("Roboto"))
+	}
+
     @Test
     fun boundarySearchSkipsDuplicateEdgesAndRespectsEventFormat() {
         val script = """
@@ -29,6 +46,14 @@ class EngineTest {
         assertEquals(null, index.nextBoundaryAfter(2000))
     }
 
+	@Test
+	fun embeddedFilesSupersedeTheManifest() = runTest {
+		val assets = Assets({ _, _ -> error("Unexpected fetch") }) { throw it }
+		val fonts = FontSources("/fonts.json", listOf("/face.ttf", "/face.ttf"))
+		val track = TrackInput("id", TrackSource.Text("[Script Info]"), fonts)
+		assertEquals(listOf(AssetRef("/face.ttf", AssetKind.Font)), assets.resolve(track).refs)
+	}
+
     @Test
     fun fontCacheSurvivesTrackSwitchAndClearsOnClose() = runTest {
         val face = checkNotNull(EngineTest::class.java.getResourceAsStream("/default.ttf")).use { it.readBytes() }
@@ -40,6 +65,38 @@ class EngineTest {
         assets.close()
         assets.load(refs) { true }
         assertEquals(2, reads)
+    }
+
+    @Test
+    fun rendersWhileTheManifestIsBlockedAndRedrawsThePausedCue() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val face = checkNotNull(EngineTest::class.java.getResourceAsStream("/default.ttf")).use { it.readBytes() }
+        val renderer = LibassEngine(assertNotNull(AssRenderers.create(AssPlatformContext()))) { url, _ ->
+            when (url) {
+                "sub.ass" -> fixture("static.ass").replace("Roboto", "Display").encodeToByteArray()
+                "https://example.test/fonts.json" -> {
+                    started.complete(Unit)
+                    release.await()
+                    """["one.ttf"]""".encodeToByteArray()
+                }
+                "https://example.test/one.ttf" -> face
+                else -> error(url)
+            }
+        }
+        renderer.setSurface(Surface(screen, 1.0, screen, screen))
+        val time = PresentationTime(1000, 0.0, 0)
+        val pending = async {
+            renderer.loadTrack(TrackInput("id", TrackSource.Url("sub.ass"), FontSources("https://example.test/fonts.json")))
+        }
+        started.await()
+        assertEquals(RendererState.Ready, renderer.state())
+        val fallback = assertIs<RenderedFrame.Frame>(renderer.render(time))
+        release.complete(Unit)
+        assertEquals(1, pending.await().fontsNow)
+        val updated = assertIs<RenderedFrame.Frame>(renderer.render(time))
+        assertEquals(fallback.generation + 1, updated.generation)
+        renderer.close()
     }
 
     @Test

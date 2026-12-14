@@ -125,26 +125,29 @@ public class LibassEngine(
         val current = token
         status = RendererState.Loading
         try {
-            val resolved = assets.resolve(track)
-            if (!looksLikeAssScript(resolved.text)) throw RendererError(Failure.TRACK_INVALID)
-            val fonts = assets.load(resolved.refs) { current == token }
+            val resolved = assets.resolve(track) { text ->
+                if (current != token) throw RendererError(Failure.TRACK_SUPERSEDED)
+                if (!looksLikeAssScript(text)) throw RendererError(Failure.TRACK_INVALID)
+                if (!replacing) native.clearFonts()
+                val bytes = text.encodeToByteArray()
+                currentBytes = bytes
+                install(bytes)
+                if (!native.hasTrack()) throw RendererError(Failure.TRACK_INVALID)
+                model = Boundaries(text)
+                // The native frame loop can draw while manifest and font I/O suspend.
+                status = RendererState.Ready
+            }
+            val fonts = assets.load(resolved.refs, attach = { name, bytes ->
+                native.addFont(name, bytes)
+                fontCount++
+                invalidate()
+            }) { current == token }
             currentCoroutineContext().ensureActive()
             if (current != token) throw RendererError(Failure.TRACK_SUPERSEDED)
-            val parsed = Boundaries(resolved.text)
-            if (!replacing) native.clearFonts()
-            fonts.forEach { (name, data) -> native.addFont(name, data) }
-            val bytes = resolved.text.encodeToByteArray()
-            currentBytes = bytes
-            if (native is ByteTrackRenderer) native.loadTrackBytes(bytes)
-            else native.loadTrack(resolved.text)
-            if (!native.hasTrack()) throw RendererError(Failure.TRACK_INVALID)
             loadedFonts = assets.files
-            model = parsed
-            fontCount = fonts.size
-            status = RendererState.Ready
-            return LoadResult(token, parsed.events, fontCount)
+            return LoadResult(token, model?.events ?: 0, fonts.size)
         } catch (cancelled: CancellationException) {
-            if (token == current) status = RendererState.Idle
+            if (token == current) reset(blank = currentBytes != null)
             report(RendererError(Failure.TRACK_ABORTED, cancelled))
             throw cancelled
         } catch (failure: Exception) {

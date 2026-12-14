@@ -1,5 +1,5 @@
 import type {
-  LibassEngineOptions, PlannedRange, PresentationTime, RenderedFrame, RendererEvents, RendererState,
+  AssetRef, LibassEngineOptions, PlannedRange, PresentationTime, RenderedFrame, RendererEvents, RendererState,
   Surface, TrackInput, TrackRenderer,
 } from './contract.js';
 import { memoryStorage } from './fonts/memory.js';
@@ -18,6 +18,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     limits.renderWatchdogMs, crashed);
   let installed: Extract<import('./worker/protocol.js').Command, { kind: 'load' }> | undefined;
   let recovering = false;
+  let recovery: Promise<void> | undefined;
   let disabled = false;
   let restarts: number[] = [];
   const handlers: Listeners = {
@@ -68,6 +69,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     release();
     invalidate();
     installed = undefined;
+    recovery = undefined;
     recovering = false;
     controller?.abort();
     controller = undefined;
@@ -79,7 +81,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     // When loading, the rejected request drives recovery inside install().
     if (state !== 'ready' || !installed || !controller) return;
     invalidate();
-    void install(token, controller.signal, true).catch(() => {
+    recovery = install(token, controller.signal, true).catch(() => {
       // The final failed attempt was reported by install().
     });
   }
@@ -122,6 +124,30 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     throw new RendererError('libass:track/aborted');
   }
 
+  async function attachFonts(current: number, signal: AbortSignal, references: () => Promise<AssetRef[]>) {
+    const refs = await references();
+    if (signal.aborted || current !== token) return;
+    for (const ref of refs) hold(ref.url);
+    await assets.fonts(refs, signal, async font => {
+      // A replacement worker only has the fonts sent in its load message.
+      if (recovering) await recovery;
+      if (signal.aborted || current !== token || !installed || state !== 'ready') return;
+      installed.fonts.push(font);
+      try {
+        await bridge.send({ kind: 'font', font });
+      } catch (error) {
+        if (!(error instanceof RendererError) || error.code !== 'libass:engine/crashed') throw error;
+        // The restart replays all registered faces, including this one.
+        await recovery;
+        if (state !== 'ready') return;
+      }
+      if (signal.aborted || current !== token || !installed) return;
+      fonts = installed.fonts.length;
+      invalidate();
+    });
+    if (current === token && !signal.aborted) handlers.fontsReady.forEach(fn => fn(current));
+  }
+
   async function loadTrack(track: TrackInput, signal?: AbortSignal) {
     if (state === 'closed') throw new RendererError('libass:engine/closed');
     if (disabled) throw new RendererError('libass:engine/crashed');
@@ -143,26 +169,26 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     try {
       if (track.source.kind === 'url') hold(track.source.url);
       if (track.fonts?.manifestUrl) hold(track.fonts.manifestUrl);
-      const { text, refs } = await assets.resolve(track, local.signal);
+      const { text, references } = await assets.start(track, local.signal);
       if (local.signal.aborted) throw new RendererError('libass:track/aborted');
-      for (const ref of refs) hold(ref.url);
-      const files = await assets.fonts(refs, local.signal);
-      if (local.signal.aborted) throw new RendererError('libass:track/aborted');
-      installed = { kind: 'load', text, fonts: files, glyphs: limits.glyphCacheMax,
+      installed = { kind: 'load', text, fonts: [], glyphs: limits.glyphCacheMax,
         megabytes: limits.bitmapCacheMegabytes };
       await install(current, local.signal);
       if (local.signal.aborted) throw new RendererError('libass:track/aborted');
       boundaries = timeline(text);
-      fonts = files.length;
-      const result = { token, events: boundaries.length / 2, fontsNow: fonts };
+      const result = { token, events: boundaries.length / 2, fontsNow: 0 };
       transition('ready');
-      handlers.fontsReady.forEach(fn => fn(current));
+      void attachFonts(current, local.signal, references).catch(error => {
+        if (current === token && !local.signal.aborted)
+          report(error instanceof RendererError ? error : new RendererError('libass:font/unreadable', error));
+      });
       return result;
     } catch (cause) {
       const error = current !== token ? new RendererError('libass:track/superseded')
         : local.signal.aborted ? new RendererError('libass:track/aborted')
           : cause instanceof RendererError ? cause : new RendererError('libass:track/invalid', cause);
       if (current === token) transition(local.signal.aborted ? 'idle' : 'failed');
+      local.abort();
       if (current === token) {
         release();
         recovering = false;

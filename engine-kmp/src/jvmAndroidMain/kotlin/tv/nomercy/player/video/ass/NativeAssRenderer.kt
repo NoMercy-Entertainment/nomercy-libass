@@ -63,11 +63,13 @@ internal class NativeAssRenderer(
     private var storageHeight: Int = 0
     private var hostStorage: Boolean = false
     private var fontScale: Double = 1.0
+    private val fallback = FallbackFamily()
     private var released: Boolean = false
 
     override fun addFont(name: String, data: ByteArray): Unit = lock.withLock {
         if (released) return
         lib.ass_add_font(library, name, data, data.size)
+        fallback.add(name)
         disposeRenderer()
     }
 
@@ -78,6 +80,7 @@ internal class NativeAssRenderer(
     override fun clearFonts(): Unit = lock.withLock {
         if (released) return
         lib.ass_clear_fonts(library)
+        fallback.clear()
         disposeRenderer()
     }
 
@@ -100,6 +103,7 @@ internal class NativeAssRenderer(
             disposeTrack()
             return
         }
+        fallback.select(header)
         trackBytes = content
         // Primed from the script, because one title ships tracks authored in
         // different spaces — No Game No Life's alternative track is 1280x720
@@ -284,7 +288,7 @@ internal class NativeAssRenderer(
         // difference: with it, all three render gates draw; without it they
         // fail with "failed to find any fallback with glyph 0x0" on a box
         // where fontconfig resolves the same family perfectly at the shell.
-        lib.ass_set_fonts(created, FallbackFont.path, "sans-serif", FONT_PROVIDER_NONE, null, 1)
+        lib.ass_set_fonts(created, FallbackFont.path, fallback.family("sans-serif"), FONT_PROVIDER_NONE, null, 1)
 
         // Before anything is drawn. libass defaults to 128MB of bitmap cache,
         // which is a number chosen for a desktop with headroom to spare — and
