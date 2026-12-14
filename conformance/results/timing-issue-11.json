@@ -1,0 +1,354 @@
+{
+  "source": "Generated frame counters only. No media or measurements from movie 17473.",
+  "environment": {
+    "OS": "Windows",
+    "Chrome": "158.0.8127.108",
+    "Firefox": "159.0",
+    "player": "cceebfa",
+    "engine": "0.17.5-3",
+    "playbackRate": 1
+  },
+  "fixtures": {
+    "720p": "Standard 60 s counter MP4 at 24000/1001 fps.",
+    "1080p": "Scaled 60 s H.264 counter MP4 with B frames, time base 1/16000 and ASS generated from packet timestamps.",
+    "copy": "First 18 s encoded to HEVC Main 10, then H.264 yuv420p with B frames and passthrough timestamps. MP4 metadata at end."
+  },
+  "criterion": "Compare every saved picture, including repeats. Matching means two readable counters with zero difference. Screenshots do not cover every displayed refresh.",
+  "probe": {
+    "note": "Instrumented capture from 4ce0891 with ten live jumps injected for Chrome. The Firefox range check changed only the HTTP end offset.",
+    "chromeH264": {
+      "captured": 230,
+      "matching": 212,
+      "distinct": 105,
+      "startSeconds": 5
+    },
+    "chromeHEVC": {
+      "captured": 257,
+      "matching": 241,
+      "distinct": 117,
+      "startSeconds": 5
+    },
+    "firefoxCopy": {
+      "captured": 124,
+      "matching": 111,
+      "distinct": 110,
+      "startSeconds": 5
+    },
+    "firefoxCopyBoundedRange": {
+      "captured": 125,
+      "matching": 125,
+      "distinct": 110,
+      "startSeconds": 5
+    }
+  },
+  "capture": {
+    "durationSeconds": 6,
+    "liveTargetsSeconds": [
+      8,
+      2,
+      11,
+      4,
+      9,
+      7,
+      3,
+      10,
+      5,
+      12
+    ],
+    "intervalMs": 500,
+    "note": "Interrupted callbacks arrive during decoder flush. Paired includes the initial paused frame. A pending render can be superseded by a seek.",
+    "chromeH264Jumps": [
+      {
+        "captured": 213,
+        "matching": 213,
+        "distinct": 94,
+        "startSeconds": 5,
+        "completed": 10,
+        "callbacks": 101,
+        "interrupted": 10,
+        "skipped": 0,
+        "paired": 102,
+        "browserDrops": 0
+      },
+      {
+        "captured": 206,
+        "matching": 206,
+        "distinct": 90,
+        "startSeconds": 5,
+        "completed": 10,
+        "callbacks": 99,
+        "interrupted": 10,
+        "skipped": 0,
+        "paired": 99,
+        "browserDrops": 0
+      },
+      {
+        "captured": 209,
+        "matching": 209,
+        "distinct": 92,
+        "startSeconds": 5,
+        "completed": 10,
+        "callbacks": 100,
+        "interrupted": 10,
+        "skipped": 0,
+        "paired": 101,
+        "browserDrops": 0
+      }
+    ],
+    "chromeHEVCJumps": [
+      {
+        "captured": 245,
+        "matching": 245,
+        "distinct": 110,
+        "startSeconds": 5,
+        "completed": 10,
+        "callbacks": 118,
+        "interrupted": 8,
+        "skipped": 0,
+        "paired": 119,
+        "browserDrops": 0
+      },
+      {
+        "captured": 236,
+        "matching": 236,
+        "distinct": 105,
+        "startSeconds": 5,
+        "completed": 10,
+        "callbacks": 113,
+        "interrupted": 9,
+        "skipped": 0,
+        "paired": 114,
+        "browserDrops": 0
+      },
+      {
+        "captured": 234,
+        "matching": 234,
+        "distinct": 104,
+        "startSeconds": 5,
+        "completed": 10,
+        "callbacks": 112,
+        "interrupted": 10,
+        "skipped": 0,
+        "paired": 113,
+        "browserDrops": 0
+      }
+    ],
+    "firefoxCopyPlain": [
+      {
+        "captured": 124,
+        "matching": 124,
+        "distinct": 112,
+        "startSeconds": 5,
+        "completed": 0,
+        "callbacks": 138,
+        "interrupted": 0,
+        "skipped": 0,
+        "paired": 139,
+        "browserDrops": 0
+      },
+      {
+        "captured": 132,
+        "matching": 132,
+        "distinct": 114,
+        "startSeconds": 8,
+        "completed": 0,
+        "callbacks": 137,
+        "interrupted": 0,
+        "skipped": 0,
+        "paired": 138,
+        "browserDrops": 0
+      },
+      {
+        "captured": 116,
+        "matching": 116,
+        "distinct": 111,
+        "startSeconds": 0,
+        "completed": 0,
+        "callbacks": 139,
+        "interrupted": 0,
+        "skipped": 0,
+        "paired": 140,
+        "browserDrops": 0
+      },
+      {
+        "captured": 107,
+        "matching": 107,
+        "distinct": 93,
+        "startSeconds": 5,
+        "completed": 0,
+        "callbacks": 131,
+        "interrupted": 0,
+        "skipped": 0,
+        "paired": 132,
+        "browserDrops": 0
+      },
+      {
+        "captured": 116,
+        "matching": 116,
+        "distinct": 104,
+        "startSeconds": 5,
+        "completed": 0,
+        "callbacks": 137,
+        "interrupted": 0,
+        "skipped": 0,
+        "paired": 138,
+        "browserDrops": 0
+      }
+    ],
+    "chromeCopyPlain": [
+      {
+        "captured": 290,
+        "matching": 290,
+        "distinct": 145,
+        "startSeconds": 5,
+        "completed": 0,
+        "callbacks": 145,
+        "interrupted": 0,
+        "skipped": 0,
+        "paired": 146,
+        "browserDrops": 0
+      },
+      {
+        "captured": 289,
+        "matching": 289,
+        "distinct": 145,
+        "startSeconds": 5,
+        "completed": 0,
+        "callbacks": 145,
+        "interrupted": 0,
+        "skipped": 0,
+        "paired": 146,
+        "browserDrops": 0
+      }
+    ],
+    "firefoxCopyOverlayOnly": {
+      "captured": 134,
+      "matching": 82,
+      "distinct": 122,
+      "startSeconds": 5,
+      "completed": 0,
+      "callbacks": 136,
+      "interrupted": 0,
+      "skipped": 0,
+      "paired": 0,
+      "browserDrops": 0
+    },
+    "firefoxCopyDirect": {
+      "captured": 126,
+      "matching": 75,
+      "distinct": 115,
+      "startSeconds": 5,
+      "completed": 0,
+      "callbacks": 140,
+      "interrupted": 0,
+      "skipped": 0,
+      "paired": 0,
+      "browserDrops": 0
+    }
+  },
+  "player": {
+    "pausedTargetSeconds": 20,
+    "liveTargetsSeconds": [
+      8,
+      25,
+      11,
+      45,
+      19,
+      7,
+      30,
+      20,
+      45,
+      12
+    ],
+    "intervalMs": 500,
+    "note": "The 1080p player runs use the full 60 s H.264 source. Incomplete seeks or any mismatches fail the test.",
+    "chrome720p": [
+      {
+        "captured": 175,
+        "matching": 175,
+        "distinct": 137,
+        "completed": 11,
+        "longestCompletedMs": 54,
+        "passed": true
+      },
+      {
+        "captured": 171,
+        "matching": 171,
+        "distinct": 136,
+        "completed": 11,
+        "longestCompletedMs": 46,
+        "passed": true
+      },
+      {
+        "captured": 176,
+        "matching": 176,
+        "distinct": 134,
+        "completed": 11,
+        "longestCompletedMs": 72,
+        "passed": true
+      }
+    ],
+    "chrome1080p": [
+      {
+        "captured": 216,
+        "matching": 216,
+        "distinct": 125,
+        "completed": 11,
+        "longestCompletedMs": 316,
+        "passed": true
+      },
+      {
+        "captured": 173,
+        "matching": 173,
+        "distinct": 107,
+        "completed": 11,
+        "longestCompletedMs": 411,
+        "passed": true
+      }
+    ],
+    "firefox720p": [
+      {
+        "captured": 187,
+        "matching": 183,
+        "distinct": 132,
+        "completed": 11,
+        "longestCompletedMs": 121,
+        "passed": false
+      },
+      {
+        "captured": 172,
+        "matching": 172,
+        "distinct": 122,
+        "completed": 11,
+        "longestCompletedMs": 152,
+        "passed": true
+      },
+      {
+        "captured": 173,
+        "matching": 173,
+        "distinct": 124,
+        "completed": 11,
+        "longestCompletedMs": 114,
+        "passed": true
+      }
+    ],
+    "firefox1080p": [
+      {
+        "captured": 167,
+        "matching": 113,
+        "distinct": 68,
+        "completed": 6,
+        "longestCompletedMs": 953,
+        "passed": false
+      },
+      {
+        "captured": 152,
+        "matching": 103,
+        "distinct": 62,
+        "completed": 6,
+        "longestCompletedMs": 1044,
+        "passed": false
+      }
+    ]
+  }
+}

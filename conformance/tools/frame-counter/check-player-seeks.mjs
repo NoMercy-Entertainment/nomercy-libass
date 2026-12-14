@@ -1,21 +1,37 @@
 // Compare the visible video and subtitle counters in the actual player after live seeks.
+// Options: --browser firefox|chrome --clip movie.mp4 --ass counter.ass --player-root ../nomercy-player-web
 // From nomercy-libass, run node conformance/tools/frame-counter/check-player-seeks.mjs <new output dir>.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { serveFile } from './media-range.mts';
 
 const tools = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(tools, '../../..');
-const player = path.resolve(root, '../nomercy-player-web/packages/video-player');
+const { values, positionals: [output] } = parseArgs({
+  allowPositionals: true,
+  options: {
+    browser: { type: 'string', default: 'firefox' },
+    clip: { type: 'string' },
+    ass: { type: 'string' },
+    'player-root': { type: 'string' },
+  },
+});
+if (!['chrome', 'firefox'].includes(values.browser)) throw Error('Expected chrome or firefox');
+if (!!values.clip !== !!values.ass) throw Error('Supply --clip and --ass together');
+const player = path.resolve(values['player-root'] ?? path.join(root, '../nomercy-player-web'), 'packages/video-player');
 const fromPlayer = createRequire(path.join(player, 'package.json'));
-const { firefox } = createRequire(path.join(root, 'engine-web/package.json'))('playwright');
+const { firefox, chromium } = createRequire(path.join(root, 'engine-web/package.json'))('playwright');
 const { createServer } = await import(pathToFileURL(fromPlayer.resolve('vite')).href);
 const fixtures = path.join(root, 'build/counter');
-const clip = fs.readFileSync(path.join(fixtures, 'fixture.mp4'));
+const clip = values.clip ?? path.join(fixtures, 'fixture.mp4');
+const track = values.ass ?? path.join(fixtures, 'counter.ass');
+fs.accessSync(clip);
+fs.accessSync(track);
 const jumps = [8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
-const output = process.argv[2];
 if (!output || fs.existsSync(output)) throw Error('Supply a new output directory');
 fs.mkdirSync(path.join(output, 'shots'), { recursive: true });
 
@@ -27,26 +43,12 @@ async function measure(page, url) {
     if (!/^[\w.-]+$/.test(name) || name.includes('..')) return route.abort();
     return route.fulfill({ path: fromPlayer.resolve('@nomercy-entertainment/nomercy-libass/worker/' + name) });
   });
-  await page.route('**/clock.ass', route => route.fulfill({
-    path: path.join(fixtures, 'counter.ass'), contentType: 'text/plain',
-  }));
-  await page.route('**/clock.mp4', route => {
-    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range);
-    if (!range) return route.fulfill({ contentType: 'video/mp4', body: clip });
-    const first = Number(range[1]);
-    const last = Math.min(clip.length - 1, Number(range[2] || clip.length - 1));
-    if (first > last) return route.fulfill({ status: 416 });
-    return route.fulfill({
-      status: 206, contentType: 'video/mp4', body: clip.subarray(first, last + 1),
-      headers: { 'content-range': 'bytes ' + first + '-' + last + '/' + clip.length, 'accept-ranges': 'bytes' },
-    });
-  });
   await page.goto(new URL('/e2e/fixture-full.html', url).href);
   await page.waitForFunction(() => window.__playerReady);
   await page.addStyleTag({ content: '#player{width:1280px!important;height:720px!important}body{overflow:hidden}' });
   await page.evaluate(async () => {
     const p = window.player;
-    p.addPlugin(window.LibassPlugin, { workerUrl: '/libass-worker/renderer.js' });
+    p.addPlugin(window.AssSubtitlesPlugin ?? window.LibassPlugin, { workerUrl: '/libass-worker/renderer.js' });
     p.setup({ playlist: [{ id: 'one', file: new URL('/clock.mp4', location.href).href }], muted: true, autoPlay: true });
     await p.ready();
   });
@@ -55,9 +57,9 @@ async function measure(page, url) {
     const p = window.player;
     p.videoElement.pause();
     p.videoElement.currentTime = 5;
-    await p.getPlugin(window.LibassPlugin).subtitle(new URL('/clock.ass', location.href).href);
+    await p.getPlugin(window.AssSubtitlesPlugin ?? window.LibassPlugin).subtitle(new URL('/clock.ass', location.href).href);
   });
-  await page.waitForFunction(() => window.player.getPlugin(window.LibassPlugin).renderer()?.stats().frames > 0);
+  await page.waitForFunction(() => window.player.getPlugin(window.AssSubtitlesPlugin ?? window.LibassPlugin).renderer()?.stats().frames > 0);
   await page.waitForTimeout(200);
   let captured = 0;
   let playing = true;
@@ -105,18 +107,38 @@ async function measure(page, url) {
   const matching = rows.filter(row => row[4] === '0').length;
   const distinct = new Set(rows.map(row => row[2])).size;
   const completed = seeks.length;
-  const passed = !errors.length && completed === jumps.length + 1 && finalTime > jumps.at(-1) + 0.5 &&
+  const requested = [20, ...jumps];
+  const onTarget = seeks.every((seek, i) => Math.abs(seek.seconds - requested[i]) < 0.5);
+  const passed = !errors.length && completed === requested.length && onTarget && finalTime > jumps.at(-1) + 0.5 &&
     captured > 100 && distinct > 50 && rows.length === captured && matching === captured;
-  const report = { browser: page.context().browser().version(), jumps: [20, ...jumps], completed, seeks, finalTime,
+  const report = { browser: page.context().browser().version(), jumps: requested, completed, seeks, finalTime,
     captured, distinct, matching, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
   if (!passed) throw Error('Player seek timing failed. See ' + output);
 }
 
-const server = await createServer({ root: player, server: { host: '127.0.0.1', port: 5503 } });
+// Serve large clips as byte ranges. Loading a whole movie into a Playwright
+// route would defeat the bounded MP4 metadata requests made by the player.
+const server = await createServer({
+  root: player,
+  server: { host: '127.0.0.1', port: 5503 },
+  plugins: [{
+    name: 'local-frame-counters',
+    configureServer(vite) {
+      vite.middlewares.use((req, res, next) => {
+        if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) return next();
+        if (req.url === '/clock.mp4') return serveFile(req, res, clip, 'video/mp4');
+        if (req.url === '/clock.ass') return serveFile(req, res, track, 'text/plain');
+        next();
+      });
+    },
+  }],
+});
 try {
   await server.listen();
-  const browser = await firefox.launch();
+  const browser = values.browser === 'chrome'
+    ? await chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome' })
+    : await firefox.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     await measure(page, server.resolvedUrls.local[0]);

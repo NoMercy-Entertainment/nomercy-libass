@@ -1,15 +1,22 @@
 // Modes: direct, lead (immediate draw), overlay (separate layers), stage (production presenter).
+// Add --seeks 8,2,11,4,9,7,3,10,5,12 to seek every 500 ms during the recording.
 // Chrome captures every CDP update. Firefox and WebKit can only sample page screenshots.
 // node web-screencast.mjs --kit <kit dist dir> --clip <mp4> --ass <ass> --font <ttf> --out <dir> [--from 5] [--seconds 6] [--rate 1] [--canvas 2d] [--mode stage] [--browser firefox|webkit]
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { serveFile } from './media-range.mts';
 
 const { chromium, firefox, webkit } = createRequire(new URL('../../../engine-web/package.json', import.meta.url))('playwright');
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), all[i + 1]]] : a), []));
 const from = Number(args.from ?? 5);
 const seconds = Number(args.seconds ?? 6);
+const targets = Object.hasOwn(args, 'seeks')
+  ? (args.seeks ?? '').split(',').map(value => value.trim() ? Number(value) : NaN)
+  : [];
+if (targets.some(value => !Number.isFinite(value) || value < 0) || targets.length * 0.5 >= seconds)
+  throw Error('Provide valid seek targets and leave time to record the final picture');
 const browserName = args.browser ?? 'chrome';
 if (!['chrome', 'firefox', 'webkit'].includes(browserName)) throw Error('Unknown browser');
 const mode = args.mode ?? 'stage';
@@ -54,11 +61,34 @@ const mode = '${mode}';
 let previous;
 const steps = [];
 let paired = 0;
+let discontinuity = 0;
+let interrupted = 0;
+let playing = false;
+let decoder;
+const seeks = [];
 const presenter = new FramePresenter(engine, (frame, packet) => {
   overlay.paint(frame, packet);
-  if (packet) paired++;
+  if (packet) {
+    paired++;
+    decoder ??= { format: packet.format, transfer: packet.colorSpace?.transfer,
+      timestampUs: packet.timestamp, clockSeconds: video.currentTime };
+  }
 });
 const source = mode === 'stage' ? video : undefined;
+video.addEventListener('seeking', () => {
+  discontinuity++;
+  previous = undefined;
+  steps.length = 0;
+  if (!presenter.seek()) overlay.clear();
+  if (playing) seeks.push({ target: video.currentTime, started: performance.now() });
+});
+video.addEventListener('seeked', () => {
+  const active = seeks.at(-1);
+  if (active && !active.completed) {
+    active.completed = performance.now();
+    active.position = video.currentTime;
+  }
+});
 video.playbackRate = ${rate};
 function targetTime(time) {
   const step = time - previous;
@@ -72,6 +102,10 @@ function targetTime(time) {
 }
 function draw(now, metadata) {
   callback = video.requestVideoFrameCallback(draw);
+  if (video.seeking || video.readyState < 2) {
+    interrupted++;
+    return;
+  }
   received++;
   if (mode !== 'stage' && rendering.size) { skipped++; return; }
   const finish = release;
@@ -83,12 +117,14 @@ function draw(now, metadata) {
 }
 async function render(now, metadata) {
   const mediaTimeMs = metadata.mediaTime * 1000;
-  const time = { mediaTimeMs, rate: video.playbackRate, discontinuity: 0 };
+  const time = { mediaTimeMs, rate: video.playbackRate, discontinuity };
+  const clockMs = video.currentTime * 1000;
+  const totalFrames = video.getVideoPlaybackQuality?.().totalVideoFrames;
   const manual = mode === 'direct' || mode === 'lead';
   const frame = manual ? await engine.render({ ...time, mediaTimeMs: targetTime(mediaTimeMs) })
     : await presenter.present(time, source);
-  if (manual) overlay.paint(frame);
-  measurements.push({ mediaTimeMs, presented: metadata.presentedFrames,
+  if (manual && time.discontinuity === discontinuity) overlay.paint(frame);
+  measurements.push({ mediaTimeMs, clockMs, totalFrames, discontinuity: time.discontinuity, presented: metadata.presentedFrames,
     renderMs: performance.now() - now, kind: frame.kind });
 }
 window.start = async () => {
@@ -106,7 +142,7 @@ window.start = async () => {
   video.currentTime = ${from};
   const [first] = await Promise.all([presented, seek]);
   previous = first;
-  await presenter.present({ mediaTimeMs: first, rate: 0, discontinuity: 0 }, source);
+  await presenter.present({ mediaTimeMs: first, rate: 0, discontinuity }, source);
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 };
 let firstQuality;
@@ -114,6 +150,12 @@ window.playClip = async () => {
   firstQuality = video.getVideoPlaybackQuality?.();
   callback = video.requestVideoFrameCallback(draw);
   await video.play();
+  playing = true;
+  const targets = ${JSON.stringify(targets)};
+  for (const [index, target] of targets.entries()) {
+    if (target >= video.duration) throw Error('Seek target outside the video');
+    setTimeout(() => { video.currentTime = target; }, (index + 1) * 500);
+  }
 };
 window.stopCapture = async () => {
   video.pause();
@@ -128,27 +170,20 @@ window.stopCapture = async () => {
   const finalQuality = video.getVideoPlaybackQuality?.();
   const droppedByBrowser = firstQuality && finalQuality
     ? finalQuality.droppedVideoFrames - firstQuality.droppedVideoFrames : null;
-  return { measurements, received, queued, skipped, paired, canvas, droppedByBrowser };
+  return { measurements, seeks, interrupted, decoder, received, queued, skipped, paired, canvas, droppedByBrowser };
 };
 window.ready = true;
 </script>`;
 
 function serve(req, res, file) {
-	if (!file || !fs.existsSync(file)) { res.statusCode = 404; res.end(); return; }
-	const size = fs.statSync(file).size;
-	const type = types[path.extname(file)] ?? 'application/octet-stream';
-	const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range ?? '');
-	if (m) {
-		const s = m[1] ? Number(m[1]) : 0;
-		const e = m[2] ? Number(m[2]) : size - 1;
-		res.writeHead(206, { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${s}-${e}/${size}`, 'Content-Length': e - s + 1 });
-		fs.createReadStream(file, { start: s, end: e }).pipe(res);
-		return;
-	}
-	res.writeHead(200, { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': size });
-	fs.createReadStream(file).pipe(res);
+  serveFile(req, res, file, file && types[path.extname(file)]);
 }
 const server = http.createServer((req, res) => {
+  if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) {
+    res.writeHead(403);
+    res.end();
+    return;
+  }
 	const u = new URL(req.url, 'http://x').pathname;
 	if (u === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(page); }
 	else if (u === '/clip.mp4') serve(req, res, args.clip);
@@ -204,7 +239,7 @@ try {
     throw Error(browserName + ' does not expose a video frame callback in this build');
   await tab.evaluate(() => window.start());
   const sample = async () => save(await tab.screenshot({ type: 'png' }));
-  const end = from + seconds * rate;
+  const end = targets.length ? targets.at(-1) + 0.25 * rate : from + seconds * rate;
   const reachedEnd = target => {
     const video = document.querySelector('video');
     return video.ended || video.currentTime >= target;
@@ -242,8 +277,11 @@ try {
   if (errors.length || !captured || !result.measurements.some(frame => frame.kind === 'frame'))
     throw Error('Capture failed ' + errors.join(', '));
   fs.writeFileSync(path.join(args.out, 'timing.json'), JSON.stringify({
-    captured, browser: browser.version(), browserName, sampling, mode, rate, from, seconds, ...result,
+    captured, browser: browser.version(), browserName, sampling, mode, rate, from, seconds, targets, ...result,
   }, null, 2));
+  if (targets.length && (result.seeks.length !== targets.length ||
+      result.seeks.some((seek, i) => !seek.completed || Math.abs(seek.position - targets[i]) >= 0.5 * rate)))
+    throw Error('Some seeks did not complete. Inspect timing.json and the saved screenshots.');
   console.log({ captured, renders: result.measurements.length, queued: result.queued, skipped: result.skipped, paired: result.paired });
 } finally {
   await browser?.close();

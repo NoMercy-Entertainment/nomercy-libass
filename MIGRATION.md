@@ -164,7 +164,43 @@ python3 "$tool/check-web.py" build/counter/firefox --browser firefox
 python3 "$tool/check-web.py" build/counter/firefox-speed --browser firefox --speed
 ```
 
-To test the actual player in Firefox, finish the sibling web player build below and use the same
+### Issue 11 timing checks
+
+[Local results](conformance/results/timing-issue-11.json) use generated clips. On Chrome, the
+original capture logic with ten live jumps injected matched 212/230 pictures on H.264 and
+241/257 on HEVC. The recorder now invalidates its clock on each seek. The presenter keeps the
+previous picture and masks together while waiting for the new picture. Six repeat captures
+matched 1,343/1,343 pictures across 60 jumps. Five player runs matched 911/911 across 55 jumps.
+
+On Firefox, the local HTTP server advertised bytes beyond the end of the H.264 copy.
+Limiting the response to the remaining bytes let the presenter read the MP4 sample table.
+The local offset was +1 for 13 pictures. With the corrected server, five plain playback runs
+matched 595/595. The reported −4 to −2 on movie 17473 still needs a repeat on that exact copy.
+Separate Firefox player stress runs matched 528/532 on 720p and 216/319 on 1080p. On 1080p
+only 12 of 22 jumps completed. Some seeks took longer than the 500 ms between commands.
+
+To investigate [issue 11](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11),
+use the same counter video and matching ASS in both browsers. Set `CLIP` and `ASS` to their paths.
+The example uses a six-second recording at 1×. Run it with a fresh `dest` each time. For plain
+playback omit the entire `--seeks` option. Only use targets inside the clip.
+
+```sh
+dest=build/counter/chrome-jumps
+CHROME_CHANNEL=chrome node "$tool/web-screencast.mjs" --kit engine-web/dist \
+  --clip "$CLIP" --ass "$ASS" --font conformance/testdata/golden-ass/fonts/dejavu_sans.ttf \
+  --browser chrome --out "$dest" --from 5 --seconds 6 --seeks 8,2,11,4,9,7,3,10,5,12
+python3 "$tool/read-offsets.py" "$dest/shots/s%05d.png" --crop-left 20,130,512,32 \
+  --crop-right 748,130,512,32 --quiet --pairs "$dest/pairs.txt"
+```
+
+Use `--browser firefox` for the comparison. The script schedules jumps 500 ms apart and
+records seek completion, the browser clock, the first decoded frame format and timestamps
+in `timing.json`. The `interrupted` field counts callbacks during decoder flushes. The
+recorder keeps taking screenshots through those intervals. Compare every row of `pairs.txt`,
+including paused and repeated pictures. A missing seek completion fails the capture.
+Use `node --test "$tool/media-range.test.mts"` to check the local MP4 range server.
+
+To test the actual player, finish the sibling web player build below and use the same
 fixtures and Firefox installation. From the engine repository, run the following command with a
 fresh directory for every repetition.
 
@@ -175,6 +211,11 @@ node conformance/tools/frame-counter/check-player-seeks.mjs build/counter/player
 The check starts the local Vite server, pauses, seeks to 20 seconds and then makes ten live seeks
 500 ms apart. It records every screenshot, checks playback progress and all eleven seek completions,
 and writes `pairs.txt` and `timing.json`. Any unreadable or mismatched pair fails the run.
+For Chrome add `--browser chrome`. To test a different counter clip, add `--clip "$CLIP" --ass "$ASS"`.
+The player test needs at least 46 seconds of video. Use `--player-root` to select another web
+player checkout. Both the original and renamed subtitle plugin are supported.
+
+### Protected playback checks
 
 The Clear Key test needs the selected browser, Python Playwright, Pillow, FFmpeg and Shaka Packager.
 Pass the path to the executable if it is outside PATH.
