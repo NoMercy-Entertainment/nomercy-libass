@@ -418,18 +418,43 @@ it('holds the whole pair during a seek and releases it on stalled playback', asy
   await engine.close();
 });
 
-it('holds the pair while the decoder is still seeking, with a bounded fallback', async () => {
+async function beginSeek() {
   const { engine, paint, presenter } = await presentation();
   const element = { ...source, seeking: false };
   decoded();
   await presenter.present(time, element);
   element.seeking = true;
   presenter.seek();
+  return { engine, paint, presenter, element };
+}
+
+it('holds the pair while the decoder is still seeking, with a bounded fallback', async () => {
+  const { engine, paint } = await beginSeek();
   await vi.advanceTimersByTimeAsync(250);
   expect(paint).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(250);
-  expect(paint.mock.calls[1]?.[1]).toBeUndefined();
+  expect(paint).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'empty' }));
   expect(paint).toHaveBeenCalledTimes(2);
+  await engine.close();
+});
+
+it('keeps the previous pair across seeked until the first decoded picture arrives', async () => {
+  const { engine, paint, presenter, element } = await beginSeek();
+  const target = { ...time, mediaTimeMs: 9000, discontinuity: 1 };
+  await presenter.present(target, element);
+  await vi.advanceTimersByTimeAsync(218);
+  element.seeking = false;
+  element.readyState = 1;
+  await presenter.present(target, element);
+  await vi.advanceTimersByTimeAsync(47);
+  element.readyState = 2;
+  expect(paint).toHaveBeenCalledOnce();
+  const packet = decoded('bt709', 9000000);
+  await presenter.present(target, element);
+  expect(paint.mock.calls[1]?.[1]).toBe(packet);
+  await vi.advanceTimersByTimeAsync(240);
+  expect(paint).toHaveBeenCalledTimes(2);
+  presenter.reset();
   await engine.close();
 });
 

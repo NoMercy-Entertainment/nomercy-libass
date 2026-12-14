@@ -18,6 +18,7 @@ export class FramePresenter {
   private pending: VideoFrame | undefined;
   private paired: {
     source: HTMLVideoElement;
+    seeking?: boolean;
     frame: RenderedFrame;
     time: PresentationTime;
     count: number | undefined;
@@ -66,18 +67,16 @@ export class FramePresenter {
     if (!this.paired) return false;
     this.paired.pinned?.close();
     this.paired.pinned = undefined;
-    this.watchPlayback(this.paired.source);
+    this.paired.seeking = true;
+    // The browser can clear video.seeking before it delivers the first
+    // decoded picture. Reserve the full seek grace period at the start.
+    this.watchPlayback(this.paired.source.seeking ? 500 : 250);
     return true;
   }
 
-  private watchPlayback(seek?: HTMLVideoElement): void {
+  private watchPlayback(timeoutMs = 250): void {
     clearTimeout(this.expiry);
-    this.expiry = setTimeout(() => {
-      // A decoder flushing the previous position has no new pixels yet.
-      // Give it one more interval, but still release a stalled seek.
-      if (seek?.seeking) this.watchPlayback();
-      else this.releaseVideo();
-    }, 250);
+    this.expiry = setTimeout(() => this.releaseVideo(), timeoutMs);
   }
 
   private resetPrediction(): void {
@@ -97,7 +96,8 @@ export class FramePresenter {
     this.pending = undefined;
     if (this.paired) {
       this.paired.pinned?.close();
-      this.paint({ ...this.paired.frame, kind: 'unchanged' });
+      // A timed-out seek must discard the masks as well as the old video.
+      this.paint({ ...this.paired.frame, kind: this.paired.seeking ? 'empty' : 'unchanged' });
       this.paired = undefined;
     }
   }
@@ -215,6 +215,9 @@ export class FramePresenter {
   // Pin the picture at notification time, even while the worker is busy.
   // One waiting frame absorbs a short overrun without building up latency.
   present(time: PresentationTime, video?: HTMLVideoElement): Promise<RenderedFrame> {
+    if (video?.seeking || (this.paired?.seeking && video && video.readyState < 2)) {
+      return Promise.resolve({ ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null });
+    }
     if (!this.running) return this.start(time, video);
     if (this.waiting) {
       this.replaced++;

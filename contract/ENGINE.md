@@ -69,7 +69,10 @@ its timestamp. A later callback replaces a still waiting picture to bound memory
 `queueStats()` reports the number queued and replaced. A seek or reset closes both active
 and waiting pictures. Queued work is discarded if the source, track or generation has changed.
 Only paused frames stay on screen indefinitely. A 250 ms stall during playback exposes the native video.
-If the decoder is still seeking at that point, the previous pair can remain for one more 250 ms interval.
+If the source is seeking when the player invalidates its clock, the presenter holds the previous
+picture and masks together for up to 500 ms. The browser may finish seeking before the first
+decoded picture arrives. Notifications during the seek cannot replace that pair. If the seek
+times out, the presenter clears both layers so old masks cannot appear over the new position.
 Video decoding, audio and playback controls still belong to the media element. Compositing
 can add a display refresh of video latency and costs a video texture on WebGL2.
 
