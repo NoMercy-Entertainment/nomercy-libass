@@ -1,5 +1,6 @@
 // Compare the visible video and subtitle counters in the actual player after live seeks.
 // Options: --browser firefox|chrome --clip movie.mp4 --ass counter.ass --player-root ../nomercy-player-web
+// On Windows, --firefox-wmf-buffered disables low latency only in a temporary Firefox profile.
 // From nomercy-libass, run node conformance/tools/frame-counter/check-player-seeks.mjs <new output dir>.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,9 +20,14 @@ const { values, positionals: [output] } = parseArgs({
     ass: { type: 'string' },
     'player-root': { type: 'string' },
     'interval-ms': { type: 'string', default: '500' },
+    'firefox-wmf-buffered': { type: 'boolean', default: false },
   },
 });
 if (!['chrome', 'firefox'].includes(values.browser)) throw Error('Expected chrome or firefox');
+const buffered = values['firefox-wmf-buffered'];
+if (buffered && (values.browser !== 'firefox' || process.platform !== 'win32'))
+  throw Error('--firefox-wmf-buffered requires Firefox on Windows');
+const firefoxUserPrefs = buffered ? { 'media.wmf.low-latency.enabled': false } : {};
 if (!!values.clip !== !!values.ass) throw Error('Supply --clip and --ass together');
 const player = path.resolve(values['player-root'] ?? path.join(root, '../nomercy-player-web'), 'packages/video-player');
 const fromPlayer = createRequire(path.join(player, 'package.json'));
@@ -116,7 +122,7 @@ async function measure(page, url) {
   const aligned = rows.length === captured && matching === captured;
   const passed = !errors.length && started === requested.length && completed === requested.length &&
     onTarget && finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
-  const report = { browser: page.context().browser().version(), jumps: requested, intervalMs, started, completed, seeks, finalTime,
+  const report = { browser: page.context().browser().version(), firefoxUserPrefs, jumps: requested, intervalMs, started, completed, seeks, finalTime,
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
   if (!passed) throw Error('Player seek timing failed. See ' + output);
@@ -143,7 +149,7 @@ try {
   await server.listen();
   const browser = values.browser === 'chrome'
     ? await chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome' })
-    : await firefox.launch();
+    : await firefox.launch({ firefoxUserPrefs });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
     await measure(page, server.resolvedUrls.local[0]);

@@ -249,6 +249,20 @@ player checkout. The recorder can also load the original plugin for historical c
 Use `--interval-ms 1250` only as a separate diagnostic for slow decoding. The standard
 run uses 500 ms. A canceled seek still fails the test even if every visible pair matches.
 
+On Windows, compare Firefox with a fresh temporary profile that disables the
+[low latency mode of the WMF decoder](https://github.com/mozilla-firefox/firefox/blob/main/dom/media/platforms/wmf/WMFVideoMFTManager.cpp#L230-L239).
+Run both commands with the same clip and ASS file. The second command sets only
+`media.wmf.low-latency.enabled=false` in the test profile. The website cannot set
+this Firefox preference. Each report includes `firefoxUserPrefs`. Keep the two
+results separate. Both commands use the same timing and scoring rules.
+
+```sh
+node conformance/tools/frame-counter/check-player-seeks.mjs build/counter/standard \
+  --browser firefox --clip "$CLIP" --ass "$ASS"
+node conformance/tools/frame-counter/check-player-seeks.mjs build/counter/buffered \
+  --browser firefox --clip "$CLIP" --ass "$ASS" --firefox-wmf-buffered
+```
+
 ### Delayed font check
 
 After building the web engine with the staged worker, run the following in `engine-web`
