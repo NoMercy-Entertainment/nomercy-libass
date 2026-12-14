@@ -1,0 +1,29 @@
+{
+  "name": "@nomercy-entertainment/nomercy-libass",
+  "version": "0.17.5-3",
+  "type": "module",
+  "license": "Apache-2.0",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./worker/*": "./dist/worker/*"
+  },
+  "scripts": {
+    "build": "tsc && esbuild src/worker/entry.ts --bundle --format=iife --target=chrome92 --outfile=dist/worker/renderer.js",
+    "test": "vitest run",
+    "prepack": "node scripts/check-package.mjs",
+    "prepublishOnly": "node scripts/check-package.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "jscpd": "4.3.0",
+    "playwright": "1.65.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

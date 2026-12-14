@@ -1,0 +1,70 @@
+[
+  {
+    "script": "[V4+ Styles]\nStyle: Default,Pixelade,24\n[Events]\nDialogue: {\\fnComic Sans}test",
+    "names": [
+      "Pixelade",
+      "Comic Sans"
+    ],
+    "manifest": [
+      "one.ttf",
+      {
+        "file": "x.otf?x=3"
+      }
+    ],
+    "paths": [
+      "one.ttf",
+      "x.otf?x=3"
+    ]
+  },
+  {
+    "script": "[V4 Styles]\r\nStyle: Default,Arial,22\r\nStyle: Italic,Fira,13\nStyle: Sign,Fira,11",
+    "names": [
+      "Fira"
+    ],
+    "manifest": {
+      "items": [
+        {
+          "path": "two.ttc"
+        },
+        {
+          "url": "one.woff2"
+        }
+      ],
+      "ignore": "logo.png"
+    },
+    "paths": [
+      "two.ttc",
+      "one.woff2"
+    ]
+  },
+  {
+    "script": "[Events]\nComment: {\\fn@Vertical\\b1}title\nDialogue: {\\fn@Vertical}x",
+    "names": [
+      "@Vertical"
+    ],
+    "manifest": {
+      "Alias": "one.otf",
+      "Other": "two.ttf"
+    },
+    "paths": [
+      "one.otf",
+      "two.ttf"
+    ]
+  },
+  {
+    "script": "[Fonts]\nStyle: Unused,Ignored,13",
+    "names": [],
+    "manifest": [
+      {
+        "file_name": "Font.TTF"
+      },
+      {
+        "href": "b.ttf#2"
+      }
+    ],
+    "paths": [
+      "Font.TTF",
+      "b.ttf#2"
+    ]
+  }
+]

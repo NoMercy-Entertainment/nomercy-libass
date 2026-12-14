@@ -1,0 +1,205 @@
+{
+  "size": [
+    320,
+    180
+  ],
+  "unit": "per-channel absolute delta on premultiplied RGBA",
+  "jvm": "Windows x64, v0.17.5-2",
+  "web": "Chrome headless, v0.17.5-2 Wasm and WebGL2 readback",
+  "reference": "Ubuntu 24.04 libmpv with the selected library preloaded",
+  "linuxCandidateSha256": "9f0016056762bf4e687f6b1f7aca17db971fc20ab73285d8c1ebe0cdfb71972b",
+  "cases": [
+    {
+      "name": "clip",
+      "fps": 24,
+      "frames": 241,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "clip",
+      "fps": 30,
+      "frames": 301,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "clip",
+      "fps": 60,
+      "frames": 601,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "fade",
+      "fps": 24,
+      "frames": 241,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 1,
+      "mpvCandidateMaxDelta": 1
+    },
+    {
+      "name": "fade",
+      "fps": 30,
+      "frames": 301,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 1,
+      "mpvCandidateMaxDelta": 1
+    },
+    {
+      "name": "fade",
+      "fps": 60,
+      "frames": 601,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 1,
+      "mpvCandidateMaxDelta": 1
+    },
+    {
+      "name": "karaoke",
+      "fps": 24,
+      "frames": 241,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "karaoke",
+      "fps": 30,
+      "frames": 301,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "karaoke",
+      "fps": 60,
+      "frames": 601,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "move",
+      "fps": 24,
+      "frames": 241,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "move",
+      "fps": 30,
+      "frames": 301,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "move",
+      "fps": 60,
+      "frames": 601,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "rotation",
+      "fps": 24,
+      "frames": 241,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "rotation",
+      "fps": 30,
+      "frames": 301,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "rotation",
+      "fps": 60,
+      "frames": 601,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "static",
+      "fps": 1,
+      "frames": 11,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "static2",
+      "fps": 1,
+      "frames": 11,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "static3",
+      "fps": 1,
+      "frames": 11,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "static4",
+      "fps": 1,
+      "frames": 11,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "static5",
+      "fps": 1,
+      "frames": 11,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "static6",
+      "fps": 1,
+      "frames": 11,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "transform",
+      "fps": 24,
+      "frames": 241,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "transform",
+      "fps": 30,
+      "frames": 301,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    },
+    {
+      "name": "transform",
+      "fps": 60,
+      "frames": 601,
+      "webGlMaxDelta": 0,
+      "mpvBootstrapMaxDelta": 0,
+      "mpvCandidateMaxDelta": 0
+    }
+  ]
+}

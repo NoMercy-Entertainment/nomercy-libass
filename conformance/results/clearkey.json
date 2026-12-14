@@ -1,0 +1,56 @@
+{
+  "engine": "chrome",
+  "browser": "158.0.8127.108",
+  "scheme": "CENC/Clear Key",
+  "checks": [
+    {
+      "action": "playThrough",
+      "time": 0.65,
+      "rgb": [
+        255,
+        0,
+        0
+      ]
+    },
+    {
+      "action": "playThrough",
+      "time": 1.8,
+      "rgb": [
+        0,
+        15,
+        255
+      ]
+    },
+    {
+      "action": "seek",
+      "time": 0.2,
+      "rgb": [
+        0,
+        15,
+        255
+      ]
+    },
+    {
+      "action": "seek",
+      "time": 1.1,
+      "rgb": [
+        255,
+        0,
+        0
+      ]
+    },
+    {
+      "action": "seek",
+      "time": 2.2,
+      "rgb": [
+        0,
+        15,
+        255
+      ]
+    }
+  ],
+  "usable": true,
+  "callbacks": 43,
+  "reads": 0,
+  "packets": 0
+}

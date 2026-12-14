@@ -1,0 +1,277 @@
+import type {
+  LibassEngineOptions, PlannedRange, PresentationTime, RenderedFrame, RendererEvents, RendererState,
+  Surface, TrackInput, TrackRenderer,
+} from './contract.js';
+import { memoryStorage } from './fonts/memory.js';
+import { Assets } from './fonts/assets.js';
+import { frameSize, nextBoundary, timeline } from './frame.js';
+import { ENGINE_DEFAULTS, RendererError } from './options.js';
+import { Bridge } from './worker/bridge.js';
+
+let rendererSequence = 0;
+
+type Listeners = { [K in keyof RendererEvents]: Set<RendererEvents[K]> };
+
+export function createLibassEngine(options: LibassEngineOptions = {}): Promise<TrackRenderer> {
+  const limits = { ...ENGINE_DEFAULTS, ...options.governor };
+  const bridge = new Bridge(options.workerUrl ?? new URL('./worker/renderer.js', import.meta.url),
+    limits.renderWatchdogMs, crashed);
+  let installed: Extract<import('./worker/protocol.js').Command, { kind: 'load' }> | undefined;
+  let recovering = false;
+  let disabled = false;
+  let restarts: number[] = [];
+  const handlers: Listeners = {
+    error: new Set(), stateChanged: new Set(), fontsReady: new Set(), diagnostic: new Set(),
+  };
+  const report = (error: RendererError) => handlers.error.forEach(fn => fn(error));
+  const storage = options.storage ?? memoryStorage(limits.maxFontBytes);
+  const owner = 'libass-' + ++rendererSequence;
+  const leases = new Map<string, import('./contract.js').Lease>();
+  function hold(url: string) {
+    if (!leases.has(url)) leases.set(url, storage.lease(url, owner));
+  }
+  function release() {
+    for (const lease of leases.values()) lease.release();
+    leases.clear();
+  }
+  const assets = new Assets({ ...options, storage }, report);
+  let state: RendererState = 'idle';
+  let token = 0;
+  let generation = 0;
+  let frames = 0;
+  let fonts = 0;
+  let scale = 1;
+  let surface: Surface | undefined;
+  let controller: AbortController | undefined;
+  let boundaries: number[] = [];
+  let previous: PresentationTime | undefined;
+  let dirty = true;
+  let fps = options.targetFps;
+  let plan: readonly PlannedRange[] = [];
+  let closing: Promise<void> | undefined;
+  let active: Promise<RenderedFrame> | undefined;
+  const inspections = new Set<AbortController>();
+
+  function transition(next: RendererState) {
+    state = next;
+    handlers.stateChanged.forEach(fn => fn(next));
+  }
+
+  function invalidate() {
+    generation++;
+    dirty = true;
+    previous = undefined;
+  }
+
+  function reset() {
+    token++;
+    release();
+    invalidate();
+    installed = undefined;
+    recovering = false;
+    controller?.abort();
+    controller = undefined;
+    boundaries = [];
+    fonts = 0;
+  }
+
+  function crashed() {
+    // When loading, the rejected request drives recovery inside install().
+    if (state !== 'ready' || !installed || !controller) return;
+    invalidate();
+    void install(token, controller.signal, true).catch(() => {
+      // The final failed attempt was reported by install().
+    });
+  }
+
+  async function install(current: number, signal: AbortSignal, retry = false) {
+    const wasReady = retry;
+    while (current === token && installed && !signal.aborted) {
+      if (retry) {
+        const now = performance.now();
+        restarts = restarts.filter(time => now - time < limits.restartWindowMs);
+        disabled = restarts.length >= limits.maxRestarts;
+        recovering = !disabled;
+        transition('failed');
+        const error = new RendererError('libass:engine/crashed');
+        report(error);
+        if (disabled) {
+          release();
+          installed = undefined;
+          throw error;
+        }
+        restarts.push(now);
+        if (current !== token || signal.aborted) break;
+      }
+      try {
+        await bridge.send(installed);
+        if (current !== token || signal.aborted) break;
+        recovering = false;
+        if (wasReady) transition('ready');
+        return;
+      } catch (error) {
+        if (current !== token || signal.aborted) break;
+        if (!(error instanceof RendererError) || error.code !== 'libass:engine/crashed') {
+          recovering = false;
+          if (wasReady) report(new RendererError('libass:engine/crashed', error));
+          throw error;
+        }
+        retry = true;
+      }
+    }
+    throw new RendererError('libass:track/aborted');
+  }
+
+  async function loadTrack(track: TrackInput, signal?: AbortSignal) {
+    if (state === 'closed') throw new RendererError('libass:engine/closed');
+    if (disabled) throw new RendererError('libass:engine/crashed');
+    if (signal?.aborted) {
+      const error = new RendererError('libass:track/aborted');
+      report(error);
+      throw error;
+    }
+    reset();
+    const current = token;
+    const local = new AbortController();
+    controller = local;
+    const abort = () => {
+      local.abort();
+      if (current === token) bridge.close();
+    };
+    signal?.addEventListener('abort', abort);
+    transition('loading');
+    try {
+      if (track.source.kind === 'url') hold(track.source.url);
+      if (track.fonts?.manifestUrl) hold(track.fonts.manifestUrl);
+      const { text, refs } = await assets.resolve(track, local.signal);
+      if (local.signal.aborted) throw new RendererError('libass:track/aborted');
+      for (const ref of refs) hold(ref.url);
+      const files = await assets.fonts(refs, local.signal);
+      if (local.signal.aborted) throw new RendererError('libass:track/aborted');
+      installed = { kind: 'load', text, fonts: files, glyphs: limits.glyphCacheMax,
+        megabytes: limits.bitmapCacheMegabytes };
+      await install(current, local.signal);
+      if (local.signal.aborted) throw new RendererError('libass:track/aborted');
+      boundaries = timeline(text);
+      fonts = files.length;
+      const result = { token, events: boundaries.length / 2, fontsNow: fonts };
+      transition('ready');
+      handlers.fontsReady.forEach(fn => fn(current));
+      return result;
+    } catch (cause) {
+      const error = current !== token ? new RendererError('libass:track/superseded')
+        : local.signal.aborted ? new RendererError('libass:track/aborted')
+          : cause instanceof RendererError ? cause : new RendererError('libass:track/invalid', cause);
+      if (current === token) transition(local.signal.aborted ? 'idle' : 'failed');
+      if (current === token) {
+        release();
+        recovering = false;
+        installed = undefined;
+      }
+      if (!disabled) report(error);
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', abort);
+    }
+  }
+
+  async function render(time: PresentationTime): Promise<RenderedFrame> {
+    const at = time.mediaTimeMs;
+    const nextChangeAtMs = nextBoundary(boundaries, at);
+    const base = { token, generation, nextChangeAtMs };
+    if (recovering) return { ...base, kind: 'held', reason: 'engine-restarting' };
+    if (state !== 'ready') return { ...base, kind: 'empty' };
+    const size = surface && frameSize(surface);
+    if (!size || !surface || Math.min(size.width, size.height) < limits.minSurfacePx)
+      return { ...base, kind: 'held', reason: 'surface-too-small' };
+    const force = dirty || previous?.discontinuity !== time.discontinuity;
+    if (!force && previous && fps && time.rate > 0 && at >= previous.mediaTimeMs &&
+      at - previous.mediaTimeMs < 1000 * time.rate / fps &&
+      nextBoundary(boundaries, previous.mediaTimeMs) === nextChangeAtMs)
+      return { ...base, kind: 'unchanged' };
+    const source = surface.sourceVideo;
+    let reply;
+    try {
+      reply = await bridge.send({ kind: 'render', time: at, ...size, sourceWidth: source.width,
+        sourceHeight: source.height, aspect: source.pixelAspect, scale, limit: limits.maxFrameMaskBytes, force });
+    } catch (error) {
+      if (token !== base.token || generation !== base.generation) return { ...base, kind: 'unchanged' };
+      throw error;
+    }
+    if (token !== base.token || generation !== base.generation) return { ...base, kind: 'unchanged' };
+    previous = time;
+    dirty = false;
+    frames++;
+    if (!reply.images) return { ...base, kind: 'unchanged' };
+    if (!reply.images.length) return { ...base, kind: 'empty' };
+    return { ...base, kind: 'frame', images: reply.images, waitingLines: 0 };
+  }
+
+  const renderer: TrackRenderer = {
+    loadTrack,
+    render(time) {
+      const requested = { token, generation, nextChangeAtMs: null, kind: 'unchanged' as const };
+      const next = () => token === requested.token && generation === requested.generation
+        ? render(time) : Promise.resolve(requested);
+      const result = active ? active.then(next, next) : next();
+      active = result;
+      const done = () => { if (active === result) active = undefined; };
+      void result.then(done, done);
+      return result;
+    },
+    async clearTrack() {
+      if (state === 'closed' || state === 'idle') return;
+      reset();
+      transition('idle');
+      bridge.close();
+    },
+    setSurface(value) {
+      if (state === 'closed') return;
+      surface = value;
+      invalidate();
+    },
+    setFontScale(value) {
+      if (state === 'closed') return;
+      if (Number.isFinite(value) && value > 0 && value !== scale) { scale = value; invalidate(); }
+    },
+    setTargetFps(value) {
+      if (state === 'closed') return;
+      fps = value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
+      if (value !== undefined && fps === undefined)
+        handlers.diagnostic.forEach(fn => fn({ code: 'libass:fps/invalid' }));
+      invalidate();
+    },
+    setPlan(ranges) {
+      if (state === 'closed') return;
+      if (ranges !== plan) { plan = ranges.slice(); invalidate(); }
+    },
+    async fontsFor(track) {
+      if (state === 'closed') throw new RendererError('libass:engine/closed');
+      const inspection = new AbortController();
+      inspections.add(inspection);
+      try {
+        return (await assets.resolve(track, inspection.signal)).refs;
+      } finally {
+        inspections.delete(inspection);
+      }
+    },
+    state: () => state,
+    stats: () => ({ token, generation, frames, fonts }),
+    on(event, handler) {
+      handlers[event].add(handler);
+      return () => { handlers[event].delete(handler); };
+    },
+    close() {
+      if (closing) return closing;
+      closing = Promise.resolve();
+      for (const inspection of inspections) inspection.abort();
+      inspections.clear();
+      reset();
+      bridge.close();
+      transition('closed');
+      for (const set of Object.values(handlers)) set.clear();
+      return closing;
+    },
+  };
+  return Promise.resolve(renderer);
+}

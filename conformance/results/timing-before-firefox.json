@@ -1,0 +1,48 @@
+{
+  "source": "Local 1280x720 frame-counter and counter.ass on Windows",
+  "method": "Playwright Firefox 159.0, page screenshots over six seconds, sampled independently of CDP",
+  "passed": false,
+  "runs": [
+    {
+      "captures": 142,
+      "aligned": 140,
+      "distinctVideoFrames": 136,
+      "startSeconds": 5,
+      "busyCallbacks": 0,
+      "mismatches": [
+        {
+          "capture": 0,
+          "video": 119,
+          "subtitle": 120
+        },
+        {
+          "capture": 1,
+          "video": 119,
+          "subtitle": 120
+        }
+      ]
+    },
+    {
+      "captures": 133,
+      "aligned": 132,
+      "distinctVideoFrames": 129,
+      "startSeconds": 5,
+      "busyCallbacks": 0,
+      "mismatches": [
+        {
+          "capture": 0,
+          "video": 119,
+          "subtitle": 120
+        }
+      ]
+    },
+    {
+      "captures": 142,
+      "aligned": 142,
+      "distinctVideoFrames": 138,
+      "startSeconds": 0,
+      "busyCallbacks": 0,
+      "mismatches": []
+    }
+  ]
+}

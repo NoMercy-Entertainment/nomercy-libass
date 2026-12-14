@@ -1,0 +1,20 @@
+{
+  "nomercy-libass": {
+    "legacyNames": 0,
+    "duplicateBlocks": 36
+  },
+  "nomercy-player-web": {
+    "legacyNames": 14,
+    "duplicateBlocks": 0
+  },
+  "nomercy-player-kmp": {
+    "legacyNames": 0,
+    "duplicateBlocks": 38
+  },
+  "nomercy-app-web": {
+    "legacyNames": 0
+  },
+  "nomercy-app-kmp": {
+    "legacyNames": 0
+  }
+}

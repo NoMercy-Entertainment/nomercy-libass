@@ -1,0 +1,74 @@
+[
+  {
+    "code": "libass:font/missing",
+    "id": 7100,
+    "severity": "warning",
+    "suggestion": "libass.font.missing"
+  },
+  {
+    "code": "libass:font/late",
+    "id": 7101,
+    "severity": "warning",
+    "suggestion": "libass.font.late"
+  },
+  {
+    "code": "libass:font/unreadable",
+    "id": 7102,
+    "severity": "warning",
+    "suggestion": "libass.font.unreadable"
+  },
+  {
+    "code": "libass:font/manifest-invalid",
+    "id": 7103,
+    "severity": "warning",
+    "suggestion": "libass.font.manifest-invalid"
+  },
+  {
+    "code": "libass:track/invalid",
+    "id": 7104,
+    "severity": "error",
+    "suggestion": "libass.track.invalid"
+  },
+  {
+    "code": "libass:track/superseded",
+    "id": 7105,
+    "severity": "info",
+    "suggestion": "libass.track.superseded"
+  },
+  {
+    "code": "libass:track/aborted",
+    "id": 7106,
+    "severity": "info",
+    "suggestion": "libass.track.aborted"
+  },
+  {
+    "code": "libass:engine/closed",
+    "id": 7107,
+    "severity": "warning",
+    "suggestion": "libass.engine.closed"
+  },
+  {
+    "code": "libass:engine/crashed",
+    "id": 7108,
+    "severity": "error",
+    "suggestion": "libass.engine.crashed"
+  },
+  {
+    "code": "libass:engine/out-of-memory",
+    "id": 7109,
+    "severity": "error",
+    "suggestion": "libass.engine.out-of-memory"
+  },
+  {
+    "code": "libass:native/unavailable",
+    "id": 7110,
+    "severity": "fatal",
+    "suggestion": "libass.native.unavailable"
+  },
+  {
+    "code": "libass:surface/too-small",
+    "id": 7111,
+    "severity": "info",
+    "suggestion": "libass.surface.too-small"
+  }
+]

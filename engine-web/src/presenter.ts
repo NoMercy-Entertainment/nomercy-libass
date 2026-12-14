@@ -1,0 +1,341 @@
+import type { PresentationTime, RenderedFrame, TrackRenderer } from './contract.js';
+import { advanceVideoTime, videoSampleTime } from './mp4-timeline.js';
+
+interface Snapshot {
+  packet: VideoFrame | undefined;
+  count: number | undefined;
+  url: string | undefined;
+}
+
+// Render readable video and its masks in one canvas update. Overlay-only
+// playback prepares masks using the median of the last five frame intervals.
+export class FramePresenter {
+  private steps: number[] = [];
+  private previous: PresentationTime | undefined;
+  private prepared: { at: number; frame: RenderedFrame } | undefined;
+  private serial = 0;
+  private boundary: number | null = null;
+  private pending: VideoFrame | undefined;
+  private paired: {
+    frame: RenderedFrame;
+    time: PresentationTime;
+    count: number | undefined;
+    paused: VideoFrame | undefined;
+  } | undefined;
+  private expiry: ReturnType<typeof setTimeout> | undefined;
+  private overlayOnly = false;
+  private callbackClock = false;
+  private running: Promise<RenderedFrame> | undefined;
+  private waiting: { resume: () => void; cancel: () => void } | undefined;
+  private queued = 0;
+  private replaced = 0;
+
+  queueStats(): { queued: number; replaced: number } {
+    return { queued: this.queued, replaced: this.replaced };
+  }
+
+  private cancelQueue(): void {
+    this.waiting?.cancel();
+    this.waiting = undefined;
+    this.running = undefined;
+  }
+
+  constructor(
+    private engine: TrackRenderer,
+    private paint: (frame: RenderedFrame, video?: VideoFrame) => void,
+    private presentationLeadFrames: 0 | 1 = 1,
+  ) {}
+
+  reset(): void {
+    this.cancelQueue();
+    this.serial++;
+    this.releaseVideo();
+    this.overlayOnly = false;
+    this.resetPrediction();
+  }
+
+  // Hold the entire previous pair during a short seek. Clearing just its
+  // video layer would expose new pixels under an old set of masks.
+  seek(): boolean {
+    this.cancelQueue();
+    this.serial++;
+    this.pending?.close();
+    this.pending = undefined;
+    this.resetPrediction();
+    if (!this.paired) return false;
+    this.paired.paused?.close();
+    this.paired.paused = undefined;
+    this.watchPlayback();
+    return true;
+  }
+
+  private watchPlayback(): void {
+    clearTimeout(this.expiry);
+    this.expiry = setTimeout(() => this.releaseVideo(), 250);
+  }
+
+  private resetPrediction(): void {
+    this.steps = [];
+    this.previous = this.prepared = undefined;
+    this.boundary = null;
+  }
+
+  private current(frame: RenderedFrame): boolean {
+    const { token, generation } = this.engine.stats();
+    return frame.token === token && frame.generation === generation;
+  }
+
+  private releaseVideo(): void {
+    clearTimeout(this.expiry);
+    this.pending?.close();
+    this.pending = undefined;
+    if (this.paired) {
+      this.paired.paused?.close();
+      this.paint({ ...this.paired.frame, kind: 'unchanged' });
+      this.paired = undefined;
+    }
+  }
+
+  private capture(video: HTMLVideoElement, at: number): VideoFrame | undefined {
+    if (this.overlayOnly || typeof VideoFrame === 'undefined' || video.mediaKeys ||
+        video.seeking || video.readyState < 2) return;
+    let frame: VideoFrame;
+    try {
+      frame = new VideoFrame(video);
+    } catch {
+      // Cross-origin and protected sources can still use the subtitle overlay.
+      this.overlayOnly = true;
+      return;
+    }
+    const transfer = frame.colorSpace?.transfer;
+    // Some decoders expose 8-bit RGB with only whole-second timestamps.
+    // Use the callback and, after seeks, the source sample table.
+    this.callbackClock = !transfer && ['BGRA', 'BGRX', 'RGBA', 'RGBX'].includes(frame.format ?? '');
+    const sdr = transfer && ['bt709', 'iec61966-2-1', 'smpte170m'].includes(transfer);
+    if (this.callbackClock || (sdr && Math.abs(frame.timestamp / 1000 - at) <= 250)) return frame;
+    frame.close();
+  }
+
+  private commit(frame: RenderedFrame, at: number, video?: VideoFrame): void {
+    if (frame.kind === 'held') {
+      if (this.boundary !== null && at >= this.boundary) {
+        this.paint({ ...frame, kind: 'empty' }, video);
+        this.boundary = null;
+      } else if (video) this.paint(frame, video);
+      return;
+    }
+    this.boundary = frame.nextChangeAtMs;
+    this.paint(frame, video);
+  }
+
+  // Native video and a transparent canvas can be latched independently even
+  // inside the same rVFC. Pin the decoded frame before awaiting the worker.
+  private async composite(
+    time: PresentationTime, video: VideoFrame, source: HTMLVideoElement,
+    count: number | undefined, indexedTime: number | undefined,
+  ): Promise<RenderedFrame> {
+    const serial = ++this.serial;
+    this.pending?.close();
+    this.pending = video;
+    this.previous = this.prepared = undefined;
+    // Never leave an opaque, frozen frame over a playing video on a stall.
+    this.watchPlayback();
+    try {
+      const url = source.currentSrc;
+      let at = this.callbackClock ? indexedTime ?? time.mediaTimeMs : video.timestamp / 1000;
+      const last = this.paired;
+      const resumed = last?.time.rate === 0 && time.rate > 0;
+      const jumped = last?.time.discontinuity !== time.discontinuity;
+      // A stale decoder callback can point far outside the playing interval.
+      // Anchor it to the media clock and the previous sample in the source.
+      const clock = source.currentTime * 1000;
+      const outlier = Math.abs(at - clock) >= 250 * Math.max(1, time.rate);
+      if (this.callbackClock && indexedTime === undefined && (!time.rate || resumed || jumped || outlier)) {
+        const after = outlier && !jumped && time.rate > 0 ? last.time.mediaTimeMs : undefined;
+        at = await videoSampleTime(source, outlier ? clock : at, after);
+        if (serial !== this.serial || source.seeking || source.currentSrc !== url || !this.pending)
+          return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+      }
+      // A clipped sample may be delivered twice, first on seek and then
+      // on resume, only a few milliseconds before the next video callback.
+      const sample = { ...time, mediaTimeMs: at };
+      const repeat = resumed && !jumped && last.time.mediaTimeMs === at &&
+        last.frame.kind !== 'held' && this.current(last.frame);
+      const frame: RenderedFrame = repeat
+        ? { ...last.frame, kind: 'unchanged' }
+        : await this.engine.render(sample);
+      if (serial !== this.serial || source.seeking || source.currentSrc !== url) return frame;
+      if (!this.current(frame)) {
+        this.releaseVideo();
+        return frame;
+      }
+      if (!this.pending) {
+        this.commit(frame, at);
+        return frame;
+      }
+      try {
+        // The first callbacks after a seek can still identify the paused
+        // sample after the RGB decoder has exposed the next picture. Keep
+        // that sample together with its masks until its timestamp advances.
+        const held = !jumped && last?.time.mediaTimeMs === at ? last.paused : undefined;
+        this.commit(frame, at, held ?? video);
+        const paused = held ?? (this.callbackClock && !time.rate ? video : undefined);
+        if (!held) last?.paused?.close();
+        // Only a stationary sample establishes an unambiguous counter
+        // origin. Drop it on a live seek, reset or source discontinuity.
+        const origin = !time.rate || indexedTime !== undefined || repeat ? count : undefined;
+        this.paired = { frame, time: sample, count: origin, paused };
+        if (!time.rate) clearTimeout(this.expiry);
+      } catch {
+        // VideoFrame texture upload is unavailable on some WebGL backends.
+        this.overlayOnly = true;
+        this.releaseVideo();
+        this.commit(frame, at);
+      }
+      return frame;
+    } catch (error) {
+      if (serial === this.serial) this.releaseVideo();
+      throw error;
+    } finally {
+      if (this.pending === video) {
+        if (this.paired?.paused !== video) video.close();
+        this.pending = undefined;
+      }
+    }
+  }
+
+  // Pin the picture at notification time, even while the worker is busy.
+  // One waiting frame absorbs a short overrun without building up latency.
+  present(time: PresentationTime, video?: HTMLVideoElement): Promise<RenderedFrame> {
+    if (!this.running) return this.start(time, video);
+    if (this.waiting) {
+      this.replaced++;
+      this.waiting.cancel();
+    }
+    this.queued++;
+    const { token, generation } = this.engine.stats();
+    const snapshot: Snapshot = {
+      url: video?.currentSrc,
+      count: video && !video.mediaKeys ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined,
+      packet: video && this.capture(video, time.mediaTimeMs),
+    };
+    return new Promise((resolve, reject) => {
+      const cancel = () => {
+        snapshot.packet?.close();
+        resolve({ token, generation, kind: 'unchanged', nextChangeAtMs: null });
+      };
+      this.waiting = {
+        cancel,
+        resume: () => {
+          const stats = this.engine.stats();
+          if (stats.token !== token || stats.generation !== generation || video?.seeking ||
+              video?.currentSrc !== snapshot.url || (snapshot.packet && video?.mediaKeys)) {
+            cancel();
+            return;
+          }
+          this.start(time, video, snapshot).then(resolve, reject);
+        },
+      };
+    });
+  }
+
+  private start(time: PresentationTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
+    const job = this.draw(time, video, snapshot);
+    this.running = job;
+    const finish = () => {
+      if (this.running !== job) return;
+      this.running = undefined;
+      const next = this.waiting;
+      this.waiting = undefined;
+      next?.resume();
+    };
+    void job.then(finish, finish);
+    return job;
+  }
+
+  private async draw(time: PresentationTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
+    const last = this.paired;
+    const canCount = video && !video.mediaKeys && !this.overlayOnly && (this.callbackClock || !last);
+    const counter = () => canCount ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined;
+    const indexed = (value: number | undefined) => {
+      if (!video || !this.callbackClock || time.rate <= 0 || value === undefined ||
+          last?.count === undefined || last.time.discontinuity !== time.discontinuity) return;
+      return advanceVideoTime(video, last.time.mediaTimeMs, value - last.count);
+    };
+    let count = snapshot ? snapshot.count : counter();
+    let at = indexed(count);
+    if (snapshot) {
+      if (video && snapshot.packet) return this.composite(time, snapshot.packet, video, count, at);
+      this.releaseVideo();
+      return this.presentOverlay(time);
+    }
+    if (video && this.callbackClock && !this.overlayOnly && time.rate > 0 && at === undefined) {
+      // Without a sample index, wait for the media clock when the callback
+      // is early. Indexed playback can reuse the paused picture instead.
+      const delay = (time.mediaTimeMs - video.currentTime * 1000) / time.rate;
+      if (delay > 0 && delay < 250) {
+        const serial = ++this.serial;
+        await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
+        if (serial !== this.serial || video.seeking || video.paused)
+          return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+        count = counter();
+        at = indexed(count);
+      }
+    }
+    let packet = video && this.capture(video, time.mediaTimeMs);
+    // Some browsers publish the RGB pixels one task before incrementing
+    // totalVideoFrames. Check the counter again after that task finishes.
+    if (video && packet && at !== undefined && time.rate <= 1) {
+      const serial = ++this.serial;
+      this.pending?.close();
+      this.pending = packet;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (serial !== this.serial || this.pending !== packet)
+        return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+      this.pending = undefined;
+    }
+    // If playback advanced during acquisition, retry with the new counter.
+    for (let i = 0; video && packet && at !== undefined && i < 2; i++) {
+      const after = counter();
+      if (after === count) break;
+      packet.close();
+      count = after;
+      at = indexed(count);
+      packet = this.capture(video, time.mediaTimeMs);
+    }
+    if (video && packet) return this.composite(time, packet, video, count, at);
+    this.releaseVideo();
+    return this.presentOverlay(time);
+  }
+
+  private async presentOverlay(time: PresentationTime): Promise<RenderedFrame> {
+    const { mediaTimeMs: at, rate, discontinuity } = time;
+    const step = at - (this.previous?.mediaTimeMs ?? at);
+    if (!rate || this.previous?.discontinuity !== discontinuity || rate !== this.previous?.rate ||
+        step <= 0 || step > 250) this.resetPrediction();
+    else {
+      this.steps.push(step);
+      if (this.steps.length > 5) this.steps.shift();
+    }
+    const serial = ++this.serial;
+    this.previous = time;
+    const sorted = [...this.steps].sort((a, b) => a - b);
+    const interval = sorted[Math.floor(sorted.length / 2)] ?? 0;
+    const queued = this.prepared;
+    this.prepared = undefined;
+    const valid = queued && this.current(queued.frame) && Math.abs(queued.at - at) < interval / 2;
+    if (queued && valid) this.commit(queued.frame, at);
+    const lead = queued && !valid ? 0 : this.presentationLeadFrames * interval;
+    if (lead && !queued) {
+      // The first measured interval has no prepared mask for this frame.
+      const current = await this.engine.render(time);
+      if (serial !== this.serial || !this.current(current)) return current;
+      this.commit(current, at);
+    }
+    const frame = await this.engine.render({ ...time, mediaTimeMs: at + lead });
+    if (serial !== this.serial || !this.current(frame)) return frame;
+    if (!lead || frame.kind === 'held') this.commit(frame, at);
+    else this.prepared = { at: at + lead, frame };
+    return frame;
+  }
+}

@@ -1,0 +1,446 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { FramePresenter } from '../src/presenter.js';
+import { memoryStorage } from '../src/fonts/memory.js';
+import { createLibassEngine } from '../src/engine.js';
+import type { Command } from '../src/worker/protocol.js';
+
+const workers: FakeWorker[] = [];
+const track = { id: 'one', source: { kind: 'text' as const, text: '[Script Info]' } };
+const time = { mediaTimeMs: 200, rate: 1, discontinuity: 0 };
+let crashOnLoad = false;
+let hang = false;
+
+class FakeWorker {
+  constructor() { workers.push(this); }
+  terminate = vi.fn();
+  onerror?: () => void;
+  onmessageerror?: () => void;
+  onmessage?: (event: { data: unknown }) => void;
+  postMessage({ id, command }: { id: number; command: Command }) {
+    if (crashOnLoad && command.kind === 'load') {
+      crashOnLoad = false;
+      this.onerror?.();
+      return;
+    }
+    if (!hang) this.onmessage?.({ data: { id } });
+  }
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('Worker', FakeWorker);
+  crashOnLoad = hang = false;
+  workers.length = 0;
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+async function ready() {
+  const engine = await createLibassEngine({ governor: { renderWatchdogMs: 20, restartWindowMs: 200 } });
+  const size = { width: 320, height: 180 };
+  engine.setSurface({ videoRect: { x: 0, y: 0, ...size }, density: 1, screen: size,
+    sourceVideo: { ...size, pixelAspect: 1 } });
+  await engine.loadTrack(track);
+  return engine;
+}
+
+it('recovers a crash during load without a second network request', async () => {
+  crashOnLoad = true;
+  const engine = await ready();
+  expect(workers).toHaveLength(2);
+  expect(engine.state()).toBe('ready');
+  await engine.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('recovers three times and disables subtitles after a fourth crash in the same window', async () => {
+  const engine = await ready();
+  const report = vi.fn();
+  engine.on('error', report);
+  const first = workers[0]!;
+  for (let n = 0; n < 3; n++) {
+    workers[n]!.onmessageerror?.();
+    expect(engine.state()).toBe('failed');
+    const frame = engine.render(time);
+    expect(await frame).toMatchObject({ kind: 'held', reason: 'engine-restarting' });
+    expect(engine.state()).toBe('ready');
+    first.onerror?.();
+    first.onmessage?.({ data: {} });
+    expect(workers).toHaveLength(n + 2);
+  }
+  workers[3]!.onerror?.();
+  expect(engine.state()).toBe('failed');
+  expect((await engine.render(time)).kind).toBe('empty');
+  expect(report).toHaveBeenCalledTimes(4);
+  await engine.clearTrack();
+  await expect(engine.loadTrack(track)).rejects.toMatchObject({ code: 'libass:engine/crashed' });
+  await engine.close();
+  expect(workers).toHaveLength(4);
+});
+
+it('removes expired failures from the restart window', async () => {
+  const engine = await ready();
+  for (let n = 0; n < 6; n++) {
+    workers[n]!.onerror?.();
+    await vi.advanceTimersByTimeAsync(201);
+    expect(engine.state()).toBe('ready');
+  }
+  await engine.close();
+});
+
+it('terminates a hung render and ignores any later response from that worker', async () => {
+  const engine = await ready();
+  hang = true;
+  const stale = engine.render(time);
+  hang = false;
+  await vi.advanceTimersByTimeAsync(21);
+  expect((await stale).kind).toBe('unchanged');
+  expect(workers[0]!.terminate).toHaveBeenCalledOnce();
+  expect(engine.state()).toBe('ready');
+  expect(workers).toHaveLength(2);
+  await engine.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('cannot resurrect a renderer after teardown during recovery', async () => {
+  const engine = await ready();
+  hang = true;
+  workers[0]!.onerror?.();
+  await engine.close();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(engine.state()).toBe('closed');
+  expect(workers).toHaveLength(2);
+  expect(workers[1]!.terminate).toHaveBeenCalledOnce();
+});
+
+it('pins only active track bytes, including when a later load fails', async () => {
+  const storage = memoryStorage(4);
+  const bytes = new Uint8Array(4);
+  const engine = await createLibassEngine({ storage, fetch: async path => {
+    if (path === 'invalid') throw Error('unavailable');
+    return bytes;
+  } });
+  await engine.loadTrack({ id: 'one', source: { kind: 'url', url: 'one.ass' } });
+  await storage.put('new.ass', bytes, { faces: [] });
+  expect(await storage.get('one.ass')).toBeTruthy();
+  await expect(engine.loadTrack({ id: 'two', source: { kind: 'url', url: 'invalid' } })).rejects.toThrow();
+  await storage.put('new.ass', bytes, { faces: [] });
+  expect(await storage.get('one.ass')).toBeNull();
+  await engine.close();
+});
+
+it('keeps the active track when a replacement signal has already expired', async () => {
+  const engine = await ready();
+  const before = engine.stats();
+  await expect(engine.loadTrack(track, AbortSignal.abort())).rejects.toMatchObject({ code: 'libass:track/aborted' });
+  expect(engine.stats()).toEqual(before);
+  expect(engine.state()).toBe('ready');
+  await engine.close();
+});
+
+it('serializes renders and drops requests still queued at the time of a clear', async () => {
+  const engine = await ready();
+  hang = true;
+  const send = vi.spyOn(workers[0]!, 'postMessage');
+  const first = engine.render(time);
+  const queued = engine.render(time);
+  expect(send).toHaveBeenCalledOnce();
+  await engine.clearTrack();
+  const cleared = engine.stats();
+  await engine.clearTrack();
+  expect(engine.stats()).toEqual(cleared);
+  expect((await first).kind).toBe('unchanged');
+  expect((await queued).kind).toBe('unchanged');
+  expect(send).toHaveBeenCalledOnce();
+  await engine.close();
+});
+
+it('keeps close idempotent and ignores setters after closure', async () => {
+  const engine = await ready();
+  const diagnostic = vi.fn();
+  engine.on('diagnostic', diagnostic);
+  engine.setTargetFps(-1);
+  expect(diagnostic).toHaveBeenCalledOnce();
+  const closed = engine.close();
+  expect(engine.close()).toBe(closed);
+  const final = engine.stats();
+  engine.setFontScale(2);
+  engine.setTargetFps(1);
+  engine.setPlan([{ startMs: 1, endMs: 2 }]);
+  expect(engine.stats()).toEqual(final);
+  expect((await engine.render(time)).kind).toBe('empty');
+});
+
+async function presentation() {
+  const engine = await ready();
+  const paint = vi.fn();
+  const presenter = new FramePresenter(engine, paint);
+  return { engine, paint, presenter };
+}
+
+it('commits staged frames synchronously and drops the lead on pauses and seeks', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const render = vi.spyOn(engine, 'render');
+  await presenter.present(time);
+  await presenter.present({ ...time, mediaTimeMs: 240 });
+  expect(render.mock.calls.map(([request]) => request.mediaTimeMs)).toEqual([200, 240, 280]);
+  expect(paint).toHaveBeenCalledTimes(2);
+  const pending = presenter.present({ ...time, mediaTimeMs: 280 });
+  expect(paint).toHaveBeenCalledTimes(3);
+  await pending;
+  expect(render.mock.calls.at(-1)?.[0].mediaTimeMs).toBe(320);
+  await presenter.present({ ...time, mediaTimeMs: 290, rate: 0 });
+  expect(render.mock.calls.at(-1)?.[0].mediaTimeMs).toBe(290);
+  await presenter.present({ ...time, mediaTimeMs: 600, discontinuity: 1 });
+  expect(render.mock.calls.at(-1)?.[0].mediaTimeMs).toBe(600);
+  expect(paint).toHaveBeenCalledTimes(5);
+  await engine.close();
+});
+
+it('does not present a stale frame after the surface changes', async () => {
+  const { engine, paint, presenter } = await presentation();
+  await presenter.present(time);
+  await presenter.present({ ...time, mediaTimeMs: 240 });
+  const stale = engine.stats().generation;
+  engine.setFontScale(1.25);
+  paint.mockClear();
+  await presenter.present({ ...time, mediaTimeMs: 280 });
+  expect(paint).toHaveBeenCalledOnce();
+  expect(paint.mock.calls[0]?.[0].generation).toBeGreaterThan(stale);
+  await engine.close();
+});
+
+const source = { readyState: 2 } as HTMLVideoElement;
+
+function decoded(transfer: string | null = 'bt709', timestamp = 208333, format?: string) {
+  const close = vi.fn();
+  const packet = { timestamp, format, colorSpace: { transfer }, close };
+  vi.stubGlobal('VideoFrame', class { constructor() { return packet; } });
+  return packet;
+}
+
+it('uses the pinned frame PTS without predicting a lead, even on unchanged masks', async () => {
+  const engine = await ready();
+  const render = vi.spyOn(engine, 'render');
+  const paint = vi.fn();
+  const presenter = new FramePresenter(engine, paint);
+  for (const ms of [200, 240, 280]) {
+    const packet = decoded('bt709', ms * 1000 + 500);
+    await presenter.present({ ...time, mediaTimeMs: ms }, source);
+    expect(paint).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'unchanged' }), packet);
+    expect(packet.close).toHaveBeenCalledOnce();
+  }
+  expect(render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([200.5, 240.5, 280.5]);
+  presenter.reset();
+  await engine.close();
+});
+
+it('closes the pinned frame on seek and suppresses a late result', async () => {
+  const engine = await ready();
+  const packet = decoded();
+  const paint = vi.fn();
+  const presenter = new FramePresenter(engine, paint);
+  const pending = presenter.present(time, source);
+  presenter.reset();
+  expect(packet.close).toHaveBeenCalledOnce();
+  await pending;
+  expect(paint).not.toHaveBeenCalled();
+  expect(packet.close).toHaveBeenCalledOnce();
+  await engine.close();
+});
+
+it('unpins immediately on failure and releases the previous opaque frame', async () => {
+  const { engine, paint, presenter } = await presentation();
+  decoded();
+  await presenter.present(time, source);
+  const packet = decoded();
+  vi.spyOn(engine, 'render').mockRejectedValueOnce(Error('failed'));
+  await expect(presenter.present(time, source)).rejects.toThrow('failed');
+  expect(packet.close).toHaveBeenCalledOnce();
+  expect(paint.mock.calls.at(-1)?.[1]).toBeUndefined();
+  expect(paint).toHaveBeenCalledTimes(2);
+  await engine.close();
+});
+
+it('exposes native playback when callbacks stop, but retains a paused frame', async () => {
+  const { engine, paint, presenter } = await presentation();
+  decoded();
+  await presenter.present({ ...time, rate: 0 }, source);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(paint).toHaveBeenCalledOnce();
+  await presenter.present(time, source);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(paint).toHaveBeenCalledTimes(3);
+  expect(paint.mock.calls.at(-1)?.[1]).toBeUndefined();
+  await engine.close();
+});
+
+it('avoids reading protected content and uses the overlay when access is denied', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const denied = vi.fn();
+  vi.stubGlobal('VideoFrame', class {
+    constructor() { denied(); throw new DOMException('Denied', 'SecurityError'); }
+  });
+  await presenter.present(time, { ...source, mediaKeys: {} as MediaKeys });
+  expect(denied).not.toHaveBeenCalled();
+  await presenter.present(time, source);
+  await presenter.present(time, source);
+  expect(denied).toHaveBeenCalledOnce();
+  expect(paint.mock.calls.map(args => args[1])).toEqual([undefined, undefined, undefined]);
+  await engine.close();
+});
+
+it.each([['pq', 200000], ['bt709', 9000000]] as const)(
+  'releases incompatible frames (%s, %i) and uses the media clock', async (transfer, stamp) => {
+    const engine = await ready();
+    const render = vi.spyOn(engine, 'render');
+    const packet = decoded(transfer, stamp);
+    const paint = vi.fn();
+    await new FramePresenter(engine, paint).present(time, source);
+    expect(packet.close).toHaveBeenCalledOnce();
+    expect(paint.mock.calls[0]?.[1]).toBeUndefined();
+    expect(render).toHaveBeenCalledWith(time);
+    await engine.close();
+  },
+);
+
+it('retries the same masks without video if the texture upload fails', async () => {
+  const engine = await ready();
+  const packet = decoded();
+  const paint = vi.fn().mockImplementationOnce(() => { throw Error('unsupported texture'); });
+  const presenter = new FramePresenter(engine, paint);
+  await presenter.present(time, source);
+  expect(paint.mock.calls[0]?.[1]).toBe(packet);
+  expect(paint.mock.calls[1]?.[1]).toBeUndefined();
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(packet.close).toHaveBeenCalledOnce();
+  await engine.close();
+});
+
+it('uses the callback clock for untagged RGB frames and waits for early callbacks', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const element = { ...source, currentTime: 5 };
+  const render = vi.spyOn(engine, 'render');
+  decoded(null, 5, 'BGRA');
+  await presenter.present({ ...time, mediaTimeMs: 5000 }, element);
+  const next = decoded(null, 5, 'BGRA');
+  const pending = presenter.present({ ...time, mediaTimeMs: 5005 }, element);
+  expect(render).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(5);
+  await pending;
+  expect(render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([5000, 5005]);
+  expect(paint.mock.calls[1]?.[1]).toBe(next);
+  const cancelled = presenter.present({ ...time, mediaTimeMs: 5020 }, element);
+  presenter.reset();
+  await vi.advanceTimersByTimeAsync(20);
+  await cancelled;
+  expect(render).toHaveBeenCalledTimes(2);
+  await engine.close();
+});
+
+it('keeps the paused RGB pixels with their masks until the sample changes', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const render = vi.spyOn(engine, 'render');
+  const paused = decoded(null, 0, 'BGRA');
+  await presenter.present({ ...time, rate: 0 }, source);
+  expect(paused.close).not.toHaveBeenCalled();
+  const resumed = decoded(null, 0, 'BGRA');
+  await presenter.present(time, source);
+  expect(render).toHaveBeenCalledOnce();
+  expect(paint).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'unchanged' }), paused);
+  expect(resumed.close).toHaveBeenCalledOnce();
+  const repeated = decoded(null, 0, 'BGRA');
+  await presenter.present(time, source);
+  expect(paint.mock.calls.at(-1)?.[1]).toBe(paused);
+  expect(repeated.close).toHaveBeenCalledOnce();
+  const next = decoded(null, 0, 'BGRA');
+  await presenter.present({ ...time, mediaTimeMs: time.mediaTimeMs + 41 }, source);
+  expect(paint.mock.calls.at(-1)?.[1]).toBe(next);
+  expect(paused.close).toHaveBeenCalledOnce();
+  expect(next.close).toHaveBeenCalledOnce();
+  expect(render).toHaveBeenCalledTimes(3);
+  presenter.reset();
+  await engine.close();
+});
+
+it('releases a paused RGB sample on seek or reset even at the same timestamp', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const paused = decoded(null, 0, 'BGRA');
+  await presenter.present({ ...time, rate: 0 }, source);
+  expect(presenter.seek()).toBe(true);
+  expect(paused.close).toHaveBeenCalledOnce();
+  const next = decoded(null, 0, 'BGRA');
+  await presenter.present({ ...time, rate: 0, discontinuity: 1 }, source);
+  expect(paint.mock.calls.at(-1)?.[1]).toBe(next);
+  presenter.reset();
+  expect(next.close).toHaveBeenCalledOnce();
+  expect(paused.close).toHaveBeenCalledOnce();
+  await engine.close();
+});
+
+it('holds the whole pair during a seek and releases it on stalled playback', async () => {
+  const { engine, paint, presenter } = await presentation();
+  expect(presenter.seek()).toBe(false);
+  decoded();
+  await presenter.present(time, source);
+  const packet = decoded();
+  const pending = presenter.present(time, source);
+  expect(presenter.seek()).toBe(true);
+  await pending;
+  expect(packet.close).toHaveBeenCalledOnce();
+  expect(paint).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(paint.mock.calls[1]?.[1]).toBeUndefined();
+  await engine.close();
+});
+
+it('pins a fast second callback immediately and draws both frames in order', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const render = vi.spyOn(engine, 'render');
+  const first = decoded();
+  const a = presenter.present(time, source);
+  const second = decoded('bt709', 250000);
+  const b = presenter.present({ ...time, mediaTimeMs: 250 }, source);
+  decoded('bt709', 300000);
+  await Promise.all([a, b]);
+  expect(render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([208.333, 250]);
+  expect(paint.mock.calls.map(args => args[1])).toEqual([first, second]);
+  expect(second.close).toHaveBeenCalledOnce();
+  expect(presenter.queueStats()).toEqual({ queued: 1, replaced: 0 });
+  presenter.reset();
+  await engine.close();
+});
+
+it('limits the backlog to one pinned picture and reports every replacement', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const first = decoded();
+  const a = presenter.present(time, source);
+  const middle = decoded('bt709', 250000);
+  const b = presenter.present({ ...time, mediaTimeMs: 250 }, source);
+  const last = decoded('bt709', 300000);
+  const c = presenter.present({ ...time, mediaTimeMs: 300 }, source);
+  expect(middle.close).toHaveBeenCalledOnce();
+  await Promise.all([a, b, c]);
+  expect(paint.mock.calls.map(args => args[1])).toEqual([first, last]);
+  expect(presenter.queueStats()).toEqual({ queued: 2, replaced: 1 });
+  presenter.reset();
+  await engine.close();
+});
+
+it.each(['seek', 'reset'] as const)('cancels the active and queued frames on %s', async action => {
+  const { engine, paint, presenter } = await presentation();
+  const first = decoded();
+  const a = presenter.present(time, source);
+  const next = decoded();
+  const b = presenter.present(time, source);
+  presenter[action]();
+  await Promise.all([a, b]);
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(next.close).toHaveBeenCalledOnce();
+  expect(paint).not.toHaveBeenCalled();
+  await engine.close();
+});

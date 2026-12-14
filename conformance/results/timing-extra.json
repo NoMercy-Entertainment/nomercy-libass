@@ -1,0 +1,210 @@
+{
+  "source": "Local 1280x720 frame-counter and counter.ass on Windows",
+  "firstChromeCheck": {
+    "normalCaptures": 1148,
+    "normalAligned": 1148,
+    "includingOtherSpeedsMovingSignAndCanvas2D": 2845,
+    "misaligned": 0
+  },
+  "variableFrameRate": {
+    "method": "Chrome CDP, six seconds starting at 5s, drop source frames with index modulo 4 equal to 1, keep original PTS",
+    "captures": 215,
+    "aligned": 215,
+    "distinctVideoFrames": 108
+  },
+  "player": {
+    "method": "Chromium CDP on the player fixture with the packaged worker, pause, seek to 20s, resume and seek ten times at 500 ms intervals",
+    "seekSeconds": [
+      8,
+      25,
+      11,
+      45,
+      19,
+      7,
+      30,
+      20,
+      45,
+      12
+    ],
+    "runs": [
+      {
+        "captures": 369,
+        "aligned": 369,
+        "distinctVideoFrames": 155,
+        "jumps": 11
+      },
+      {
+        "captures": 355,
+        "aligned": 355,
+        "distinctVideoFrames": 157,
+        "jumps": 11
+      }
+    ]
+  },
+  "webkit": {
+    "method": "Playwright WebKit 27.2 for Windows",
+    "status": "unavailable",
+    "reason": "No requestVideoFrameCallback or VideoFrame"
+  },
+  "firefox": {
+    "method": "Playwright Firefox 159.0 page screenshots, same unmodified counters, six seconds after a seek to five seconds",
+    "passed": true,
+    "runs": [
+      {
+        "captures": 143,
+        "aligned": 143,
+        "distinctVideoFrames": 139,
+        "jumps": 0
+      },
+      {
+        "captures": 132,
+        "aligned": 132,
+        "distinctVideoFrames": 130,
+        "jumps": 0
+      }
+    ]
+  },
+  "firefoxPlayer": {
+    "method": "Firefox 159.0 player fixture, playback, pause, seek to 20 s, resume and ten more jumps every 500 ms",
+    "seekSeconds": [
+      8,
+      25,
+      11,
+      45,
+      19,
+      7,
+      30,
+      20,
+      45,
+      12
+    ],
+    "runs": [
+      {
+        "captures": 174,
+        "aligned": 174,
+        "distinctVideoFrames": 119,
+        "jumps": 11
+      },
+      {
+        "captures": 179,
+        "aligned": 179,
+        "distinctVideoFrames": 128,
+        "jumps": 11
+      }
+    ]
+  },
+  "firefoxVariableRate": {
+    "method": "Firefox page samples over the same variable-frame-rate clip",
+    "captures": 144,
+    "aligned": 144,
+    "distinctVideoFrames": 104,
+    "jumps": 0
+  },
+  "mp4Timing": {
+    "reference": "ffprobe -select_streams v:0 -show_entries frame=pts_time",
+    "sampleTimesCompared": 1889,
+    "constantRate": 1439,
+    "variableRate": 450,
+    "maxAbsoluteErrorMicroseconds": 0.334
+  },
+  "firefoxSpeed": {
+    "method": "Firefox 159.0 screenshots from five seconds, playback with the frame counter and the MP4 sample table",
+    "runs": [
+      {
+        "rate": 1.5,
+        "captures": 137,
+        "aligned": 137,
+        "distinctVideoFrames": 125,
+        "busyCallbacks": 0
+      },
+      {
+        "rate": 2,
+        "captures": 135,
+        "aligned": 135,
+        "distinctVideoFrames": 129,
+        "busyCallbacks": 1
+      },
+      {
+        "rate": 2,
+        "captures": 148,
+        "aligned": 148,
+        "distinctVideoFrames": 138,
+        "busyCallbacks": 0
+      }
+    ]
+  },
+  "chromeRecheck": {
+    "method": "Quick run on the final engine, CDP from 5 s for six seconds",
+    "captures": 236,
+    "aligned": 236,
+    "distinctVideoFrames": 143,
+    "busyCallbacks": 0
+  },
+  "firefoxSpeedRecheck": {
+    "method": "Final engine, six seconds starting at 5 s plus the paused pictures before and after playback",
+    "runs": [
+      {
+        "rate": 1.5,
+        "captures": 150,
+        "aligned": 150,
+        "distinctVideoFrames": 134,
+        "jumps": 0,
+        "busyCallbacks": 0,
+        "paired": 200,
+        "renders": 199
+      },
+      {
+        "rate": 2,
+        "captures": 148,
+        "aligned": 148,
+        "distinctVideoFrames": 140,
+        "jumps": 0,
+        "busyCallbacks": 1,
+        "paired": 231,
+        "renders": 230
+      }
+    ]
+  },
+  "firefoxQueueChecks": [
+    {
+      "rate": 2,
+      "captures": 142,
+      "aligned": 142,
+      "distinctVideoFrames": 140,
+      "jumps": 0,
+      "callbacks": 276,
+      "queued": 0,
+      "skipped": 0
+    },
+    {
+      "rate": 2,
+      "captures": 134,
+      "aligned": 134,
+      "distinctVideoFrames": 132,
+      "jumps": 0,
+      "callbacks": 256,
+      "queued": 0,
+      "skipped": 0
+    },
+    {
+      "rate": 2,
+      "captures": 141,
+      "aligned": 141,
+      "distinctVideoFrames": 139,
+      "jumps": 0,
+      "callbacks": 256,
+      "queued": 0,
+      "skipped": 0
+    },
+    {
+      "rate": 1.5,
+      "captures": 142,
+      "aligned": 142,
+      "distinctVideoFrames": 137,
+      "jumps": 0,
+      "callbacks": 207,
+      "queued": 0,
+      "skipped": 0
+    }
+  ]
+}

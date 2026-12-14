@@ -1,0 +1,9 @@
+# The Android libass in src/androidMain/jniLibs, copied unchanged from the
+# nomercy-libass release named below. Replace these files only with a newer
+# release of that pipeline, and update this list in the same commit.
+# NativeLibraryAlignmentTest fails when a file differs from its line here.
+#
+# release: NoMercy-Entertainment/nomercy-libass v0.17.5-2
+680b677a2187a053c4b78010c9c38e0b84adec79d978d9a09a8af3b57f9a8002  arm64-v8a
+4778b99e305d0f48fce63d3ba675827d16b4268262ec2356dd0a9630a45da47f  armeabi-v7a
+6a98d4a85e93f95a683dfe6f9405510b3ea080585f4477f29ed083d3584b6522  x86_64

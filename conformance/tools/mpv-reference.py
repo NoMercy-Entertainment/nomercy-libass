@@ -1,0 +1,160 @@
+"""Headless libmpv reference via its software render API, on two opaque backgrounds."""
+import ctypes as c
+import zlib
+from contextlib import ExitStack
+import numpy as np
+from pathlib import Path
+import os
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+WIDTH, HEIGHT = 320, 180
+mpv = c.CDLL(os.environ.get("LIBMPV_REFERENCE", "libmpv.so.2"))
+ptr = c.c_void_p
+string = c.c_char_p
+
+
+class Param(c.Structure):
+    _fields_ = [("kind", c.c_int), ("data", ptr)]
+
+
+def bind(name, result, *args):
+    func = getattr(mpv, "mpv_" + name)
+    func.argtypes = args
+    func.restype = result
+    return func
+
+
+create = bind("create", ptr)
+init = bind("initialize", c.c_int, ptr)
+destroy = bind("terminate_destroy", None, ptr)
+option = bind("set_option_string", c.c_int, ptr, string, string)
+command = bind("command", c.c_int, ptr, c.POINTER(string))
+prop = bind("get_property", c.c_int, ptr, string, c.c_int, ptr)
+error_text = bind("error_string", string, c.c_int)
+setup = bind("render_context_create", c.c_int, ptr, ptr, ptr)
+render = bind("render_context_render", c.c_int, ptr, ptr)
+release = bind("render_context_free", None, ptr)
+update = bind("render_context_update", c.c_uint64, ptr)
+
+
+get_info = bind("render_context_get_info", c.c_int, ptr, Param)
+
+def check(status, operation):
+    if status < 0:
+        raise RuntimeError(operation, error_text(status).decode())
+
+
+def run(handle, *args):
+    data = (string * (len(args) + 1))(*(arg.encode() for arg in args), None)
+    check(command(handle, data), args)
+
+
+class Reference:
+    def __init__(self, path, background, fps):
+        self.player = create()
+        self.ctx = ptr()
+        self.buffer = c.create_string_buffer(WIDTH * HEIGHT * 4)
+        self.params = (Param * 6)(
+            Param(12, c.cast(c.pointer(c.c_int(0)), ptr)),
+            Param(17, c.cast((c.c_int * 2)(WIDTH, HEIGHT), ptr)),
+            Param(18, c.cast(string(b"rgb0"), ptr)),
+            Param(19, c.cast(c.pointer(c.c_size_t(WIDTH * 4)), ptr)),
+            Param(20, c.cast(self.buffer, ptr)),
+            Param(0, None),
+        )
+        opts = {
+            "untimed": "yes", "vo": "libmpv", "audio": "no", "pause": "yes", "keep-open": "yes",
+            "osd-level": "0", "sub-ass-override": "no", "sub-ass-hinting": "none",
+            "sub-ass-shaper": "complex", "sub-ass-vsfilter-aspect-compat": "yes",
+            "sub-auto": "no", "sub-font": "Roboto", "sub-fonts-dir": str(ROOT / "native/fonts"),
+            "sub-files": str(path), "config": "no", "idle": "yes",
+        }
+        try:
+            for key, value in opts.items():
+                check(option(self.player, key.encode(), value.encode()), key)
+            check(init(self.player), "initialize")
+            params = (Param * 2)(Param(1, c.cast(string(b"sw"), ptr)), Param(0, None))
+            check(setup(c.byref(self.ctx), self.player, params), "software context")
+            run(self.player, "loadfile", f"av://lavfi:color=c={background}:s={WIDTH}x{HEIGHT}:r={fps}:d=11")
+            self.initial = self.frame(0, initial=True)
+        except BaseException:
+            self.close()
+            raise
+
+    def frame(self, at, initial=False):
+        if not initial:
+            run(self.player, "frame-step")
+        end = time.monotonic() + 5
+        position = c.c_double(-1)
+        while time.monotonic() < end:
+            if update(self.ctx) & 1:
+                info = (c.c_uint64 * 2)()
+                check(get_info(self.ctx, Param(11, c.cast(info, ptr))), "next")
+                check(render(self.ctx, self.params), "frame")
+                if not info[0] & 1 or info[0] & 6:
+                    continue
+                if prop(self.player, b"time-pos", 5, c.byref(position)) == 0 and abs(position.value - at) < .001:
+                    return self.buffer.raw
+            time.sleep(.001)
+        raise TimeoutError(f"wanted {at}, last PTS {position.value}")
+
+    def close(self):
+        if self.ctx:
+            release(self.ctx)
+        destroy(self.player)
+
+
+def pixels(data):
+    return np.frombuffer(data, np.uint8).reshape((HEIGHT, WIDTH, 4)).astype(np.int16)
+
+
+def compare(name, fps):
+    path = ROOT / f"conformance/cases/{name}.ass"
+    actual = ROOT / f"engine-kmp/build/conformance/{name}-{fps}.argb.z"
+    frames = zlib.decompress(actual.read_bytes())
+    frame_bytes = WIDTH * HEIGHT * 4
+    count = fps * 10 + 1
+    if len(frames) != frame_bytes * count:
+        raise ValueError(f"{name}: wrong frame count")
+    failed = maximum = 0
+    with ExitStack() as stack:
+        refs = []
+        for colour in ["black", "white"]:
+            ref = Reference(path, colour, fps)
+            stack.callback(ref.close)
+            refs.append(ref)
+        for index in range(count):
+            at = index / fps
+            black, white = [pixels(r.frame(at) if index else r.initial)[:, :, :3] for r in refs]
+            alpha = 255 - np.median(white - black, axis=2)
+            start = index * frame_bytes
+            engine = pixels(frames[start:start + frame_bytes])
+            diff_rgb = np.abs(black - engine[:, :, 1:]).max()
+            diff_a = np.abs(alpha - engine[:, :, 0]).max()
+            peak = int(max(diff_rgb, diff_a))
+            if peak > 1:
+                if not failed:
+                    print(f"first diff at {at}s: RGB {diff_rgb}, alpha {diff_a}", flush=True)
+                failed += 1
+            maximum = max(maximum, peak)
+    print(f"{name} {fps}: {count} frames, {failed} failed, maximum delta {maximum}", flush=True)
+    return failed
+
+
+if __name__ == "__main__":
+    expected = ROOT / "native/build/runtime/desktop/linux-x86-64/libnomercy_ass.so"
+    expected = Path(os.environ.get("LIBASS_REFERENCE", expected)).resolve()
+    mapped = Path("/proc/self/maps").read_text().splitlines()
+    if any("/libass.so." in line and str(expected) not in line for line in mapped):
+        raise RuntimeError("mpv loaded a second copy of libass")
+    if not any(str(expected) in line for line in mapped):
+        raise RuntimeError(f"Run LD_PRELOAD={expected} python3 {__file__}")
+    chunks = (ROOT / "conformance/cases/chunks.txt").read_text().splitlines()
+    failures = 0
+    for chunk in chunks:
+        name, rate = chunk.split()
+        if len(sys.argv) == 1 or name in sys.argv[1:]:
+            failures += compare(name, int(rate))
+    sys.exit(1 if failures else 0)

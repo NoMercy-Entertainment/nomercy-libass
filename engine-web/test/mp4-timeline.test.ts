@@ -1,0 +1,207 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import type { TrackRenderer } from '../src/contract.js';
+import { FramePresenter } from '../src/presenter.js';
+import { advanceVideoTime, presentationTimes, sampleStart, videoSampleTime } from '../src/mp4-timeline.js';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function words(...values: number[]) {
+  const view = new DataView(new ArrayBuffer(values.length * 4));
+  values.forEach((value, i) => view.setUint32(i * 4, value));
+  return [...new Uint8Array(view.buffer)];
+}
+
+function box(type: string, ...data: number[][]) {
+  const body = data.flat();
+  return [...words(8 + body.length), ...new TextEncoder().encode(type), ...body];
+}
+
+function clip(count = 4) {
+  // Decode order 0, 2, 1, 3. The last display interval starts at 140 ms.
+  const table = box('stbl',
+    box('stsz', words(0, 0, count)),
+    box('stts', words(0, 2, 2, 40, 2, 60)),
+    box('ctts', words(0, 4, 1, 80, 1, 120, 1, 40, 1, 80)));
+  const video = box('mdia',
+    box('mdhd', words(0, 0, 0, 1000, 200)),
+    box('hdlr', words(0, 0, 0x76696465)),
+    box('minf', table));
+  const edits = box('edts', box('elst', words(0, 1, 200, 80, 65536)));
+  return box('trak', video, edits);
+}
+
+const view = (values: number[]) => new DataView(Uint8Array.from(values).buffer);
+
+it('maps a clipped seek back to the original sample, including reordered and variable-duration frames', () => {
+  const pts = presentationTimes(view(clip()))!;
+  expect([...pts]).toEqual([0, 40, 80, 140]);
+  expect(sampleStart(pts, 139.99)).toBe(80);
+  expect(sampleStart(pts, 140)).toBe(140);
+  expect(sampleStart(pts, 140.01)).toBe(140);
+  expect(sampleStart(pts, 139.99, 80)).toBe(140);
+  expect(sampleStart(pts, 145, 80)).toBe(140);
+  expect(sampleStart(new Float64Array([0, 1001 / 24]), 41.708)).toBeCloseTo(1001 / 24);
+});
+
+it('declines ambiguous, fragmented, oversized and inconsistent sample tables', () => {
+  expect(presentationTimes(view([...clip(), ...clip()]))).toBeUndefined();
+  expect(presentationTimes(view([...clip(), ...box('mvex')]))).toBeUndefined();
+  expect(presentationTimes(view(clip(0xffffffff)))).toBeUndefined();
+  expect(presentationTimes(view(clip(3)))).toBeUndefined();
+});
+
+function source() {
+  return Object.assign(new EventTarget(), { currentSrc: 'https://example.test/clip.mp4' }) as HTMLVideoElement;
+}
+
+function partial(data: number[], start = 0) {
+  return new Response(Uint8Array.from(data), { status: 206, headers: {
+    'content-length': String(data.length),
+    'content-range': 'bytes ' + start + '-' + (start + data.length - 1) + '/' + (start + data.length),
+  } });
+}
+
+const file = [...box('ftyp', words(0, 0)), ...box('moov', clip())];
+
+it('shares a bounded read for concurrent callbacks and invalidates on media replacement', async () => {
+  const video = source();
+  const request = vi.fn(async () => partial(file));
+  vi.stubGlobal('fetch', request);
+  const a = videoSampleTime(video, 77);
+  const b = videoSampleTime(video, 135);
+  expect(await Promise.all([a, b])).toEqual([40, 80]);
+  expect(request).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledWith(video.currentSrc, expect.objectContaining({
+    headers: { Range: 'bytes=0-65535' }, credentials: 'same-origin',
+  }));
+  video.dispatchEvent(new Event('emptied'));
+  expect(await videoSampleTime(video, 144)).toBe(140);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('skips the media body when the movie header follows it', async () => {
+  const prefix = [...box('ftyp'), ...words(100000), ...new TextEncoder().encode('mdat'), ...words(0, 0)];
+  const request = vi.fn().mockResolvedValueOnce(partial(prefix)).mockResolvedValueOnce(partial(box('moov', clip()), 100008));
+  vi.stubGlobal('fetch', request);
+  expect(await videoSampleTime(source(), 59)).toBe(40);
+  expect(request.mock.calls[1]?.[1].headers.Range).toBe('bytes=100008-165543');
+});
+
+it('cancels a whole-file response without reading the body and keeps callback time', async () => {
+  const response = new Response('range unsupported');
+  const cancel = vi.spyOn(response.body!, 'cancel');
+  const read = vi.spyOn(response, 'arrayBuffer');
+  vi.stubGlobal('fetch', vi.fn(async () => response));
+  expect(await videoSampleTime(source(), 57)).toBe(57);
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('skips inaccessible and protected sources and falls back on malformed metadata', async () => {
+  const request = vi.fn().mockResolvedValueOnce(partial(file.slice(0, 27))).mockRejectedValue(Error('offline'));
+  vi.stubGlobal('fetch', request);
+  for (const extra of [{ mediaKeys: {} }, { srcObject: {} }, { currentSrc: 'blob:example' }]) {
+    expect(await videoSampleTime(Object.assign(source(), extra), 55)).toBe(55);
+  }
+  expect(request).not.toHaveBeenCalled();
+  expect(await videoSampleTime(source(), 55)).toBe(55);
+  expect(await videoSampleTime(source(), 55)).toBe(55);
+});
+
+it('bounds slow metadata reads and preserves playback when the server stalls', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', (_url: string, { signal }: RequestInit) => new Promise((_resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(Error('cancelled')));
+  }));
+  const time = videoSampleTime(source(), 57);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(await time).toBe(57);
+});
+
+function untaggedVideo() {
+  const renderer = {
+    stats: () => ({ token: 1, generation: 1 }),
+    render: vi.fn(async () => ({ token: 1, generation: 1, kind: 'empty', nextChangeAtMs: null })),
+  };
+  const closed = vi.fn();
+  vi.stubGlobal('VideoFrame', class {
+    timestamp = 0;
+    format = 'BGRA';
+    close = closed;
+  });
+  vi.stubGlobal('fetch', vi.fn(async () => partial(file)));
+  const paint = vi.fn();
+  const presenter = new FramePresenter(renderer as unknown as TrackRenderer, paint);
+  return { renderer, presenter, closed, paint };
+}
+
+it('recovers the next presentation time after a decoder timestamp jumps far ahead', async () => {
+  const { renderer, presenter } = untaggedVideo();
+  const video = Object.assign(source(), { readyState: 2, currentTime: 0.08 });
+  const time = { mediaTimeMs: 80, discontinuity: 0, rate: 1 };
+  await presenter.present(time, video);
+  video.currentTime = 0.135;
+  await presenter.present({ ...time, mediaTimeMs: 520 }, video);
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140 });
+  presenter.reset();
+});
+
+it('rejects a response for a different range and forgets the old timeline when the URL changes', async () => {
+  const request = vi.fn().mockResolvedValueOnce(partial(file, 1000)).mockResolvedValueOnce(partial(file));
+  vi.stubGlobal('fetch', request);
+  const video = source();
+  expect(await videoSampleTime(video, 55)).toBe(55);
+  Object.assign(video, { currentSrc: 'https://example.test/next.mp4' });
+  expect(await videoSampleTime(video, 55)).toBe(40);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('counts actual samples across variable frame durations and rejects an invalid counter', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => partial(file)));
+  const video = Object.assign(source(), { currentTime: 0.14 });
+  await videoSampleTime(video, 0);
+  expect(advanceVideoTime(video, 40, 2)).toBe(140);
+  expect(advanceVideoTime(video, 40, -1)).toBeUndefined();
+  expect(advanceVideoTime(video, 40, 4)).toBeUndefined();
+  expect(advanceVideoTime(video, 55, 1)).toBeUndefined();
+  video.currentTime = 4;
+  expect(advanceVideoTime(video, 40, 1)).toBeUndefined();
+});
+
+it('pairs the stabilized frame count with the seek sample even when the callback runs late', async () => {
+  const { renderer, presenter, closed } = untaggedVideo();
+  const counts = [10, 11, 12, 12];
+  const video = Object.assign(source(), { readyState: 2, currentTime: 0.04,
+    getVideoPlaybackQuality: () => ({ totalVideoFrames: counts.shift() }) });
+  const time = { mediaTimeMs: 40, discontinuity: 0, rate: 0 };
+  await presenter.present(time, video);
+  video.currentTime = 0.14;
+  await presenter.present({ ...time, mediaTimeMs: 80, rate: 1 }, video);
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140, rate: 1 });
+  expect(closed).toHaveBeenCalledTimes(3);
+  presenter.reset();
+});
+
+it('keeps the sample index when the first playing callback precedes the counter update', async () => {
+  const { renderer, presenter, paint, closed } = untaggedVideo();
+  let totalVideoFrames = 10;
+  const video = Object.assign(source(), { readyState: 2, currentTime: 0.079,
+    getVideoPlaybackQuality: () => ({ totalVideoFrames }) });
+  const time = { mediaTimeMs: 79, discontinuity: 0, rate: 0 };
+  await presenter.present(time, video);
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 40 });
+  const paused = paint.mock.calls[0]![1];
+  video.currentTime = 0.081;
+  await presenter.present({ ...time, mediaTimeMs: 80, rate: 1 }, video);
+  expect(paint.mock.calls[1]![1]).toBe(paused);
+  expect(renderer.render).toHaveBeenCalledOnce();
+  totalVideoFrames++;
+  await presenter.present({ ...time, mediaTimeMs: 140, rate: 1 }, video);
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 80, rate: 1 });
+  expect(paint.mock.calls[2]![1]).not.toBe(paused);
+  expect(closed).toHaveBeenCalledTimes(3);
+  presenter.reset();
+});

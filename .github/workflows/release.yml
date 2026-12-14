@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: native
+
 jobs:
   build:
     timeout-minutes: 7200
@@ -132,27 +136,142 @@ jobs:
       - name: 16 KB pages
         if: matrix.ndk
         run: bash scripts/check-page-size.sh build/prefix/${{ matrix.target }}
-      # A browser cannot load a static library. This links ours into the worker
-      # the web player already has a wrapper for, which is what retires the
-      # vendored SubtitlesOctopus build.
+      # Link the worker module before creating the runtime archive.
       - name: wasm worker
         if: matrix.target == 'wasm'
         run: bash scripts/build-wasm-worker.sh
 
-      # Packaged as the archive nomercy-player-core-kmp's NativeArchives already
-      # resolves, so the desktop picks our build up with no code change at all.
-      # Every target, not only the two that had a platform id. Android, Apple
-      # and wasm produced real payloads and shipped none of them, because this
-      # step was gated on a field only linux and windows carried.
+      # stage.py consumes these exact archive names.
       - name: package
         run: bash scripts/package.sh ${{ matrix.target }} ${{ matrix.platform }}
+
+      - name: Check reproducible builds
+        if: matrix.target == 'linux-x86-64' || matrix.target == 'wasm'
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          source versions.env
+          archive="build/dist/libass-$LIBASS_PAYLOAD_VERSION-$PLATFORM.tar.gz"
+          sha256sum "$archive" > build/expected.sha256
+          bash scripts/build-target.sh "$TARGET"
+          if [[ "$TARGET" == wasm ]]; then bash scripts/build-wasm-worker.sh; fi
+          bash scripts/package.sh "$TARGET" "$PLATFORM"
+          sha256sum --check build/expected.sha256
 
       # The archive only. Uploading the prefix tree as well is what made the
       # release collide on the first header two targets had in common.
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: libass-${{ matrix.target }}
-          path: build/dist/*.tar.gz
+          path: native/build/dist/*.tar.gz
+
+  checks:
+    needs: build
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: libass-*
+          merge-multiple: true
+          path: native/build/dist
+      - name: Check generated bindings and stage this run's binaries
+        run: |
+          bash native/tests/fetch-url.sh
+          . native/versions.env
+          test "$(node -p "require('./engine-web/package.json').version")" = "$LIBASS_PAYLOAD_VERSION"
+          node --experimental-strip-types contract/generate.ts
+          git diff --exit-code
+          python3 native/scripts/stage.py --version "$LIBASS_PAYLOAD_VERSION"
+      - name: Test Kotlin and generate CPU frames
+        run: bash gradlew :engine-api:jvmTest :engine-kmp:jvmTest :engine-kmp:testAndroidHostTest
+      - name: Test the worker against the same cases
+        working-directory: engine-web
+        run: |
+          npm ci
+          python3 ../contract/debt.py
+          npm run build
+          npm test
+          npx playwright install --with-deps chromium
+          GPU=1 node --experimental-strip-types test/conformance.ts
+          npm pack
+      - name: Compare composited frames with libmpv
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build python3-numpy libplacebo-dev libavcodec-dev libavdevice-dev libavutil-dev libavfilter-dev libavformat-dev libswresample-dev libswscale-dev
+          bash native/scripts/build-libmpv.sh
+          LD_LIBRARY_PATH="$PWD/native/build/reference/lib" LIBMPV_REFERENCE="$PWD/native/build/reference/out/libmpv.so.2" \
+            /usr/bin/python3 conformance/tools/mpv-reference.py
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: npm
+          path: engine-web/*.tgz
+          if-no-files-found: error
+
+  packages:
+    needs: build
+    runs-on: [self-hosted, macOS, ARM64, mac-mini]
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: libass-*
+          merge-multiple: true
+          path: native/build/dist
+      - name: Assemble Maven repository and Swift package on the Apple host
+        run: |
+          . native/versions.env
+          python3 native/scripts/stage.py --version "$LIBASS_PAYLOAD_VERSION"
+          python3 native/scripts/swift-package.py "$LIBASS_PAYLOAD_VERSION"
+          unzip -q "native/build/dist/NoMercyLibass-$LIBASS_PAYLOAD_VERSION.zip" -d build-swift
+          (cd build-swift/NoMercyLibass && xcodebuild -scheme NoMercyLibass -destination 'generic/platform=iOS Simulator' build)
+          bash gradlew :engine-kmp:jvmTest
+      - name: Stage Maven publications for the release mirror
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          . native/versions.env
+          flags=()
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test -n "$ORG_GRADLE_PROJECT_signingInMemoryKey"
+            flags+=(--signed)
+          fi
+          bash gradlew publishAllPublicationsToStagingRepository --no-configuration-cache
+          python3 native/scripts/maven-assets.py "$LIBASS_PAYLOAD_VERSION" "${flags[@]}"
+          (cd build && zip -qr "../native/build/dist/maven-$LIBASS_PAYLOAD_VERSION.zip" maven)
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: maven
+          path: build/maven-assets/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: packages
+          path: |
+            native/build/dist/*.zip
+            native/build/dist/*.zip.sha256
+          if-no-files-found: error
 
   # One release carrying every surface, so a consumer cannot pick up a desktop
   # build from one version and an Android build from another.
@@ -162,7 +281,7 @@ jobs:
   # builds; a tag is what ships.
   publish:
     timeout-minutes: 7200
-    needs: build
+    needs: [checks, packages]
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
@@ -193,5 +312,32 @@ jobs:
       - uses: actions/download-artifact@v8.0.1
       - uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
-          files: 'libass-*/*.tar.gz'
+          files: |
+            libass-*/*.tar.gz
+            npm/*.tgz
+            maven/*
+            packages/*.zip
+            packages/*.sha256
           fail_on_unmatched_files: true
+
+  npm:
+    needs: publish
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: npm
+          path: npm
+      - name: Publish the tested tarball via npm trusted publishing
+        run: npm publish npm/*.tgz --provenance --access public --tag next

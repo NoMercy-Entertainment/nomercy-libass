@@ -1,0 +1,196 @@
+# Migration status
+
+Local work on `feat/unified-libass` as of 14 December 2026. This is a development candidate.
+No remote release, package publication, repository archival or production deployment has taken place.
+
+## What moved
+
+| Starting point | Local result |
+| --- | --- |
+| Native scripts, pins and fallback face | [native](native). The merged Roboto fallback includes Arabic, Hebrew and Thai coverage. |
+| Old worker glue and its bitmap protocol tests | Replaced by a TypeScript worker that returns masks, request lifecycle tests and browser pixel comparisons. The frame-counter tool records worker timing, dropped requests and actual screen updates. |
+| Reference scripts and fixture data | [conformance](conformance). New 320 x 180 synthetic cases run without a media server. |
+| Kotlin subtitle types and compositor | [engine-api](engine-api). Existing package names preserve source imports. |
+| JNA, cinterop, font processing, rendering, caches and benchmarks | [engine-kmp](engine-kmp). No player repository dependency. |
+| Player-owned Android libraries and Apple download | Removed from the KMP player. The engine stages runtime files from a common release. |
+| Web font parsers and style scaling | [engine-web](engine-web/src/fonts). The old helper paths have been removed. |
+| Web player and apps | New LibassPlugin, worker copying in Vite, video-frame clock when available, subtitle event on item change. Removed committed worker copies. |
+| KMP player and Android app | New optional libass module and plugin. Track changes in both players now follow the core subtitle event. Kotlin caches the published track list to resolve the index. Neither plugin selects a track on item or media readiness. Removed unused third-party bindings. The UI still drives the native renderer with its existing frame clock. |
+| Swift renderer | Retained for the interim player. Its former build script now consumes a SwiftPM zip. The new merged Apple archive still requires a Mac build. |
+| Older plugins and remote repositories | The KMP tests exercise LibassPlugin. Both former web exports alias LibassPlugin. The web wrapper dependency has been removed. Remote retirement is pending. |
+
+## Local evidence
+
+All six non-Apple native targets below use the candidate source pins for `0.17.5-3`.
+The [candidate report](conformance/results/candidate.json) records archive SHA-256 values and the
+per-case results. The [older report](conformance/results/local.json) records the release 2 bootstrap.
+
+| Check | Result |
+| --- | --- |
+| Native builds | Windows x64, Linux x64, Wasm, Android arm64-v8a, armeabi-v7a and x86_64. Each archive matched its second build byte for byte on this host. |
+| Native checks | All six passed the provider and dependency checks. Android ELF page alignment passed for all three ABIs. ShellCheck passed for the native scripts. |
+| TypeScript engine | Type check and build, 63 unit tests, packaged worker files matched the build. Includes crash recovery, hung render, stale worker, leases and font collections. |
+| Kotlin engine and API | 20 API tests, 138 JVM tests and 106 Android host tests passed. |
+| KMP player | 1,638 core, 557 video and 45 plugin JVM tests passed. Three extra runs of the plugin and selected player regressions passed, including the 72 million character script. The 40 Android host tests and JVM API check for the plugin passed. |
+| Android 14 x86-64 emulator | 107 engine tests passed, including mask hashes for all 6,924 frame samples. |
+| Android app | Debug APK built. All three native libraries in the APK matched the staged binaries. VideoPluginRegistrationTest verified the plugin set after setup on the emulator. |
+| Web core and player | Type checks passed. Core had 3,201 passes and three existing todos on backend events. All 1,538 video player unit tests passed. |
+| Browser player | All eight subtitle Playwright tests passed in both Chromium and Firefox. Three overlay and playlist tests passed in Playwright WebKit on Windows. These use the bundled worker and generated local media. Switching between three items verifies one ASS fetch per selected episode and none on the third after turning captions off. The overlay test checks clearing and disposal. A second test reads video and cue colours after pause, resume and a backwards seek. |
+| Web app and Cast | 28 selected web app tests and 413 Cast video tests passed. Both type checks passed. |
+| Wasm versus Windows JVM | 6,924 sample times, identical mask hashes and positions. |
+| Headless Chrome WebGL2 versus JVM CPU pixels | 6,924 sample times, maximum absolute difference 0. Forcing WebGL context loss also exercised the Canvas 2D fallback. |
+| Ubuntu 24.04 libmpv versus Windows JVM | 6,924 sample times, maximum difference 1 on black and reconstructed alpha, no failures. |
+| Local Maven packaging | 106 files across 12 publications, with version and SHA-1 checks. Release signing has yet to run. |
+| Duplicate check | See [debt.json](contract/debt.json) for the nonzero baseline and [debt.py](contract/debt.py) for exact scope. |
+
+The browser check covers a headless browser. Hardware acceleration on a particular GPU is unproven.
+The independent reference uses libmpv 0.37.0 built from its pinned source with the staged Linux libass,
+verified through the loader map. The corpus contains six static cases sampled every second and six moving
+cases sampled at 24, 30 and 60 fps. Every sequence includes the final clear at ten seconds.
+The Android hash list is a regression fixture derived from a JVM run.
+The browser player media fixtures were made with the installed FFmpeg via `NOMERCY_FFMPEG`.
+For the local browser check, generate the media with `node scripts/generate-e2e-fixtures.mjs` in the web video player,
+then run `corepack yarn run -T playwright test e2e/subtitles-libass.spec.ts`.
+
+## Web playback timing
+
+The [initial run](conformance/results/timing-before.json) matched 580 of 643 screen captures.
+In the remaining 63 captures Chrome displayed the next video frame with the previous overlay.
+The player now draws readable SDR video and its ASS masks in a single canvas update.
+The [new run](conformance/results/timing.json) matched **1,156 of 1,156** captures in four
+six-second runs from five seconds into the same local 1280×720 clip at 24000/1001 fps.
+Each run showed 145 distinct video frames. CDP can record several screen updates per video
+frame. The totals include every capture, including repeated frames.
+
+Across those runs and the 0.5×, 1.5×, 2×, moving-sign and Canvas 2D cases, all 2,866 captures
+had offset zero. No renderer callback was skipped because of a pending request. The two
+negative controls returned the planted offsets of −1 and +1 in all 289 captures per control.
+The check fails on an unreadable number, an unexpected offset, insufficient playback progress,
+a missing capture, a skipped callback or a fallback to separate layers.
+
+[Additional measurements](conformance/results/timing-extra.json) include the first successful
+Chrome run and a variable-frame-rate sample (215/215). Two Chromium runs through the player
+itself included a pause, a seek while paused and ten more seeks at 500 ms intervals. All 724
+screen captures matched. A separate six-second check matched 236/236 captures in Chrome.
+These totals are separate from the Chrome suite.
+
+The [original Firefox seek test](conformance/results/timing-before-firefox.json) showed
+subtitle 120 on video frame 119. At the 5,000 ms seek target, Firefox reported the target
+instead of the sample start at 4,963.29 ms. The presenter now recovers this time from MP4
+sample tables. During testing the first callbacks after resuming sometimes still referred
+to the paused sample even though Firefox had already decoded new pixels. The presenter now
+retains the paused picture with its matching masks until the sample changes.
+All 1,889 timestamps in the two local clips agreed with FFprobe to within
+one microsecond, including reordered pictures and variable frame durations.
+
+In Firefox 159.0 the two six-second repeats after seeking to 5 s matched all 275 screenshots.
+The [new Firefox regression suite](conformance/results/timing-firefox.json) captured the paused
+image before resuming and at the end of playback as well. Four fresh runs from 5 s matched 562/562 screenshots. Playback
+from zero and an exact frame boundary at 10.01 s brought the total to 853/853. The early and
+late controls detected the expected offset on every screenshot.
+Two further runs through the actual player matched 353/353 screenshots across pauses and
+eleven jumps per run. Native seeks now invalidate the clock even if the player transport
+was bypassed. Pausing keeps the presentation time of the last video callback.
+
+A separate Firefox stress test exposed callbacks arriving ahead of the visible frame at
+accelerated speeds. From a known paused sample the player now advances through the MP4
+table by the change in the browser's video frame count. Earlier 2× runs missed a callback
+while the renderer was busy. The player now pins one waiting picture at notification time.
+If sustained load replaces a waiting picture, the timing check fails.
+
+In three initial repeats at 2× the player handled 788/788 callbacks and the counters matched
+on 417/417 screenshots. The separate [speed regression](conformance/results/timing-firefox-speed.json)
+matched all 151 screenshots at 1.5× and all 431 at 2×. Every one of its 1,012 callbacks completed.
+In the last run the test deliberately held one render until the next notification. The queue
+absorbed that overlap and all 261 callbacks completed with 137/137 screenshots aligned.
+Across all three suites, 4,301 captures matched at offset zero, 877 captures showed the planted
+one-frame offsets, and all 3,900 callbacks completed. Three callbacks were queued. No waiting
+picture was replaced and the browser quality counters reported no dropped video frames.
+Callback counts exclude source frames the browser never announced.
+
+The Clear Key test in [Chrome](conformance/results/clearkey.json) and
+[Firefox](conformance/results/clearkey-firefox.json) creates a local CENC-encrypted
+test pattern with FFmpeg and Shaka Packager. It checks the visible video and subtitle colours at
+five points per browser during playback and after seeks. The media key was usable and the presenter never
+tried to copy a protected video frame. This tests overlay behaviour, with no frame-offset proof
+for protected sources or coverage of Widevine, PlayReady or FairPlay.
+
+The Playwright WebKit build on Windows exposed neither VideoFrame nor
+requestVideoFrameCallback. The coarse clock test verified the first cue, second cue, pause,
+backward seek and clearing in WebKit. It also passed with frame callbacks disabled in Chromium
+and Firefox. Safari still needs testing on Apple hardware.
+
+The Chrome suite checks the relative timing of the visible counters in headless Chrome on Windows.
+Audio latency, hardware performance, overlay-only frame accuracy and the nine-client runs on movie
+17473 remain unverified. See [the presentation contract](contract/ENGINE.md) for fallback conditions.
+
+To repeat, use Node 24, Python with NumPy, FFmpeg and Chrome. Run from the engine repository
+after building the web engine. Use a fresh output directory for each run. Append `--quick`
+for one normal-speed measurement. The output includes all PNG captures, per-capture pairs
+and a summary in `timing.json`.
+
+```sh
+mkdir -p build/counter
+tool=conformance/tools/frame-counter
+python3 "$tool/gen-ass.py" build/counter
+python3 "$tool/gen-clip.py" build/counter/fixture.mp4
+CHROME_CHANNEL=chrome python3 "$tool/check-web.py" build/counter/check
+```
+
+For Firefox, install the browser with the engine's Playwright version. The suite takes
+a separate screenshot of the paused frame before each resume. It then samples page
+screenshots during playback. Both suites require six seconds of wall time and the requested
+interval of media time. Each run also includes a final paused screenshot. Unlike CDP
+these samples do not cover every screen update.
+The tests require the expected initial frame number, playback across the requested interval
+and the correct offset on every screenshot.
+
+```sh
+(cd engine-web && npx playwright install firefox)
+python3 "$tool/check-web.py" build/counter/firefox --browser firefox
+python3 "$tool/check-web.py" build/counter/firefox-speed --browser firefox --speed
+```
+
+The Clear Key test needs the selected browser, Python Playwright, Pillow, FFmpeg and Shaka Packager.
+Pass the path to the executable if it is outside PATH.
+
+```sh
+python3 "$tool/check-clearkey.py" --packager packager --output build/counter/clearkey.json
+python3 "$tool/check-clearkey.py" --browser firefox --packager packager --output build/counter/clearkey-firefox.json
+```
+
+## Reproduce the local integration
+
+Check out all five repositories side by side. Source revisions before local edits were
+`78ad5d3` (libass), `8b9c8c5` (web player), `f76c0d4` (KMP player), `59c7862` (web app)
+and `1e027e9` (KMP app, based on `feat/sdui-kit`). The web app had no corresponding SDUI branch.
+Keep web app changes isolated until the coordinated integration window.
+
+1. Follow [the build instructions](README.md) to stage native archives and build both engines.
+2. In the web player, run `corepack yarn install --mode=skip-build` then build and pack `packages/core` and
+   `packages/video-player` in that order. From each package use `corepack yarn build` then
+   `corepack yarn pack --out ../../core.tgz` or `corepack yarn pack --out ../../video-player.tgz`.
+3. Install the web app with `corepack yarn install --mode=skip-build`. Local Yarn resolutions consume those two packs
+   and the sibling engine portal. Repack and reinstall after player changes. Remove local resolutions when exact
+   published packages become available.
+4. The KMP player includes the sibling engine build for development. For Android integration set
+   `-PsubtitleRepository=<absolute path to nomercy-libass/build/maven>` on both player and app.
+   Publish the Android and KotlinMultiplatform publications to StagingRepository for core, core:testing, video-player, video-player:libass,
+   music-player and both ui-compose modules. This is a local Maven directory.
+5. The app also needs the SDUI dependencies. Use its `scripts/sdui-publish` init script for Rune and the Compose kit.
+   Local runs used `-Dmaven.repo.local=<same absolute path>` for isolation. Rune master `5c0cf5e` supplies the realtime API missing from the kit's pinned submodule. The kit uses the metadata exclusion in
+   the app's own publish script because its common metadata cannot resolve `captureToImage`.
+6. For an Android emulator with no other devices attached run `./gradlew :engine-kmp:connectedAndroidDeviceTest`.
+   On macOS stage the candidate archives, produce the Swift package, then run `bash apple/Scripts/install-libass.sh` in the app before Tuist.
+
+## Open release gates
+
+[Device and DRM test issue 11](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11)
+tracks access, the original test title and commercial DRM checks. The local browser tests
+used generated media. The candidate has not been published.
+
+- Build the Apple candidate with Xcode. Verify static linking, macOS JNA, Kotlin native API dumps and SwiftPM integration. Rehearse all build jobs in CI.
+- Complete the contract differences listed in [ENGINE.md](contract/ENGINE.md). Test low-memory devices, delayed fonts, colour handling, GPU recovery, timing and long playback.
+- Verify identical title playback at identical sizes on web, Cast, Android phone, Android TV, Windows, Linux, macOS, iOS and Apple TV. Include actual hardware and video timing measurements.
+- Reduce duplicate blocks, run remaining quality checks and inventory compatibility aliases before retiring repositories.
+- Rehearse the full tag build, verify npm trusted publishing and the signed Maven mirror, remove local dependency overrides and coordinate the SDUI and core releases.

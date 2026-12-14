@@ -1,0 +1,120 @@
+"""Stage local release archives for engine builds. Never fetch at playback time."""
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+NATIVE = ROOT / "native"
+RUNTIME = NATIVE / "build/runtime"
+WORKER = ROOT / "engine-web/dist/worker"
+
+
+def destination(target: str, member: str) -> Path | None:
+    if target == "wasm" and member in {
+        "nomercy-libass-worker." + suffix for suffix in ("wasm", "data", "js")
+    }:
+        return WORKER / member
+    if target.startswith("android-") and member == "libass.so":
+        abi = target.removeprefix("android-")
+        return ROOT / "engine-kmp/src/androidMain/jniLibs" / abi / member
+    if target == "windows-x64" and member == "libass-9.dll":
+        return RUNTIME / "desktop/win32-x86-64/nomercy_ass.dll"
+    if target == "linux-x64" and member.startswith("libass.so."):
+        return RUNTIME / "desktop/linux-x86-64/libnomercy_ass.so"
+    if target == "apple" and member in {
+        f"desktop/darwin-{arch}/libnomercy_ass.dylib" for arch in ("aarch64", "x86-64")
+    }:
+        return RUNTIME / member
+    if target == "apple" and member.startswith("libass.xcframework/"):
+        return RUNTIME / member
+    return None
+
+
+def inspect(archive: Path, target: str) -> dict[Path, tarfile.TarInfo]:
+    entries = {}
+    with tarfile.open(archive, "r:gz") as payload:
+        for entry in payload:
+            if not entry.isfile():
+                continue
+            name = entry.name.removeprefix("./")
+            if ".." in name or "\\" in name or ":" in name or name.startswith("/"):
+                raise ValueError(name)
+            path = destination(target, name)
+            if path is None:
+                continue
+            if entry.size == 0 or path in entries:
+                raise ValueError(f"Empty or duplicate artifact: {entry.name}")
+            entries[path] = entry
+    if len(entries) < (3 if target == "wasm" else 1):
+        raise ValueError(f"Incomplete {target} payload")
+    return entries
+
+
+def stage(archive: Path, target: str, entries: dict[Path, tarfile.TarInfo]) -> None:
+    with tarfile.open(archive, "r:gz") as payload:
+        for path, entry in entries.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = payload.extractfile(entry)
+            if data is None:
+                raise ValueError(entry.name)
+            with data, path.open("wb") as stream:
+                shutil.copyfileobj(data, stream)
+    print(f"{target} staged ({len(entries)} files)")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archives", type=Path, default=NATIVE / "build/dist")
+    parser.add_argument("--version", help="Use the current build's archives instead of the bootstrap release")
+    parser.add_argument("--without-apple", action="store_true", help="Local Linux/Windows builds only")
+    args = parser.parse_args()
+    pinned: dict[str, str] = json.loads((NATIVE / "bootstrap.json").read_text())
+    archives = {}
+    versions = set()
+    for name, digest in pinned.items():
+        match = re.fullmatch(r"libass-(\d+\.\d+\.\d+-\d+)-(.+)\.tar\.gz", name)
+        if not match:
+            raise ValueError(name)
+        bootstrap, target = match.groups()
+        if target == "apple" and args.without_apple:
+            continue
+        version = args.version or bootstrap
+        versions.add(version)
+        archive = args.archives / name.replace(bootstrap, version)
+        if not args.version and not archive.exists():
+            subprocess.run([
+                "gh", "release", "download", "v" + bootstrap, "--repo",
+                "NoMercy-Entertainment/nomercy-libass", "-p", name, "-D", str(args.archives),
+            ], check=True)
+        if not args.version and hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Digest mismatch for {name}")
+        archives[target] = (archive, inspect(archive, target))
+
+    version, = versions
+    # Preflight the complete set before replacing an installed runtime.
+    checksums = []
+    for target, (archive, entries) in archives.items():
+        if target.startswith("android-"):
+            library, = entries.values()
+            with tarfile.open(archive, "r:gz") as payload, payload.extractfile(library) as stream:
+                checksum = hashlib.sha256(stream.read()).hexdigest()
+                checksums.append(f"{checksum}  {target.removeprefix('android-')}")
+        stage(archive, target, entries)
+    shutil.copyfile(NATIVE / "fonts/default.ttf", WORKER / "default.ttf")
+    metadata = json.dumps({"version": version, "targets": sorted(archives)}) + "\n"
+    (WORKER / "payload.json").write_text(metadata)
+    (RUNTIME / "payload.json").write_text(metadata)
+    manifest = RUNTIME / "android.sha256"
+    if args.version:
+        manifest.write_text("\n".join(checksums) + "\n")
+    else:
+        shutil.copyfile(ROOT / "engine-kmp/libass-android.sha256", manifest)
+
+
+if __name__ == "__main__":
+    main()

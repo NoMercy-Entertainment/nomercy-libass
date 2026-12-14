@@ -1,0 +1,14 @@
+{
+  "minSurfacePx": 16,
+  "maxFontBytes": 67108864,
+  "maxFrameMaskBytes": 33554432,
+  "blockingWindowMs": 30000,
+  "prefetchLeadMs": 120000,
+  "maxFontWaitMs": 3000,
+  "maxConcurrentDownloads": 2,
+  "bitmapCacheMegabytes": 32,
+  "glyphCacheMax": 6000,
+  "renderWatchdogMs": 10000,
+  "restartWindowMs": 60000,
+  "maxRestarts": 3
+}

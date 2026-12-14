@@ -1,0 +1,27 @@
+import type { Command, Reply } from './protocol.js';
+import { Native, type Module } from './native.js';
+
+declare function importScripts(url: string): void;
+declare function NoMercyLibass(): Promise<Module>;
+declare function postMessage(reply: Reply, transfer: Transferable[]): void;
+
+importScripts('./nomercy-libass-worker.js');
+const native = NoMercyLibass().then(async api => {
+  const response = await fetch('./default.ttf');
+  if (!response.ok) throw Error('Missing fallback face');
+  api.FS.writeFile('/fonts/fallback.ttf', new Uint8Array(await response.arrayBuffer()));
+  return new Native(api);
+});
+
+self.onmessage = async (event: MessageEvent<{ id: number; command: Command }>) => {
+  const { id, command } = event.data;
+  try {
+    const engine = await native;
+    if (command.kind === 'load') engine.load(command);
+    if (command.kind === 'clear') engine.clear();
+    const images = command.kind === 'render' ? engine.render(command) : undefined;
+    postMessage(images ? { id, images } : { id }, images?.map(image => image.pixels.buffer) ?? []);
+  } catch (error) {
+    postMessage({ id, error: String(error) }, []);
+  }
+};

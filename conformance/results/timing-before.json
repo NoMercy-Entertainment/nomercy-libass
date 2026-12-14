@@ -1,0 +1,51 @@
+{
+  "version": "0.17.5-3",
+  "platform": "Windows, headless Chrome via CDP",
+  "source": "local generated 1280x720 frame-counter and counter.ass",
+  "startSeconds": 5,
+  "durationSeconds": 6,
+  "mode": "stage",
+  "criterion": "every decoded video and overlay frame number must agree",
+  "passed": false,
+  "runs": [
+    {
+      "run": 1,
+      "decodedCaptures": 161,
+      "aligned": 145,
+      "laggedByOne": 16,
+      "other": 0,
+      "renders": 144,
+      "busyCallbacks": 0
+    },
+    {
+      "run": 2,
+      "decodedCaptures": 154,
+      "aligned": 145,
+      "laggedByOne": 9,
+      "other": 0,
+      "renders": 144,
+      "busyCallbacks": 0
+    },
+    {
+      "run": 3,
+      "decodedCaptures": 158,
+      "aligned": 145,
+      "laggedByOne": 13,
+      "other": 0,
+      "renders": 144,
+      "busyCallbacks": 0
+    },
+    {
+      "run": 4,
+      "decodedCaptures": 170,
+      "aligned": 145,
+      "laggedByOne": 25,
+      "other": 0,
+      "renders": 144,
+      "busyCallbacks": 0
+    }
+  ],
+  "totalCaptures": 643,
+  "totalAligned": 580,
+  "totalLaggedByOne": 63
+}

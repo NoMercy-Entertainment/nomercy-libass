@@ -1,0 +1,124 @@
+import { scaleAssFontSize } from '../fonts/style-scale.js';
+import type { SubtitleImage } from '../contract.js';
+import type { Command } from './protocol.js';
+
+export interface Module {
+  HEAPU8: Uint8Array;
+  FS: { writeFile(path: string, data: Uint8Array): void };
+  _malloc(size: number): number;
+  _free(pointer: number): void;
+  _ass_library_init(): number;
+  _ass_library_done(library: number): void;
+  _ass_renderer_init(library: number): number;
+  _ass_renderer_done(renderer: number): void;
+  _ass_free_track(track: number): void;
+  _ass_read_memory(library: number, data: number, size: number, encoding: number): number;
+  _ass_set_extract_fonts?(library: number, enabled: number): void;
+  _ass_set_cache_limits(renderer: number, glyphs: number, mb: number): void;
+  _ass_set_frame_size(renderer: number, width: number, height: number): void;
+  _ass_set_storage_size(renderer: number, width: number, height: number): void;
+  _ass_set_pixel_aspect?(renderer: number, aspect: number): void;
+  _ass_set_font_scale?(renderer: number, scale: number): void;
+  _ass_render_frame(renderer: number, track: number, time: bigint, changed: number): number;
+  ccall(name: string, result: null, types: string[], args: (string | number)[]): void;
+}
+
+export class Native {
+  private script = '';
+  private appliedScale = 1;
+  private library = 0;
+  private renderer = 0;
+  private track = 0;
+  private changed = 0;
+
+  constructor(private api: Module) {}
+
+  private buffer(bytes: Uint8Array, use: (pointer: number) => void): void {
+    const ptr = this.api._malloc(bytes.length + 1);
+    if (!ptr) throw Error('Allocation failed');
+    try {
+      this.api.HEAPU8.set(bytes, ptr);
+      this.api.HEAPU8[ptr + bytes.length] = 0;
+      use(ptr);
+    } finally {
+      this.api._free(ptr);
+    }
+  }
+
+  clear(): void {
+    if (this.track) this.api._ass_free_track(this.track);
+    if (this.renderer) this.api._ass_renderer_done(this.renderer);
+    if (this.library) this.api._ass_library_done(this.library);
+    if (this.changed) this.api._free(this.changed);
+    this.track = this.library = this.renderer = this.changed = 0;
+  }
+
+  load(input: Extract<Command, { kind: 'load' }>): void {
+    this.clear();
+    const api = this.api;
+    this.library = api._ass_library_init();
+    if (!this.library) throw Error('No library');
+    api._ass_set_extract_fonts?.(this.library, 1);
+    for (const { name, bytes } of input.fonts) {
+      this.buffer(bytes, ptr => api.ccall('ass_add_font', null,
+        ['number', 'string', 'number', 'number'], [this.library, name, ptr, bytes.length]));
+    }
+    this.script = input.text;
+    this.appliedScale = 1;
+    this.parse(this.script);
+    this.renderer = api._ass_renderer_init(this.library);
+    this.changed = api._malloc(4);
+    if (!this.renderer || !this.changed) throw Error('No renderer');
+    api.ccall('ass_set_fonts', null, ['number', 'string', 'string', 'number', 'number', 'number'],
+      [this.renderer, '/fonts/fallback.ttf', 'sans-serif', 0, 0, 1]);
+    api._ass_set_cache_limits(this.renderer, input.glyphs, input.megabytes);
+  }
+
+  private parse(text: string): void {
+    const api = this.api;
+    if (this.track) api._ass_free_track(this.track);
+    this.track = 0;
+    const script = new TextEncoder().encode(text);
+    this.buffer(script, ptr => {
+      this.track = api._ass_read_memory(this.library, ptr, script.length, 0);
+    });
+    if (!this.track) throw Error('Invalid script');
+  }
+
+  render(input: Extract<Command, { kind: 'render' }>): SubtitleImage[] | undefined {
+    const { api, renderer } = this;
+    if (!this.track) return [];
+    api._ass_set_frame_size(renderer, input.width, input.height);
+    api._ass_set_storage_size(renderer, input.sourceWidth || input.width, input.sourceHeight || input.height);
+    api._ass_set_pixel_aspect?.(renderer, input.aspect);
+    if (api._ass_set_font_scale) api._ass_set_font_scale(renderer, input.scale);
+    else if (this.appliedScale !== input.scale) {
+      this.parse(scaleAssFontSize(this.script, input.scale));
+      this.appliedScale = input.scale;
+    }
+    const head = api._ass_render_frame(renderer, this.track, BigInt(Math.round(input.time)), this.changed);
+    const view = new DataView(api.HEAPU8.buffer);
+    if (!input.force && !view.getInt32(this.changed, true)) return undefined;
+    return masks(view, head, input.limit);
+  }
+}
+
+// wasm32 ASS_Image. The last row has no guaranteed stride padding.
+function masks(view: DataView, pointer: number, remaining: number): SubtitleImage[] {
+  const images: SubtitleImage[] = [];
+  while (pointer) {
+    const width = view.getUint32(pointer, true);
+    const height = view.getUint32(pointer + 4, true);
+    const stride = view.getUint32(pointer + 8, true);
+    const data = view.getUint32(pointer + 12, true);
+    remaining -= width * height;
+    if (remaining < 0 || stride < width) throw Error('Frame over budget');
+    const pixels = new Uint8Array(width * height);
+    for (let row = 0; row < height; row++)
+      pixels.set(new Uint8Array(view.buffer, data + row * stride, width), row * width);
+    images.push({ width, height, pixels, colour: view.getUint32(pointer + 16, true),
+      x: view.getInt32(pointer + 20, true), y: view.getInt32(pointer + 24, true) });
+    pointer = view.getUint32(pointer + 28, true);
+  }
+  return images;
+}

@@ -1,95 +1,72 @@
-# nomercy-libass
+# NoMercy libass
 
-One libass, built by us, for every surface NoMercy renders subtitles on.
+This is the working tree for the subtitle engine migration in [issue 10](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/10).
+The candidate version is `0.17.5-3`. See [migration status](MIGRATION.md) for what has run locally and what still needs hardware or a release build.
 
-## Why
-
-Before this, four origins:
-
-| surface | came from |
+| Directory | Responsibility |
 | --- | --- |
-| web | a vendored JavaScript port of libass (SubtitlesOctopus) |
-| desktop | **nothing** — `win32-x86-64/ass.dll` not found on Windows |
-| Android | `io.github.peerless2012.ass` |
-| Apple | a prebuilt XCFramework fetched from a third party |
+| [native](native) | Source pins, toolchains, the common fallback font and runtime archives |
+| [contract](contract/ENGINE.md) | Engine interface, errors, limits, fixtures and migration checks |
+| [engine-web](engine-web) | TypeScript API, Wasm worker, WebGL2 and Canvas 2D |
+| [engine-api](engine-api) | Kotlin types and CPU blending shared with player UI code |
+| [engine-kmp](engine-kmp) | Kotlin engine, JNA and Apple cinterop |
+| [conformance](conformance) | Synthetic ASS cases, frame tools and independent mpv comparison |
 
-Four builds, four versions, four ways to fall short — and no way to tell which
-one a bug belonged to. This repo builds libass, freetype, fribidi and harfbuzz
-from pinned, digest-verified sources and publishes every artifact from one
-release, so a subtitle drawn in a browser and one drawn on a television came out
-of the same code.
+## Local build
 
-## Layout
+Use Python 3.10+, Node 24, GitHub CLI, JDK 21 and Android SDK 36. Run the following in this checkout.
+On Windows use `gradlew.bat`. GitHub CLI needs read access to the release assets.
 
-- `versions.env` — the one place a version or digest is written
-- `scripts/fetch.sh` — fetch and verify every source
-- `scripts/build-target.sh` — the four builds, in dependency order, for one target
-- `scripts/build-apple.sh` — the four Apple slices and the XCFramework
-- `cross/*.ini` — one meson cross file per target
-- `.github/workflows/release.yml` — the whole matrix on a tag
+```sh
+python3 native/scripts/stage.py
+node --experimental-strip-types contract/generate.ts
+(cd engine-web && npm ci && npm run build && npm test)
+./gradlew :engine-api:jvmTest :engine-kmp:jvmTest :engine-kmp:testAndroidHostTest :engine-kmp:assembleAndroidMain
+python3 contract/debt.py
+```
 
-## Targets
+Staging checks SHA-256 digests in [bootstrap.json](native/bootstrap.json) and extracts release 2 into ignored directories.
+Pass `--archives PATH` for a local cache. Release 2 supports the Windows/Linux, Android and web checks.
+The new Apple targets require the merged static library from the candidate build.
 
-`linux-x86-64`, `windows-x86-64`, `android-arm64-v8a`, `android-armeabi-v7a`,
-`android-x86_64`, `wasm`, `apple` (ios + tvos, device + simulator).
+For all seven newly built archives use `python3 native/scripts/stage.py --version 0.17.5-3`.
+On a host without Xcode, add `--without-apple` to stage six targets for development.
+The local metadata lists only the targets staged in that run.
+That mode reads locally built archives under `native/build/dist`. Only use artifacts from the same trusted build.
+Run `bash native/scripts/check-emsdk-pin.sh` before rebuilding Wasm.
+The build matrix and the individual commands are in [release.yml](.github/workflows/release.yml).
 
-## The bar
+## Compare frames
 
-The Android app's `lib/nomercy-ass` carries the tuning months of production
-found. This pipeline is not done until it matches or beats it, measured:
+On an Android emulator or device, run `./gradlew :engine-kmp:connectedAndroidDeviceTest` to check the packaged native library and compare the same sequences against `conformance/cases/masks.sha256`.
 
-| tier | pool | glyph cap | libass cache | render ceiling |
-| --- | --- | --- | --- | --- |
-| LOW (265MB TV boxes) | 14 MB | 2 500 | 8 MB | 1280x720 |
-| MEDIUM (1-2 GB) | 20 MB | 4 000 | 16 MB | 1920x1080 |
-| HIGH (4 GB+) | 24 MB | 6 000 | 32 MB | 1920x1080 |
+The JVM test writes compressed premultiplied ARGB and SHA-256 hashes of tightly packed masks into
+`engine-kmp/build/conformance`. Generate them first. If Gradle has cached the tests but the files
+are missing, rerun `./gradlew :engine-kmp:jvmTest --tests '*MaskTest*' --rerun`.
 
-The entry cap and the MB cap are independent and both matter: 16 MB with a
-1 500-entry cap measured 1 834 ms average dynamic render because the count limit
-evicted before the MB budget was reached and every evicted glyph was
-re-rasterized. 16 MB / 4 000 returns it to ~400 ms.
+```sh
+cd engine-web
+npx playwright install chromium
+GPU=1 node --experimental-strip-types test/conformance.ts
+cd ..
+bash native/scripts/build-libmpv.sh
+LIBMPV_REFERENCE="$PWD/native/build/reference/out/libmpv.so.2" LD_LIBRARY_PATH="$PWD/native/build/reference/lib" python3 conformance/tools/mpv-reference.py
+```
 
-## Wiring the consumers
+Set `CHROME_CHANNEL=chrome` to use an installed Chrome. With `GPU=1` the browser must provide WebGL2.
+The last two commands require Linux, NumPy, Ninja, Meson and the development packages for
+libplacebo and FFmpeg listed in the release workflow. The reference build verifies the pinned mpv
+source, enables FFmpeg libavdevice for the synthetic source and links the staged libass. It checks which
+libass is mapped, renders on black and white, reconstructs opacity and compares premultiplied RGB and alpha.
+A channel error above one fails the check. For a different libass build, set `LIBASS_REFERENCE` to its absolute shared library path for both commands. Supply case names as arguments to run a subset.
 
-**Desktop — done.** `scripts/package.sh` emits
-`libass-<version>-<platform>.tar.gz` flat, which is exactly what
-`nomercy-player-core-kmp`'s `NativeArchives` resolves and what
-`AssRenderers.jvm` searches. No player change is needed; publishing the artifact
-is the whole integration.
+## Packaging
 
-**Android — one swap left.** `AndroidAssRenderer` is written against
-`io.github.peerless2012:ass-kt`'s JNI wrapper, while the desktop drives libass
-through our own JNA interface in `subtitles-libass/src/jvmMain/.../LibAss.kt`.
-JNA runs on Android, so the swap is to move `LibAss.kt` to a source set both
-share and rewrite `AndroidAssRenderer` against it, loading our `.so` from the
-APK's `jniLibs`. That deletes `ass-kt` from `gradle/libs.versions.toml` and
-leaves one renderer implementation instead of two.
+- `cd engine-web && npm pack` creates the npm archive. Keep every file under `dist/worker` together when serving the worker.
+- `./gradlew publishAllPublicationsToStagingRepository` writes Maven artifacts to `build/maven` locally. Run this on macOS to include the Apple engine targets.
+- `python3 native/scripts/swift-package.py 0.17.5-3` validates the merged XCFramework and creates the SwiftPM zip and its checksum.
+- The tag workflow is configured to attach archives to a GitHub release after the build and comparison jobs. It stages signed Maven files for the NoMercy mirror and uses npm trusted publishing with the `next` dist-tag on a pushed version tag. Signing keys, mirror registration, npm trust and a release rehearsal still need verification.
 
-**Web — the wasm target.** `packages/subtitles/nomercy-subtitle-octopus` and the vendored
-`public/js/octopus/subtitles-octopus.js` go once the wasm artifact publishes;
-the video player links ours instead.
-
-**Apple.** `subtitles-libass/build.gradle.kts` fetches a third-party XCFramework
-by digest today. Point `libassArchive` at our release and the cinterop is
-unchanged.
-
-## The web worker
-
-`scripts/build-wasm-worker.sh` links the wasm build into
-`nomercy-libass-worker.js` + `.wasm`, exporting the libass entry points the
-NoMercy wrapper's worker bridge calls and preloading the fallback face at
-`/fonts`. The wrapper in `packages/subtitles/nomercy-subtitle-octopus` keeps its API; only
-the worker underneath it changes, so retiring SubtitlesOctopus is a three-file
-swap rather than a rewrite.
-
-## Acceptance fixture
-
-**No Game No Life.** Its subtitles are the test worth passing: karaoke timing,
-positioned signs, per-style fonts and colours, rotated and faded typesetting.
-A renderer that draws Latin dialogue correctly can still fail every one of those
-and look fine to anyone not reading the screen carefully — which is exactly the
-class of failure four separate libass builds hid.
-
-Correctness is judged on that episode, on every surface, against the same frame:
-web, desktop, Android and Apple showing the same sign in the same place with the
-same face.
+Use `python3 contract/debt.py --workspace` with sibling checkouts of both players and both apps.
+The duplicate scan uses jscpd with a 40-token minimum. It includes tests and migrated reference tools.
+`--record` accepts a lower count and rejects increases. Review each baseline change.

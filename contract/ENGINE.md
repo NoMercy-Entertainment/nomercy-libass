@@ -1,0 +1,90 @@
+# Subtitle engine interface
+
+The two entry points are [createLibassEngine](../engine-web/src/engine.ts) and
+[LibassEngine](../engine-kmp/src/commonMain/kotlin/tv/nomercy/libass/TrackRenderer.kt).
+The type declarations are in [TypeScript](../engine-web/src/contract.ts) and
+[Kotlin](../engine-kmp/src/commonMain/kotlin/tv/nomercy/libass/Contract.kt).
+
+## Playback
+
+1. Give the engine a fetch function that applies the player's URL and authentication policy. The Kotlin engine also takes a platform renderer. Confine Kotlin calls to a single dispatcher.
+2. Call `setSurface` with video geometry, density, physical screen bounds and source dimensions. Update it when any of these changes. Supply a positive font scale.
+3. Call `loadTrack` with a stable identifier and either text or a URL. A track can carry a manifest URL and direct font URLs. A newer load supersedes the older token. Call `clearTrack` when selection is disabled or becomes a different format.
+4. Call `render` with media time in milliseconds, playback rate and a discontinuity counter. Increase the counter on seeks. Ignore stale tokens and generations. Replace the overlay on a frame, keep it on unchanged and clear on empty. A held result means the engine could not draw on the current surface.
+5. Call `close` on disposal. The closed engine cannot load another track.
+
+A frame contains ordered masks with byte coverage, position and libass colour. The high three colour bytes
+are RGB and the low byte is transparency. Multiply coverage by opacity, then premultiply RGB by the resulting alpha.
+Composite source over destination in list order. Integer products divide by 255 with truncation.
+The browser GPU implementation copies only the affected destination rectangle before applying each mask.
+The next event boundary can wake an idle renderer. Animated cues still need intermediate samples.
+
+## Lifecycle and failure handling
+
+| Operation | Behaviour in this candidate |
+| --- | --- |
+| Creation | Returns an idle engine. The web worker starts on demand. Kotlin receives a platform renderer. |
+| Load | A new selection invalidates the previous generation. Resolve the source and font references before exposing the new track. Failure is reported through the error listener. |
+| Render | Idle, loading, failed without recovery, and closed engines return an empty layer. A loaded track needs a usable surface. Web render requests are serialized and superseded results are discarded. |
+| Timing | Both engines search a sorted index of event boundaries. A seek or surface change forces an update even inside the FPS interval. |
+| Storage | Web holds leases on selected URLs during playback. Its memory store indexes font collection faces by digest and face number. The Kotlin adapter optionally accepts a two-tier cache. |
+| Worker recovery | A crash or expired watchdog terminates the worker. The browser retries the load with the selected fonts. The fourth crash within the default window disables rendering for that item. |
+| Clear | Cancels pending work, releases track resources and leaves the engine idle. |
+| Close | Stops work, removes listeners and disposes native or worker resources. Further loads fail. A repeated web close returns the original promise. |
+
+The web watchdog and restart window are provisional values of 10 and 60 seconds. They still require measurements on low-memory hardware.
+Use the previous overlay on held frames. Clear it on explicit track removal or an empty result.
+The web player passes the video element to `FramePresenter.present` on each video callback.
+For readable SDR video the presenter pins a `VideoFrame` before calling the worker. It uses
+the frame timestamp in microseconds divided by 1000 for the ASS clock. Some browsers expose
+an 8-bit RGB frame with no colour metadata and whole-second timestamps. The presenter then
+uses the callback's media time and waits for the playback clock if the callback is early.
+
+On that RGB path a seek can replace the sample timestamp with the requested position.
+For a readable progressive MP4 served over HTTP(S), the presenter resolves that position to
+the preceding or coincident sample using the decoding times, composition offsets and edit
+list in the movie header. It reuses the table until the media element changes source.
+On resume the decoder may expose the next picture while the callback and frame counter
+still refer to the paused sample. The presenter retains that RGB picture until the sample
+changes. It reuses the masks only if the track and generation still match.
+From a paused frame, the presenter can advance through the sample table by the change in
+`getVideoPlaybackQuality().totalVideoFrames`. This includes dropped frames. It takes a fresh
+snapshot if the counter changes during capture and drops the reference on a seek. During
+accelerated playback this avoids waiting for an early callback past the frame boundary.
+
+The lookup uses the media element's resolved URL and credential mode. It starts with a
+64 KiB range, can skip media boxes, and accepts at most 4 MiB of movie metadata and one
+million samples. The request aborts after 200 ms. Protected content, media streams, missing
+range support, unavailable headers, multiple video tracks, complex edits and fragmented
+files fall back to the browser clock. Frame alignment at the seek boundary remains
+unverified in those cases.
+
+The compositor draws the video and masks on the same canvas. The presenter closes each
+frame after drawing, except for the one paused RGB picture. It releases that picture on
+the next sample, seek, reset or fallback. An unchanged subtitle reuses the last masks.
+When a video callback arrives during a render, the presenter accepts one pending picture and
+its timestamp. A later callback replaces a still waiting picture to bound memory and latency.
+`queueStats()` reports the number queued and replaced. A seek or reset closes both active
+and waiting pictures. Queued work is discarded if the source, track or generation has changed.
+Only paused frames stay on screen indefinitely. A 250 ms stall during playback exposes the native video.
+Video decoding, audio and playback controls still belong to the media element. Compositing
+can add a display refresh of video latency and costs a video texture on WebGL2.
+
+Set `engine.synchronizedVideo` to false in the player plugin options to keep a transparent
+subtitle overlay. The player also uses that path for protected video, inaccessible frames,
+unrecognized transfer functions and browsers without the required APIs. In this mode the
+presenter stages masks using the median of the five latest media-time steps. The next video
+callback checks the time and generation before presenting the prepared result. Pauses,
+rate changes and seeks reset the prediction. Set `presentationLeadFrames` to zero to disable
+prediction. The coarse animation-frame clock uses zero. A browser can update an independent
+video layer before the overlay, so this path has no frame alignment guarantee.
+
+## Shared inputs and gaps
+
+[errors.json](errors.json) and [governor.json](governor.json) generate both bindings with
+`node --experimental-strip-types contract/generate.ts`. Shared manifest, override, TTF and TTC cases live in [cases](cases).
+Both loaders currently resolve the selected font set before completing the load. A missing optional font can fall back to the bundled face.
+
+The Kotlin API currently exposes fewer diagnostics and source colour fields than TypeScript.
+Playback ranges invalidate cached frames. Range-based prefetch, full shared storage leases, waiting-line handling,
+adaptive memory budgets, colour conversion and speculative rendering still need implementation and device tests.
