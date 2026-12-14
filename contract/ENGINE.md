@@ -47,10 +47,12 @@ list in the movie header. It reuses the table until the media element changes so
 On resume the decoder may expose the next picture while the callback and frame counter
 still refer to the paused sample. The presenter retains that RGB picture until the sample
 changes. It reuses the masks only if the track and generation still match.
-From a paused frame, the presenter can advance through the sample table by the change in
-`getVideoPlaybackQuality().totalVideoFrames`. This includes dropped frames. It takes a fresh
-snapshot if the counter changes during capture and drops the reference on a seek. During
-accelerated playback this avoids waiting for an early callback past the frame boundary.
+From a paused frame or the first resolved sample after a live seek, the presenter advances
+through the sample table by the change in `getVideoPlaybackQuality().totalVideoFrames`.
+This includes dropped frames. A seek establishes a new counter origin. At normal speed
+a decoder task can update the count just after the pixels change. The presenter rechecks
+the counter and uses the media clock and callback time to correct a conflicting estimate
+at a known sample boundary. At higher speeds it uses the sample index directly.
 
 The lookup uses the media element's resolved URL and credential mode. It starts with a
 64 KiB range, can skip media boxes, and accepts at most 4 MiB of movie metadata and one
@@ -60,13 +62,14 @@ files fall back to the browser clock. Frame alignment at the seek boundary remai
 unverified in those cases.
 
 The compositor draws the video and masks on the same canvas. The presenter closes each
-frame after drawing, except for the one paused RGB picture. It releases that picture on
-the next sample, seek, reset or fallback. An unchanged subtitle reuses the last masks.
+frame after drawing, except for one pinned RGB picture at pause or after a seek. It releases
+that picture on the next sample, seek, reset or fallback. An unchanged subtitle reuses the last masks.
 When a video callback arrives during a render, the presenter accepts one pending picture and
 its timestamp. A later callback replaces a still waiting picture to bound memory and latency.
 `queueStats()` reports the number queued and replaced. A seek or reset closes both active
 and waiting pictures. Queued work is discarded if the source, track or generation has changed.
 Only paused frames stay on screen indefinitely. A 250 ms stall during playback exposes the native video.
+If the decoder is still seeking at that point, the previous pair can remain for one more 250 ms interval.
 Video decoding, audio and playback controls still belong to the media element. Compositing
 can add a display refresh of video latency and costs a video texture on WebGL2.
 

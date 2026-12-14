@@ -29,14 +29,14 @@ per-case results. The [older report](conformance/results/local.json) records the
 | --- | --- |
 | Native builds | Windows x64, Linux x64, Wasm, Android arm64-v8a, armeabi-v7a and x86_64. Each archive matched its second build byte for byte on this host. |
 | Native checks | All six passed the provider and dependency checks. Android ELF page alignment passed for all three ABIs. ShellCheck passed for the native scripts. |
-| TypeScript engine | Type check and build, 63 unit tests, packaged worker files matched the build. Includes crash recovery, hung render, stale worker, leases and font collections. |
+| TypeScript engine | Type check and build, 69 unit tests, packaged worker files matched the build. Includes crash recovery, hung render, stale worker, leases and font collections. |
 | Kotlin engine and API | 20 API tests, 138 JVM tests and 106 Android host tests passed. |
 | KMP player | 1,638 core, 557 video and 45 plugin JVM tests passed. Three extra runs of the plugin and selected player regressions passed, including the 72 million character script. The 40 Android host tests and JVM API check for the plugin passed. |
 | Android 14 x86-64 emulator | 107 engine tests passed, including mask hashes for all 6,924 frame samples. |
 | Android app | Debug APK built. All three native libraries in the APK matched the staged binaries. VideoPluginRegistrationTest verified the plugin set after setup on the emulator. |
 | Web core and player | Type checks passed. Core had 3,201 passes and three existing todos on backend events. All 1,538 video player unit tests passed. |
 | Browser player | All eight subtitle Playwright tests passed in both Chromium and Firefox. Three overlay and playlist tests passed in Playwright WebKit on Windows. These use the bundled worker and generated local media. Switching between three items verifies one ASS fetch per selected episode and none on the third after turning captions off. The overlay test checks clearing and disposal. A second test reads video and cue colours after pause, resume and a backwards seek. |
-| Web app and Cast | 28 selected web app tests and 413 Cast video tests passed. Both type checks passed. |
+| Web app and Cast | 28 selected web app tests and 1,611 Cast tests passed. Both type checks, the Cast build and CSS check passed. |
 | Wasm versus Windows JVM | 6,924 sample times, identical mask hashes and positions. |
 | Headless Chrome WebGL2 versus JVM CPU pixels | 6,924 sample times, maximum absolute difference 0. Forcing WebGL context loss also exercised the Canvas 2D fallback. |
 | Ubuntu 24.04 libmpv versus Windows JVM | 6,924 sample times, maximum difference 1 on black and reconstructed alpha, no failures. |
@@ -91,6 +91,19 @@ late controls detected the expected offset on every screenshot.
 Two further runs through the actual player matched 353/353 screenshots across pauses and
 eleven jumps per run. Native seeks now invalidate the clock even if the player transport
 was bypassed. Pausing keeps the presentation time of the last video callback.
+
+A later live-seek check reproduced a one-frame error, including on the first frame after
+a jump to 45 seconds. The player now waits for a new frame callback during playback when
+the browser supports it. The presenter reconciles the counter with the first indexed sample
+and retains the picture for repeated timestamps. Five consecutive [player runs](conformance/results/timing-player-seeks.json)
+completed 55 seeks with 952/952 screenshots aligned. These results cover the generated MP4 fixture.
+
+In a [separate Chrome run on a 60 Hz desktop](conformance/results/timing-chrome-60hz.json),
+all 2,211 screenshots matched and both planted offsets were detected in all 472 controls.
+The 1.5× and 2× runs failed the playback progress check. Chrome dropped 6 and 11 frames
+respectively and the recorder saw 209 and 270 distinct pictures. Keep these failures
+separate from the earlier timing suite below. High-speed playback still needs verification
+on the target machines.
 
 A separate Firefox stress test exposed callbacks arriving ahead of the visible frame at
 accelerated speeds. From a known paused sample the player now advances through the MP4
@@ -151,6 +164,18 @@ python3 "$tool/check-web.py" build/counter/firefox --browser firefox
 python3 "$tool/check-web.py" build/counter/firefox-speed --browser firefox --speed
 ```
 
+To test the actual player in Firefox, finish the sibling web player build below and use the same
+fixtures and Firefox installation. From the engine repository, run the following command with a
+fresh directory for every repetition.
+
+```sh
+node conformance/tools/frame-counter/check-player-seeks.mjs build/counter/player-seeks
+```
+
+The check starts the local Vite server, pauses, seeks to 20 seconds and then makes ten live seeks
+500 ms apart. It records every screenshot, checks playback progress and all eleven seek completions,
+and writes `pairs.txt` and `timing.json`. Any unreadable or mismatched pair fails the run.
+
 The Clear Key test needs the selected browser, Python Playwright, Pillow, FFmpeg and Shaka Packager.
 Pass the path to the executable if it is outside PATH.
 
@@ -161,18 +186,18 @@ python3 "$tool/check-clearkey.py" --browser firefox --packager packager --output
 
 ## Reproduce the local integration
 
-Check out all five repositories side by side. Source revisions before local edits were
+Check out `feat/unified-libass` in all five repositories side by side. Source revisions before the migration were
 `78ad5d3` (libass), `8b9c8c5` (web player), `f76c0d4` (KMP player), `59c7862` (web app)
 and `1e027e9` (KMP app, based on `feat/sdui-kit`). The web app had no corresponding SDUI branch.
 Keep web app changes isolated until the coordinated integration window.
 
 1. Follow [the build instructions](README.md) to stage native archives and build both engines.
-2. In the web player, run `corepack yarn install --mode=skip-build` then build and pack `packages/core` and
-   `packages/video-player` in that order. From each package use `corepack yarn build` then
-   `corepack yarn pack --out ../../core.tgz` or `corepack yarn pack --out ../../video-player.tgz`.
-3. Install the web app with `corepack yarn install --mode=skip-build`. Local Yarn resolutions consume those two packs
-   and the sibling engine portal. Repack and reinstall after player changes. Remove local resolutions when exact
-   published packages become available.
+2. In the web player, run `corepack yarn install --immutable --mode=skip-build`. Run `corepack yarn build`
+   in `packages/core` and then in `packages/video-player`.
+3. Install the web app with `corepack yarn install --immutable --mode=skip-build`. Yarn portals link both built
+   player packages and the sibling engine directly. Rebuild the relevant package after changing its source.
+   Remove local resolutions when exact published packages become available. Web CI builds the same workspaces
+   with the pinned release 2 bootstrap worker. Use candidate native builds for device comparisons.
 4. The KMP player includes the sibling engine build for development. For Android integration set
    `-PsubtitleRepository=<absolute path to nomercy-libass/build/maven>` on both player and app.
    Publish the Android and KotlinMultiplatform publications to StagingRepository for core, core:testing, video-player, video-player:libass,

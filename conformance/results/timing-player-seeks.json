@@ -1,0 +1,353 @@
+{
+  "source": "Generated 1280x720 frame-counter in the web player, Firefox on Windows",
+  "tool": "conformance/tools/frame-counter/check-player-seeks.mjs",
+  "matching": 952,
+  "captures": 952,
+  "runs": [
+    {
+      "browser": "159.0",
+      "jumps": [
+        20,
+        8,
+        25,
+        11,
+        45,
+        19,
+        7,
+        30,
+        20,
+        45,
+        12
+      ],
+      "completed": 11,
+      "seeks": [
+        {
+          "seconds": 20,
+          "elapsedMs": 96
+        },
+        {
+          "seconds": 8,
+          "elapsedMs": 101
+        },
+        {
+          "seconds": 25,
+          "elapsedMs": 54
+        },
+        {
+          "seconds": 11,
+          "elapsedMs": 51
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 50
+        },
+        {
+          "seconds": 19,
+          "elapsedMs": 51
+        },
+        {
+          "seconds": 7,
+          "elapsedMs": 50
+        },
+        {
+          "seconds": 30,
+          "elapsedMs": 93
+        },
+        {
+          "seconds": 20,
+          "elapsedMs": 92
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 48
+        },
+        {
+          "seconds": 12.000015,
+          "elapsedMs": 102
+        }
+      ],
+      "finalTime": 13.179949,
+      "captured": 195,
+      "distinct": 102,
+      "matching": 195,
+      "errors": [],
+      "passed": true
+    },
+    {
+      "browser": "159.0",
+      "jumps": [
+        20,
+        8,
+        25,
+        11,
+        45,
+        19,
+        7,
+        30,
+        20,
+        45,
+        12
+      ],
+      "completed": 11,
+      "seeks": [
+        {
+          "seconds": 20,
+          "elapsedMs": 103
+        },
+        {
+          "seconds": 8,
+          "elapsedMs": 94
+        },
+        {
+          "seconds": 25,
+          "elapsedMs": 48
+        },
+        {
+          "seconds": 11,
+          "elapsedMs": 51
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 48
+        },
+        {
+          "seconds": 19,
+          "elapsedMs": 50
+        },
+        {
+          "seconds": 7,
+          "elapsedMs": 51
+        },
+        {
+          "seconds": 30,
+          "elapsedMs": 93
+        },
+        {
+          "seconds": 20,
+          "elapsedMs": 113
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 49
+        },
+        {
+          "seconds": 12,
+          "elapsedMs": 99
+        }
+      ],
+      "finalTime": 13.175111,
+      "captured": 186,
+      "distinct": 101,
+      "matching": 186,
+      "errors": [],
+      "passed": true
+    },
+    {
+      "browser": "159.0",
+      "jumps": [
+        20,
+        8,
+        25,
+        11,
+        45,
+        19,
+        7,
+        30,
+        20,
+        45,
+        12
+      ],
+      "completed": 11,
+      "seeks": [
+        {
+          "seconds": 20,
+          "elapsedMs": 98
+        },
+        {
+          "seconds": 8,
+          "elapsedMs": 98
+        },
+        {
+          "seconds": 25.000019,
+          "elapsedMs": 62
+        },
+        {
+          "seconds": 11,
+          "elapsedMs": 52
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 54
+        },
+        {
+          "seconds": 19,
+          "elapsedMs": 65
+        },
+        {
+          "seconds": 7.000019,
+          "elapsedMs": 63
+        },
+        {
+          "seconds": 30,
+          "elapsedMs": 103
+        },
+        {
+          "seconds": 20,
+          "elapsedMs": 99
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 50
+        },
+        {
+          "seconds": 12,
+          "elapsedMs": 93
+        }
+      ],
+      "finalTime": 13.176579,
+      "captured": 188,
+      "distinct": 97,
+      "matching": 188,
+      "errors": [],
+      "passed": true
+    },
+    {
+      "browser": "159.0",
+      "jumps": [
+        20,
+        8,
+        25,
+        11,
+        45,
+        19,
+        7,
+        30,
+        20,
+        45,
+        12
+      ],
+      "completed": 11,
+      "seeks": [
+        {
+          "seconds": 20,
+          "elapsedMs": 93
+        },
+        {
+          "seconds": 8,
+          "elapsedMs": 96
+        },
+        {
+          "seconds": 25,
+          "elapsedMs": 53
+        },
+        {
+          "seconds": 11.000015,
+          "elapsedMs": 63
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 55
+        },
+        {
+          "seconds": 19,
+          "elapsedMs": 51
+        },
+        {
+          "seconds": 7,
+          "elapsedMs": 60
+        },
+        {
+          "seconds": 30,
+          "elapsedMs": 101
+        },
+        {
+          "seconds": 20,
+          "elapsedMs": 95
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 52
+        },
+        {
+          "seconds": 12,
+          "elapsedMs": 92
+        }
+      ],
+      "finalTime": 13.178919,
+      "captured": 195,
+      "distinct": 106,
+      "matching": 195,
+      "errors": [],
+      "passed": true
+    },
+    {
+      "browser": "159.0",
+      "jumps": [
+        20,
+        8,
+        25,
+        11,
+        45,
+        19,
+        7,
+        30,
+        20,
+        45,
+        12
+      ],
+      "completed": 11,
+      "seeks": [
+        {
+          "seconds": 20,
+          "elapsedMs": 139
+        },
+        {
+          "seconds": 8,
+          "elapsedMs": 99
+        },
+        {
+          "seconds": 25,
+          "elapsedMs": 64
+        },
+        {
+          "seconds": 11,
+          "elapsedMs": 50
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 49
+        },
+        {
+          "seconds": 19,
+          "elapsedMs": 50
+        },
+        {
+          "seconds": 7,
+          "elapsedMs": 51
+        },
+        {
+          "seconds": 30,
+          "elapsedMs": 92
+        },
+        {
+          "seconds": 20,
+          "elapsedMs": 101
+        },
+        {
+          "seconds": 45,
+          "elapsedMs": 50
+        },
+        {
+          "seconds": 12,
+          "elapsedMs": 94
+        }
+      ],
+      "finalTime": 13.180731,
+      "captured": 188,
+      "distinct": 100,
+      "matching": 188,
+      "errors": [],
+      "passed": true
+    }
+  ]
+}

@@ -341,6 +341,26 @@ it('uses the callback clock for untagged RGB frames and waits for early callback
   await engine.close();
 });
 
+it('waits for queued RGB pixels when a live seek has no counter origin', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const element = { ...source, currentTime: 5 };
+  const first = decoded(null, 5, 'BGRA');
+  const start = presenter.present({ ...time, mediaTimeMs: 5000 }, element);
+  const queued = presenter.present({ ...time, mediaTimeMs: 5030 }, element);
+  await start;
+  await vi.advanceTimersByTimeAsync(29);
+  expect(paint).toHaveBeenCalledTimes(1);
+  const next = decoded(null, 5, 'BGRA');
+  element.currentTime = 5.03;
+  await vi.advanceTimersByTimeAsync(1);
+  await queued;
+  expect(paint.mock.calls.map(args => args[1])).toEqual([first, next]);
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(next.close).toHaveBeenCalledOnce();
+  presenter.reset();
+  await engine.close();
+});
+
 it('keeps the paused RGB pixels with their masks until the sample changes', async () => {
   const { engine, paint, presenter } = await presentation();
   const render = vi.spyOn(engine, 'render');
@@ -395,6 +415,21 @@ it('holds the whole pair during a seek and releases it on stalled playback', asy
   await vi.advanceTimersByTimeAsync(250);
   expect(paint).toHaveBeenCalledTimes(2);
   expect(paint.mock.calls[1]?.[1]).toBeUndefined();
+  await engine.close();
+});
+
+it('holds the pair while the decoder is still seeking, with a bounded fallback', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const element = { ...source, seeking: false };
+  decoded();
+  await presenter.present(time, element);
+  element.seeking = true;
+  presenter.seek();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(paint).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(paint.mock.calls[1]?.[1]).toBeUndefined();
+  expect(paint).toHaveBeenCalledTimes(2);
   await engine.close();
 });
 

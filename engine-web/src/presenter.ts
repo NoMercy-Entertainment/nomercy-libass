@@ -17,10 +17,11 @@ export class FramePresenter {
   private boundary: number | null = null;
   private pending: VideoFrame | undefined;
   private paired: {
+    source: HTMLVideoElement;
     frame: RenderedFrame;
     time: PresentationTime;
     count: number | undefined;
-    paused: VideoFrame | undefined;
+    pinned: VideoFrame | undefined;
   } | undefined;
   private expiry: ReturnType<typeof setTimeout> | undefined;
   private overlayOnly = false;
@@ -63,15 +64,20 @@ export class FramePresenter {
     this.pending = undefined;
     this.resetPrediction();
     if (!this.paired) return false;
-    this.paired.paused?.close();
-    this.paired.paused = undefined;
-    this.watchPlayback();
+    this.paired.pinned?.close();
+    this.paired.pinned = undefined;
+    this.watchPlayback(this.paired.source);
     return true;
   }
 
-  private watchPlayback(): void {
+  private watchPlayback(seek?: HTMLVideoElement): void {
     clearTimeout(this.expiry);
-    this.expiry = setTimeout(() => this.releaseVideo(), 250);
+    this.expiry = setTimeout(() => {
+      // A decoder flushing the previous position has no new pixels yet.
+      // Give it one more interval, but still release a stalled seek.
+      if (seek?.seeking) this.watchPlayback();
+      else this.releaseVideo();
+    }, 250);
   }
 
   private resetPrediction(): void {
@@ -90,7 +96,7 @@ export class FramePresenter {
     this.pending?.close();
     this.pending = undefined;
     if (this.paired) {
-      this.paired.paused?.close();
+      this.paired.pinned?.close();
       this.paint({ ...this.paired.frame, kind: 'unchanged' });
       this.paired = undefined;
     }
@@ -174,17 +180,19 @@ export class FramePresenter {
         return frame;
       }
       try {
-        // The first callbacks after a seek can still identify the paused
-        // sample after the RGB decoder has exposed the next picture. Keep
-        // that sample together with its masks until its timestamp advances.
-        const held = !jumped && last?.time.mediaTimeMs === at ? last.paused : undefined;
+        // Use the first resolved MP4 sample after a seek as the new
+        // counter origin. Never advance an index from the previous seek.
+        const anchor = jumped && this.callbackClock && count !== undefined &&
+          advanceVideoTime(source, at, 0) !== undefined;
+        const origin = !time.rate || indexedTime !== undefined || repeat || anchor ? count : undefined;
+        // A callback can repeat the clipped seek sample after the decoder
+        // exposes the next RGB picture. Keep the original pixels and masks
+        // together until their sample changes, including during a live seek.
+        const held = !jumped && last?.time.mediaTimeMs === at ? last.pinned : undefined;
         this.commit(frame, at, held ?? video);
-        const paused = held ?? (this.callbackClock && !time.rate ? video : undefined);
-        if (!held) last?.paused?.close();
-        // Only a stationary sample establishes an unambiguous counter
-        // origin. Drop it on a live seek, reset or source discontinuity.
-        const origin = !time.rate || indexedTime !== undefined || repeat ? count : undefined;
-        this.paired = { frame, time: sample, count: origin, paused };
+        const pinned = held ?? (this.callbackClock && (!time.rate || anchor) ? video : undefined);
+        if (!held) last?.pinned?.close();
+        this.paired = { source, frame, time: sample, count: origin, pinned };
         if (!time.rate) clearTimeout(this.expiry);
       } catch {
         // VideoFrame texture upload is unavailable on some WebGL backends.
@@ -198,7 +206,7 @@ export class FramePresenter {
       throw error;
     } finally {
       if (this.pending === video) {
-        if (this.paired?.paused !== video) video.close();
+        if (this.paired?.pinned !== video) video.close();
         this.pending = undefined;
       }
     }
@@ -214,10 +222,16 @@ export class FramePresenter {
     }
     this.queued++;
     const { token, generation } = this.engine.stats();
+    // During a live seek Firefox can announce the next RGB frame before its
+    // pixels are available. Without a sample counter origin the queued frame
+    // needs the same media-clock wait as an idle presenter.
+    const early = video && this.callbackClock && time.rate > 0 &&
+      (this.paired?.count === undefined || this.paired.time.discontinuity !== time.discontinuity) &&
+      time.mediaTimeMs > video.currentTime * 1000;
     const snapshot: Snapshot = {
       url: video?.currentSrc,
       count: video && !video.mediaKeys ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined,
-      packet: video && this.capture(video, time.mediaTimeMs),
+      packet: video && !early ? this.capture(video, time.mediaTimeMs) : undefined,
     };
     return new Promise((resolve, reject) => {
       const cancel = () => {
@@ -233,7 +247,7 @@ export class FramePresenter {
             cancel();
             return;
           }
-          this.start(time, video, snapshot).then(resolve, reject);
+          this.start(time, video, early ? undefined : snapshot).then(resolve, reject);
         },
       };
     });
@@ -258,9 +272,23 @@ export class FramePresenter {
     const canCount = video && !video.mediaKeys && !this.overlayOnly && (this.callbackClock || !last);
     const counter = () => canCount ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined;
     const indexed = (value: number | undefined) => {
-      if (!video || !this.callbackClock || time.rate <= 0 || value === undefined ||
+      if (!video || !this.callbackClock || value === undefined ||
           last?.count === undefined || last.time.discontinuity !== time.discontinuity) return;
-      return advanceVideoTime(video, last.time.mediaTimeMs, value - last.count);
+      const estimate = advanceVideoTime(video, last.time.mediaTimeMs, value - last.count);
+      // A seek can charge the clipped sample to the counter a task late.
+      // If the callback is itself ahead of playback, a still later sample
+      // cannot be visible at normal speed. Rebase on the confirmed MP4 PTS.
+      if (estimate === undefined || time.rate <= 0 || time.rate > 1) return estimate;
+      const clock = video.currentTime * 1000;
+      if (time.mediaTimeMs > clock && estimate > time.mediaTimeMs + 0.001)
+        return advanceVideoTime(video, time.mediaTimeMs, 0) ?? estimate;
+      // The opposite race includes the following sample in the initial
+      // count. Require both clocks to have crossed the next real boundary.
+      if (value > last.count && estimate < Math.min(clock, time.mediaTimeMs)) {
+        const next = advanceVideoTime(video, estimate, 1);
+        if (next !== undefined && next <= clock && next <= time.mediaTimeMs + 0.001) return next;
+      }
+      return estimate;
     };
     let count = snapshot ? snapshot.count : counter();
     let at = indexed(count);
@@ -285,7 +313,9 @@ export class FramePresenter {
     let packet = video && this.capture(video, time.mediaTimeMs);
     // Some browsers publish the RGB pixels one task before incrementing
     // totalVideoFrames. Check the counter again after that task finishes.
-    if (video && packet && at !== undefined && time.rate <= 1) {
+    const liveSeek = this.callbackClock && count !== undefined && time.rate > 0 &&
+      last?.time.discontinuity !== time.discontinuity;
+    if (video && packet && (at !== undefined || liveSeek) && time.rate <= 1) {
       const serial = ++this.serial;
       this.pending?.close();
       this.pending = packet;
@@ -293,6 +323,9 @@ export class FramePresenter {
       if (serial !== this.serial || this.pending !== packet)
         return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       this.pending = undefined;
+      // The first sample after a live seek can become visible just before
+      // its counter update. Read the origin after the decoder task returns.
+      if (liveSeek) count = counter();
     }
     // If playback advanced during acquisition, retry with the new counter.
     for (let i = 0; video && packet && at !== undefined && i < 2; i++) {
