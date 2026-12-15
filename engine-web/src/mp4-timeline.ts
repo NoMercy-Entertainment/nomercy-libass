@@ -68,9 +68,18 @@ function table(stbl: DataView, scale: number, start: number): Float64Array | und
   return pts;
 }
 
+interface Timeline {
+  index: Float64Array;
+  editMs: number;
+}
+
 export function presentationTimes(moov: DataView): Float64Array | undefined {
+  return timeline(moov)?.index;
+}
+
+function timeline(moov: DataView): Timeline | undefined {
   if (child(moov, 'mvex')) return; // fragmented files need per-fragment timestamps
-  let result: Float64Array | undefined;
+  let result: Timeline | undefined;
   for (const track of children(moov, 'trak')) {
     const media = child(track, 'mdia');
     if (!media || child(media, 'hdlr')?.getUint32(8) !== 0x76696465) continue; // vide
@@ -90,19 +99,20 @@ export function presentationTimes(moov: DataView): Float64Array | undefined {
       start = wide ? Number(list.getBigInt64(16)) : list.getInt32(12);
       if (start < 0 || !Number.isSafeInteger(start) || list.getInt32(wide ? 24 : 16) !== 65536) return;
     }
-    result = table(samples, scale, start);
-    if (!result) return;
+    const index = table(samples, scale, start);
+    if (!index) return;
+    result = { index, editMs: start * 1000 / scale };
   }
   return result;
 }
 
-function sampleIndex(pts: Float64Array, ms: number): number {
+function sampleIndex(pts: Float64Array, ms: number, precisionMs = 0.001): number {
   let low = 0;
   let high = pts.length;
   // Browser callbacks are quantized to microseconds.
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if (pts[middle]! <= ms + 0.001) low = middle + 1;
+    if (pts[middle]! <= ms + precisionMs) low = middle + 1;
     else high = middle;
   }
   return low - 1;
@@ -146,7 +156,7 @@ async function metadata(url: string, credentials: RequestCredentials, signal: Ab
         const payload = length + pos <= data.byteLength
           ? new DataView(data.buffer, pos + header, length - header)
           : await range(from + pos + header, length - header);
-        return presentationTimes(payload);
+        return timeline(payload);
       }
       pos += length;
     }
@@ -158,7 +168,7 @@ async function metadata(url: string, credentials: RequestCredentials, signal: Ab
 
 const cache = new WeakMap<HTMLVideoElement, {
   url: string;
-  times: Promise<Float64Array | undefined>;
+  times: Promise<Timeline | undefined>;
   index?: Float64Array;
 }>();
 
@@ -182,9 +192,9 @@ export function advanceVideoTime(video: HTMLVideoElement, previous: number, step
   if (next !== undefined && Math.abs(next - video.currentTime * 1000) < 250) return next;
 }
 
-export async function videoSampleTime(video: HTMLVideoElement, ms: number, after?: number): Promise<number> {
+async function readTimeline(video: HTMLVideoElement): Promise<Timeline | undefined> {
   const url = video.currentSrc;
-  if (ms < 0 || !url || video.srcObject || video.mediaKeys || !/^https?:/iu.test(url)) return ms;
+  if (!url || video.srcObject || video.mediaKeys || !/^https?:/iu.test(url)) return;
   let entry = cache.get(video);
   if (entry?.url !== url) {
     const controller = new AbortController();
@@ -200,7 +210,25 @@ export async function videoSampleTime(video: HTMLVideoElement, ms: number, after
     }, { once: true });
   }
   const times = await entry.times;
-  if (!times || cache.get(video) !== entry) return ms;
-  entry.index = times;
-  return sampleStart(times, ms, after);
+  if (!times || cache.get(video) !== entry) return;
+  entry.index = times.index;
+  return times;
+}
+
+export async function videoSampleTime(video: HTMLVideoElement, ms: number, after?: number): Promise<number> {
+  const times = ms < 0 ? undefined : await readTimeline(video);
+  return times ? sampleStart(times.index, ms, after) : ms;
+}
+
+// The GStreamer RGB decoder reports a buffer PTS on the unedited track.
+// Apply its MP4 edit before looking up the original (possibly clipped) sample.
+export async function decodedTrackTime(video: HTMLVideoElement, ms: number): Promise<number> {
+  const times = ms < 0 ? undefined : await readTimeline(video);
+  if (!times || ms + 0.001 < times.editMs) return ms;
+  // GStreamer truncates to microseconds and WebKit converts back through
+  // floating-point seconds. A second truncation can lose another microsecond.
+  // Limit this tolerance to these packets. A seek may clip the first sample.
+  const edited = Math.max(0, ms - times.editMs);
+  const pts = times.index[sampleIndex(times.index, edited, 0.002)];
+  return pts === undefined || pts < 0 ? edited : pts;
 }

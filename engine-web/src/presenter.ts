@@ -1,12 +1,21 @@
 import type { PresentationTime, RenderedFrame, TrackRenderer } from './contract.js';
-import { advanceVideoTime, nextVideoSample, videoSampleTime } from './mp4-timeline.js';
+import { advanceVideoTime, decodedTrackTime, nextVideoSample, videoSampleTime } from './mp4-timeline.js';
 
 // A browser may submit an RGB frame before its intended display time.
 // Keep this hint out of the cross-platform rendering clock.
 type Display = Pick<VideoFrameCallbackMetadata, 'presentationTime' | 'expectedDisplayTime' | 'presentedFrames'>;
 type VideoTime = PresentationTime & { display?: Display | undefined };
 
+// WebKit's GStreamer backend exposes an explicit "unspecified" transfer
+// on its 8-bit RGB output. Unlike Firefox's untagged RGB frames, these
+// packets carry the decoder timestamp in microseconds.
+function trackRgb(frame: VideoFrame): boolean {
+  return frame.format === 'BGRX' && frame.colorSpace?.matrix === 'rgb' &&
+    String(frame.colorSpace.transfer) === 'unspecified';
+}
+
 interface Snapshot {
+  deferred: boolean;
   packet: VideoFrame | undefined;
   count: number | undefined;
   url: string | undefined;
@@ -87,9 +96,11 @@ export class FramePresenter {
     return true;
   }
 
-  private watchPlayback(timeoutMs = 250, seeking?: HTMLVideoElement): void {
+  private watchPlayback(timeoutMs = 250, seeking?: HTMLVideoElement, playback?: HTMLVideoElement): void {
     clearTimeout(this.expiry);
     const target = seeking?.currentTime;
+    const position = playback?.currentTime;
+    const url = playback?.currentSrc;
     this.expiry = setTimeout(() => {
       // currentTime changes synchronously. The corresponding seeking event
       // can arrive one task after the previous target's timer expires.
@@ -102,6 +113,22 @@ export class FramePresenter {
       // decoder progresses, with a hard limit for a stuck or lost source.
       if (seeking?.seeking && seeking.readyState === 1 && !seeking.error) {
         this.watchPlayback(1500);
+        return;
+      }
+      // WebKit can stop notifying while decoded frames keep advancing.
+      // Refresh from a timestamped packet instead of uncovering native
+      // video behind the last subtitle. Stalled sources still time out.
+      const last = this.paired;
+      if (playback && last && !last.seeking && !this.running && this.canSampleVideo(playback) &&
+          !playback.mediaKeys && !playback.paused && !playback.seeking && !playback.error &&
+          playback.readyState >= 2 && playback.currentSrc === url && this.current(last.frame) &&
+          position !== undefined && playback.currentTime > position) {
+        const time = { ...last.time, mediaTimeMs: playback.currentTime * 1000 };
+        // composite() already unpins its own packet on failure. A newer
+        // seek may have supplied another packet by the time this settles.
+        void this.present(time, playback).catch(() => {
+          if (this.paired === last) this.releaseVideo();
+        });
         return;
       }
       this.releaseVideo();
@@ -147,7 +174,8 @@ export class FramePresenter {
     // Use the callback and, after seeks, the source sample table.
     this.callbackClock = !transfer && ['BGRA', 'BGRX', 'RGBA', 'RGBX'].includes(frame.format ?? '');
     const sdr = transfer && ['bt709', 'iec61966-2-1', 'smpte170m'].includes(transfer);
-    if (this.callbackClock || (sdr && Math.abs(frame.timestamp / 1000 - at) <= 250)) return frame;
+    if (this.callbackClock || (sdr && Math.abs(frame.timestamp / 1000 - at) <= 250) ||
+        (trackRgb(frame) && Number.isFinite(frame.timestamp))) return frame;
     frame.close();
   }
 
@@ -174,7 +202,7 @@ export class FramePresenter {
     this.pending = video;
     this.previous = this.prepared = undefined;
     // Never leave an opaque, frozen frame over a playing video on a stall.
-    this.watchPlayback();
+    this.watchPlayback(250, undefined, source);
     try {
       const url = source.currentSrc;
       let at = this.callbackClock ? indexedTime ?? time.mediaTimeMs : video.timestamp / 1000;
@@ -185,9 +213,11 @@ export class FramePresenter {
       // Anchor it to the media clock and the previous sample in the source.
       const clock = source.currentTime * 1000;
       const outlier = Math.abs(at - clock) >= 250 * Math.max(1, time.rate);
-      if (this.callbackClock && indexedTime === undefined && (!time.rate || resumed || jumped || outlier)) {
+      const trackTime = trackRgb(video);
+      const needsIndex = this.callbackClock && indexedTime === undefined && (!time.rate || resumed || jumped || outlier);
+      if (trackTime || needsIndex) {
         const after = outlier && !jumped && time.rate > 0 ? last.time.mediaTimeMs : undefined;
-        at = await videoSampleTime(source, outlier ? clock : at, after);
+        at = trackTime ? await decodedTrackTime(source, at) : await videoSampleTime(source, outlier ? clock : at, after);
         if (serial !== this.serial || source.seeking || source.currentSrc !== url || !this.pending)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       }
@@ -263,6 +293,7 @@ export class FramePresenter {
       (time.rate <= 1 || (time.mediaTimeMs > video.currentTime * 1000 &&
         (this.paired?.count === undefined || this.paired.time.discontinuity !== time.discontinuity)));
     const snapshot: Snapshot = {
+      deferred: !!deferCapture,
       url: video?.currentSrc,
       count: video && !video.mediaKeys ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined,
       packet: video && !deferCapture ? this.capture(video, time.mediaTimeMs) : undefined,
@@ -281,7 +312,7 @@ export class FramePresenter {
             cancel();
             return;
           }
-          this.start(time, video, deferCapture ? undefined : snapshot).then(resolve, reject);
+          this.start(time, video, snapshot).then(resolve, reject);
         },
       };
     });
@@ -308,6 +339,11 @@ export class FramePresenter {
       ? display.expectedDisplayTime <= display.presentationTime : undefined;
     const canCount = video && !video.mediaKeys && !this.overlayOnly && (this.callbackClock || !last);
     const counter = () => canCount ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined;
+    // A queued notification can be several pictures old by the time the
+    // renderer is free. Its presentation timestamp cannot bound a later
+    // capture when the decoder has already advanced past that notification.
+    const overtaken = (value: number | undefined) => snapshot?.deferred && value !== undefined &&
+      snapshot.count !== undefined && value > snapshot.count;
     const indexed = (value: number | undefined) => {
       if (!video || !this.callbackClock || value === undefined ||
           last?.count === undefined || last.time.discontinuity !== time.discontinuity) return;
@@ -315,7 +351,7 @@ export class FramePresenter {
       // A seek can charge the clipped sample to the counter a task late.
       // If the callback is itself ahead of playback, a still later sample
       // cannot be visible at normal speed. Rebase on the confirmed MP4 PTS.
-      if (estimate === undefined || time.rate <= 0 || time.rate > 1) return estimate;
+      if (estimate === undefined || time.rate <= 0 || time.rate > 1 || overtaken(value)) return estimate;
       const clock = video.currentTime * 1000;
       // At a clipped seek the first real picture can already belong to
       // the previous count. Require the exact adjacent MP4 timestamp and
@@ -338,7 +374,7 @@ export class FramePresenter {
       }
       return estimate;
     };
-    let count = snapshot ? snapshot.count : counter();
+    let count = snapshot && !snapshot.deferred ? snapshot.count : counter();
     let at = indexed(count);
     // After a wait the callback still refers to the original sample.
     // Apply each observed increment once instead of clamping a new count
@@ -356,7 +392,7 @@ export class FramePresenter {
       at = next ?? indexed(value);
       count = value;
     };
-    if (snapshot) {
+    if (snapshot && !snapshot.deferred) {
       if (video && snapshot.packet) return this.composite(time, snapshot.packet, video, count, at);
       this.releaseVideo();
       return this.presentOverlay(time);
@@ -399,7 +435,14 @@ export class FramePresenter {
     const submitted = video && displayDue && time.rate > 0 && time.rate <= 1 &&
       at !== undefined && at > video.currentTime * 1000 && Math.abs(at - time.mediaTimeMs) <= 0.001;
     let packet = video && this.capture(video, time.mediaTimeMs);
-    if (submitted && video && packet) return this.composite(time, packet, video, count, at);
+    if (submitted && video && packet) {
+      // The submitted picture may be readable before its decoder tick.
+      // Account for that tick once, so a slow render cannot double-count it.
+      if (last && last.count === count && count !== undefined && at !== last.time.mediaTimeMs &&
+          last.time.discontinuity === time.discontinuity &&
+          advanceVideoTime(video, last.time.mediaTimeMs, 1) === at) count++;
+      return this.composite(time, packet, video, count, at);
+    }
     // Some browsers publish the RGB pixels one task before incrementing
     // totalVideoFrames. Check the counter again after that task finishes.
     let lateSubmission: number | undefined;
@@ -436,7 +479,7 @@ export class FramePresenter {
       // A late capture can cross multiple ticks, including one for a
       // future picture. At normal speed, once the callback itself is late,
       // the readable picture can lead the media clock by at most one sample.
-      if (at !== undefined && time.rate > 0 && time.rate <= 1) {
+      if (at !== undefined && time.rate > 0 && time.rate <= 1 && !overtaken(count)) {
         const clock = video.currentTime * 1000;
         if (at > clock && (time.mediaTimeMs < clock || displayDue === false)) {
           const next = nextVideoSample(video, clock);

@@ -281,6 +281,22 @@ it('exposes native playback when callbacks stop, but retains a paused frame', as
   await engine.close();
 });
 
+it('samples a fresh timestamped packet when callbacks stall while playback advances', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const element = { ...source, currentTime: 0.2 };
+  decoded();
+  await presenter.present(time, element);
+  const fresh = decoded('bt709', 450000);
+  element.currentTime = 0.45;
+  await vi.advanceTimersByTimeAsync(250);
+  expect(paint.mock.calls.at(-1)?.[1]).toBe(fresh);
+  expect(fresh.close).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(paint.mock.calls.at(-1)?.[1]).toBeUndefined();
+  presenter.reset();
+  await engine.close();
+});
+
 it('avoids reading protected content and uses the overlay when access is denied', async () => {
   const { engine, paint, presenter } = await presentation();
   const denied = vi.fn();

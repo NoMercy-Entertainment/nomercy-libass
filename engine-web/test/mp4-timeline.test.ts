@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TrackRenderer } from '../src/contract.js';
 import { FramePresenter } from '../src/presenter.js';
-import { advanceVideoTime, presentationTimes, sampleStart, videoSampleTime } from '../src/mp4-timeline.js';
+import { advanceVideoTime, decodedTrackTime, presentationTimes, sampleStart, videoSampleTime } from '../src/mp4-timeline.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -80,6 +80,20 @@ it('shares a bounded read for concurrent callbacks and invalidates on media repl
   video.dispatchEvent(new Event('emptied'));
   expect(await videoSampleTime(video, 144)).toBe(140);
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('maps unedited RGB timestamps through the MP4 edit list at decoder precision', async () => {
+  const request = vi.fn(async () => partial(file));
+  vi.stubGlobal('fetch', request);
+  const video = source();
+  // Track starts 80 ms into the unedited timeline. The last sample is
+  // at 140 ms after editing and lasts longer than the previous samples.
+  expect(await decodedTrackTime(video, 219.9984)).toBe(140);
+  expect(await decodedTrackTime(video, 219.997)).toBe(80);
+  expect(await decodedTrackTime(video, 220)).toBe(140);
+  expect(await decodedTrackTime(video, 145)).toBe(40);
+  expect(await videoSampleTime(video, 139.9984)).toBe(80);
+  expect(request).toHaveBeenCalledOnce();
 });
 
 it('skips the media body when the movie header follows it', async () => {
@@ -478,4 +492,46 @@ it('bounds a decoder count that runs ahead during a delayed RGB capture', async 
 	await pending;
 	expect(renderer.render).toHaveBeenLastCalledWith({ ...start, mediaTimeMs: 80 });
 	presenter.reset();
+});
+
+it.each([0.14, 0.6])('uses the pinned WebKit RGB packet when the clock reads %s seconds', async clock => {
+  const { renderer, presenter, paint, video } = countedVideo(clock);
+  const packet = { timestamp: 219999, format: 'BGRX', close: vi.fn(),
+    colorSpace: { matrix: 'rgb', transfer: 'unspecified' } };
+  vi.stubGlobal('VideoFrame', class { constructor() { return packet; } });
+  await presenter.present({ mediaTimeMs: clock * 1000, rate: 0, discontinuity: 1 }, video);
+  expect(renderer.render).toHaveBeenCalledWith({ mediaTimeMs: 140, rate: 0, discontinuity: 1 });
+  expect(paint.mock.calls[0]?.[1]).toBe(packet);
+  expect(packet.close).toHaveBeenCalledOnce();
+  presenter.reset();
+});
+
+async function playingRgb() {
+  const { presenter, renderer, video } = countedVideo(0.04);
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(time, video);
+  return { presenter, renderer, video, time };
+}
+
+it('charges a submitted sample once when its count arrives on a later notification', async () => {
+  const { presenter, renderer, video, time } = await playingRgb();
+  video.currentTime = 0.079;
+  await presenter.present({ ...time, mediaTimeMs: 80, display: submission(true) }, video);
+  video.frames++;
+  video.currentTime = 0.081;
+  await presenter.present({ ...time, mediaTimeMs: 80, display: submission(true) }, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80, 80]);
+  presenter.reset();
+});
+
+it('does not use a queued notification to cap a newer RGB capture after a slow render', async () => {
+  const { presenter, renderer, video, time } = await playingRgb();
+  video.currentTime = 0.078;
+  const running = presenter.present(time, video);
+  const queued = presenter.present({ ...time, mediaTimeMs: 80, display: submission(true) }, video);
+  video.frames += 2;
+  video.currentTime = 0.139;
+  await Promise.all([running, queued]);
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140 });
+  presenter.reset();
 });
