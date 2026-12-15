@@ -553,3 +553,36 @@ it('maps a clipped WebKit NV12 callback to the visible sample when the clock is 
   expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80, 140]);
   presenter.reset();
 });
+
+it('rechecks a queued RGB submission when the decoder ticks during capture', async () => {
+  const { presenter, renderer, video, time } = await playingRgb();
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  renderer.render.mockImplementationOnce(async () => {
+    started.resolve();
+    await gate.promise;
+    return { ...renderer.stats(), kind: 'empty', nextChangeAtMs: null };
+  });
+  const active = presenter.present(time, video);
+  await started.promise;
+  video.currentTime = 0.079;
+  video.frames++;
+  const queued = presenter.present({ ...time, mediaTimeMs: 80, display: submission(true) }, video);
+  const closed = vi.fn();
+  vi.stubGlobal('VideoFrame', class {
+    timestamp = 0;
+    format = 'BGRA';
+    close = closed;
+    constructor() {
+      if (video.currentTime < 0.14) {
+        video.frames++;
+        video.currentTime = 0.14;
+      }
+    }
+  });
+  gate.resolve();
+  await Promise.all([active, queued]);
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140 });
+  presenter.reset();
+  expect(closed).toHaveBeenCalled();
+});

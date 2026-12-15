@@ -448,7 +448,7 @@ export class FramePresenter {
     const submitted = video && displayDue && time.rate > 0 && time.rate <= 1 &&
       at !== undefined && at > video.currentTime * 1000 && Math.abs(at - time.mediaTimeMs) <= 0.001;
     let packet = video && this.capture(video, time.mediaTimeMs);
-    if (submitted && video && packet) {
+    if (submitted && video && packet && !snapshot?.deferred) {
       // The submitted picture may be readable before its decoder tick.
       // Account for that tick once, so a slow render cannot double-count it.
       if (last && last.count === count && count !== undefined && at !== last.time.mediaTimeMs &&
@@ -456,8 +456,9 @@ export class FramePresenter {
           advanceVideoTime(video, last.time.mediaTimeMs, 1) === at) count++;
       return this.composite(time, packet, video, count, at);
     }
-    // Some browsers publish the RGB pixels one task before incrementing
-    // totalVideoFrames. Check the counter again after that task finishes.
+    // A deferred submission can already expose the following picture.
+    // Its counter may change during capture or one task later, so verify
+    // the count even when the queued callback was due immediately.
     let lateSubmission: number | undefined;
     const liveSeek = this.callbackClock && count !== undefined && time.rate > 0 &&
       last?.time.discontinuity !== time.discontinuity;
