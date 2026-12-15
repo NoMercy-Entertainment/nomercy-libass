@@ -535,3 +535,21 @@ it('does not use a queued notification to cap a newer RGB capture after a slow r
   expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140 });
   presenter.reset();
 });
+
+it('maps a clipped WebKit NV12 callback to the visible sample when the clock is already ahead', async () => {
+  const { renderer, presenter, video } = countedVideo(0.04);
+  vi.stubGlobal('VideoFrame', class {
+    format = 'NV12';
+    timestamp = 0;
+    colorSpace = { transfer: 'bt709' };
+    close() {}
+  });
+  await presenter.present({ mediaTimeMs: 40, rate: 1, discontinuity: 0 }, video);
+  presenter.seek();
+  video.currentTime = 0.145;
+  const time = { mediaTimeMs: 139, rate: 1, discontinuity: 1 };
+  await presenter.present(time, video);
+  await presenter.present({ ...time, mediaTimeMs: 140 }, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80, 140]);
+  presenter.reset();
+});

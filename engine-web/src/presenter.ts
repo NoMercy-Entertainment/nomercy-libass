@@ -223,10 +223,14 @@ export class FramePresenter {
       const clock = source.currentTime * 1000;
       const outlier = Math.abs(at - clock) >= 250 * Math.max(1, time.rate);
       const trackTime = trackRgb(video);
-      const needsIndex = this.callbackClock && indexedTime === undefined && (!time.rate || resumed || jumped || outlier);
+      // After a live seek WebKit reports the requested time even when it
+      // clips a sample. The NV12 picture still starts at the original PTS.
+      const needsIndex = untimed ? jumped || resumed || !time.rate
+        : this.callbackClock && indexedTime === undefined && (!time.rate || resumed || jumped || outlier);
       if (trackTime || needsIndex) {
-        const after = outlier && !jumped && time.rate > 0 ? last.time.mediaTimeMs : undefined;
-        at = trackTime ? await decodedTrackTime(source, at) : await videoSampleTime(source, outlier ? clock : at, after);
+        const staleCallback = this.callbackClock && outlier;
+        const after = staleCallback && !jumped && time.rate > 0 ? last.time.mediaTimeMs : undefined;
+        at = trackTime ? await decodedTrackTime(source, at) : await videoSampleTime(source, staleCallback ? clock : at, after);
         if (serial !== this.serial || source.seeking || source.currentSrc !== url || !this.pending)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       }
