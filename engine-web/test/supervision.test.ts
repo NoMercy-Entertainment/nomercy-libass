@@ -234,7 +234,10 @@ it('uses the pinned frame PTS without predicting a lead, even on unchanged masks
     expect(packet.close).toHaveBeenCalledOnce();
   }
   expect(render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([200.5, 240.5, 280.5]);
+  expect(presenter.canSampleVideo(source)).toBe(true);
+  expect(presenter.canSampleVideo({ ...source } as HTMLVideoElement)).toBe(false);
   presenter.reset();
+  expect(presenter.canSampleVideo(source)).toBe(false);
   await engine.close();
 });
 

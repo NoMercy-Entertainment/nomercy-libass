@@ -32,6 +32,12 @@ export class FramePresenter {
   private queued = 0;
   private replaced = 0;
 
+  // Only a readable picture carrying a precise timestamp can replace a
+  // missed browser callback. RGB decoders need the callback's MP4 index.
+  canSampleVideo(video: HTMLVideoElement): boolean {
+    return this.paired?.source === video && !this.callbackClock && !this.overlayOnly;
+  }
+
   queueStats(): { queued: number; replaced: number } {
     return { queued: this.queued, replaced: this.replaced };
   }
@@ -377,9 +383,10 @@ export class FramePresenter {
       if (serial !== this.serial || this.pending !== packet)
         return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       this.pending = undefined;
-      // The first sample after a live seek can become visible just before
-      // its counter update. Read the origin after the decoder task returns.
-      if (liveSeek) count = counter();
+      // A late first count belongs to the clipped seek sample only until
+      // the next callback arrives. Its picture is already queued and must
+      // receive the increment when it starts.
+      if (liveSeek && !this.waiting) count = counter();
     }
     // If playback advanced during acquisition, retry with the new counter.
     for (let i = 0; video && packet && at !== undefined && i < 2; i++) {

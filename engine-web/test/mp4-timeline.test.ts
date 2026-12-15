@@ -296,6 +296,22 @@ it('waits for the indexed RGB picture if its counter advances before the media c
 	presenter.reset();
 });
 
+it('does not charge a queued callback to the clipped seek sample', async () => {
+  const { presenter, video, renderer } = countedVideo(0.04);
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(time, video);
+  presenter.seek();
+  video.currentTime = 0.078;
+  const target = { ...time, mediaTimeMs: 78, discontinuity: 1 };
+  const clipped = presenter.present(target, video);
+  video.frames++;
+  video.currentTime = 0.08;
+  const following = presenter.present({ ...target, mediaTimeMs: 80 }, video);
+  await Promise.all([clipped, following]);
+  expect(renderer.render.mock.calls.map(call => call[0].mediaTimeMs)).toEqual([40, 40, 80]);
+  presenter.reset();
+});
+
 it('retains the last playing picture when pausing before the RGB count changes', async () => {
 	const { presenter, paint, video } = countedVideo(0.04);
 	const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
