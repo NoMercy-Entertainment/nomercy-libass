@@ -10,7 +10,7 @@ package tv.nomercy.player.video.ass.bench
 
 import com.sun.jna.Native
 import com.sun.jna.Pointer
-import tv.nomercy.player.video.ass.AssImageStruct
+import tv.nomercy.player.video.ass.AssImageReader
 import tv.nomercy.player.video.ass.FONT_PROVIDER_NONE
 import tv.nomercy.player.video.ass.LibAss
 import tv.nomercy.player.video.subtitles.AssFrame
@@ -20,7 +20,6 @@ import tv.nomercy.player.video.subtitles.AssChangedRows
 import tv.nomercy.player.video.subtitles.AssSurfaceFrame
 import kotlinx.coroutines.runBlocking
 import java.io.File
-import tv.nomercy.player.video.ass.readableBytes
 
 // What a moving ASS subtitle actually costs on the desktop, measured on the
 // real tracks that are slow rather than on a synthetic one.
@@ -179,7 +178,7 @@ object AssRenderBenchmark {
             val nativeNs: Long = System.nanoTime() - nativeStart
 
             val copyStart: Long = System.nanoTime()
-            val images: List<AssImage> = if (head == null) emptyList() else walk(head)
+            val images: List<AssImage> = imageReader.read(head)
             val copyNs: Long = System.nanoTime() - copyStart
 
             // Exactly what AssSubtitleLayer does: an unchanged frame is not
@@ -247,46 +246,7 @@ object AssRenderBenchmark {
         return total
     }
 
-    // The copy NativeAssRenderer performs, reproduced here so its cost is
-    // visible on its own rather than folded into the native call.
-    private val coverage: MutableList<ByteArray> = mutableListOf()
-
-    private fun walk(head: Pointer): List<AssImage> {
-        val images: MutableList<AssImage> = mutableListOf()
-        var cursor: Pointer? = head
-        var run = 0
-
-        while (cursor != null) {
-            val image = AssImageStruct(cursor)
-            val size: Int = image.stride * image.h
-            val pixels: ByteArray = borrow(run, size)
-            // The allocation, not the rectangle — see readableBytes.
-            image.bitmap?.read(0, pixels, 0, readableBytes(image.stride, image.h, image.w))
-
-            images += AssImage(
-                x = image.dstX,
-                y = image.dstY,
-                width = image.w,
-                height = image.h,
-                stride = image.stride,
-                colour = image.color,
-                pixels = pixels,
-            )
-            cursor = image.next
-            run++
-        }
-        return images
-    }
-
-    private fun borrow(run: Int, size: Int): ByteArray {
-        while (coverage.size <= run) coverage += ByteArray(0)
-        val held: ByteArray = coverage[run]
-        if (held.size == size) return held
-
-        val fresh = ByteArray(size)
-        coverage[run] = fresh
-        return fresh
-    }
+    private val imageReader = AssImageReader()
 
     @Suppress("LongParameterList")
     private fun report(

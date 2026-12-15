@@ -103,6 +103,8 @@ internal open class AssImageStruct(pointer: Pointer? = null) : Structure(pointer
 
     @JvmField var type: Int = 0
 
+    internal fun offset(field: String): Long = fieldOffset(field).toLong()
+
     init {
         if (pointer != null) read()
     }
