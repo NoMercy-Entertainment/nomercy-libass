@@ -1,4 +1,6 @@
 // Modes: direct, lead (immediate draw), overlay (separate layers), stage (production presenter).
+// --viewport 1920x1080 sets the actual video and canvas size (default 1280x720).
+// --render-delay-ms 80 imposes a minimum render time for a separate stress run.
 // Add --seeks 8,2,11,4,9,7,3,10,5,12 to seek every 500 ms during the recording.
 // Chrome captures every CDP update. Firefox and WebKit can only sample page screenshots.
 // node web-screencast.mjs --kit <kit dist dir> --clip <mp4> --ass <ass> --font <ttf> --out <dir> [--from 5] [--seconds 6] [--rate 1] [--canvas 2d] [--mode stage] [--browser firefox|webkit]
@@ -10,6 +12,12 @@ import { serveFile } from './media-range.mts';
 
 const { chromium, firefox, webkit } = createRequire(new URL('../../../engine-web/package.json', import.meta.url))('playwright');
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), all[i + 1]]] : a), []));
+const viewport = args.viewport ?? '1280x720';
+if (!['1280x720', '1920x1080'].includes(viewport)) throw Error('Unsupported viewport');
+const [width, height] = viewport.split('x').map(Number);
+const renderDelayMs = Number(args['render-delay-ms'] ?? 0);
+if (!Number.isInteger(renderDelayMs) || renderDelayMs < 0 || renderDelayMs > 1000)
+  throw Error('Render delay must be an integer from 0 to 1000 ms');
 const from = Number(args.from ?? 5);
 const seconds = Number(args.seconds ?? 6);
 const targets = Object.hasOwn(args, 'seeks')
@@ -24,19 +32,26 @@ const rate = Number(args.rate ?? 1);
 if (!(rate > 0 && rate <= 16) || !Number.isFinite(from) || !(seconds > 0)) throw Error('Invalid capture range');
 if (!['direct', 'lead', 'overlay', 'stage'].includes(mode)) throw Error('Unknown timing mode');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mp4': 'video/mp4', '.wasm': 'application/wasm' };
-const page = `<!doctype html><style>body{margin:0;background:#000;overflow:hidden}#stage{position:relative;width:1280px;height:720px}video{width:1280px;height:720px}.nomercy-libass{position:absolute!important;top:0!important;left:0!important}</style>
+const page = `<!doctype html><style>body{margin:0;background:#000;overflow:hidden}#stage{position:relative;width:${width}px;height:${height}px}video{width:${width}px;height:${height}px}.nomercy-libass{position:absolute!important;top:0!important;left:0!important}</style>
 <div id="stage"><video id="v" src="/clip.mp4" muted playsinline></video></div>
 <script type="module">
 import { createLibassEngine, FramePresenter, MaskCompositor } from '/kit/index.js';
 const video = document.getElementById('v');
 const engine = await createLibassEngine();
 const overlay = new MaskCompositor(document.getElementById('stage'), ${args.canvas !== '2d'});
-const size = { width: 1280, height: 720 };
+const size = { width: ${width}, height: ${height} };
 const surface = { videoRect: { x: 0, y: 0, ...size }, screen: size, density: 1,
   sourceVideo: { ...size, pixelAspect: 1 } };
 engine.setSurface(surface);
 overlay.setSurface(surface);
 const canvas = document.querySelector('canvas').getContext('webgl2') ? 'webgl2' : '2d';
+if (${renderDelayMs} > 0) {
+  const request = engine.render.bind(engine);
+  engine.render = async time => {
+    const [frame] = await Promise.all([request(time), new Promise(resolve => setTimeout(resolve, ${renderDelayMs}))]);
+    return frame;
+  };
+}
 const measurements = [];
 const rendering = new Set();
 // Hold a real render until another notification arrives. This verifies
@@ -122,9 +137,10 @@ async function render(now, metadata) {
   const totalFrames = video.getVideoPlaybackQuality?.().totalVideoFrames;
   const manual = mode === 'direct' || mode === 'lead';
   const frame = manual ? await engine.render({ ...time, mediaTimeMs: targetTime(mediaTimeMs) })
-    : await presenter.present(time, source);
+    : await presenter.present({ ...time, display: metadata }, source);
   if (manual && time.discontinuity === discontinuity) overlay.paint(frame);
   measurements.push({ mediaTimeMs, clockMs, totalFrames, discontinuity: time.discontinuity, presented: metadata.presentedFrames,
+    presentationTime: metadata.presentationTime, expectedDisplayTime: metadata.expectedDisplayTime,
     renderMs: performance.now() - now, kind: frame.kind });
 }
 window.start = async () => {
@@ -209,7 +225,7 @@ try {
   browser = sampling
     ? await (browserName === 'firefox' ? firefox : webkit).launch()
     : await chromium.launch(args.chrome ? { executablePath: args.chrome } : { channel: process.env.CHROME_CHANNEL });
-  const tab = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const tab = await browser.newPage({ viewport: { width, height } });
   const errors = [];
   tab.on('pageerror', err => errors.push(err.message));
   const client = sampling ? undefined : await tab.context().newCDPSession(tab);
@@ -277,7 +293,7 @@ try {
   if (errors.length || !captured || !result.measurements.some(frame => frame.kind === 'frame'))
     throw Error('Capture failed ' + errors.join(', '));
   fs.writeFileSync(path.join(args.out, 'timing.json'), JSON.stringify({
-    captured, browser: browser.version(), browserName, sampling, mode, rate, from, seconds, targets, ...result,
+    captured, browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
   }, null, 2));
   if (targets.length && (result.seeks.length !== targets.length ||
       result.seeks.some((seek, i) => !seek.completed || Math.abs(seek.position - targets[i]) >= 0.5 * rate)))

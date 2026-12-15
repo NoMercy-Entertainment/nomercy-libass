@@ -1,0 +1,60 @@
+name: WebKit subtitle timing
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/webkit.yml'
+      - 'engine-web/src/**'
+      - 'engine-web/package*.json'
+      - 'conformance/tools/frame-counter/**'
+      - 'native/bootstrap.json'
+
+permissions:
+  contents: read
+
+jobs:
+  webkit:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build the presenter and install WebKit
+        working-directory: engine-web
+        run: |
+          npm ci
+          npm run build
+          npx playwright install webkit
+      - name: Stage the checksum-pinned bootstrap worker
+        run: |
+          archive=libass-0.17.5-2-wasm.tar.gz
+          digest=$(node -p "require('./native/bootstrap.json')['$archive']")
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.17.5-2/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "$digest  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C engine-web/dist/worker
+          cp native/fonts/default.ttf engine-web/dist/worker/
+      - name: Generate the clear H.264 counter and check every screenshot
+        run: |
+          sw_vers
+          uname -m
+          command -v ffmpeg || brew install ffmpeg
+          python3 -m pip install numpy
+          tool=conformance/tools/frame-counter
+          python3 "$tool/gen-ass.py" build/counter
+          python3 "$tool/gen-clip.py" build/counter/fixture.mp4
+          python3 "$tool/check-web.py" build/webkit --browser webkit
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: webkit-timing
+          path: build/webkit/
+          retention-days: 7
+          if-no-files-found: error
