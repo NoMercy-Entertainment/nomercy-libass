@@ -3,6 +3,7 @@ name: WebKit subtitle timing
 on:
   workflow_dispatch:
   push:
+    branches: [master, fix/issue-11-web-timing]
     paths:
       - '.github/workflows/webkit.yml'
       - 'engine-web/src/**'
@@ -15,7 +16,9 @@ permissions:
 
 jobs:
   webkit:
-    runs-on: macos-26
+    # Timing needs the physical Mac. The hosted VM can deliver fewer than
+    # five screenshots per second and drop a third of the video frames.
+    runs-on: [self-hosted, macOS, ARM64, mac-mini]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
@@ -24,9 +27,15 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
+      - name: Use job-local browser and fixture tools
+        run: |
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/webkit-browsers" >> "$GITHUB_ENV"
+          export PATH="/opt/homebrew/bin:$PATH"
+          python3 -m venv "$RUNNER_TEMP/counter"
+          source "$RUNNER_TEMP/counter/bin/activate"
+          python3 -m pip install numpy imageio-ffmpeg
+          ln -s "$(python3 -c 'import imageio_ffmpeg as ff; print(ff.get_ffmpeg_exe())')" "$VIRTUAL_ENV/bin/ffmpeg"
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
       - name: Build the presenter and install WebKit
         working-directory: engine-web
         run: |
@@ -45,8 +54,7 @@ jobs:
         run: |
           sw_vers
           uname -m
-          command -v ffmpeg || brew install ffmpeg
-          python3 -m pip install numpy
+          ffmpeg -version
           tool=conformance/tools/frame-counter
           python3 "$tool/gen-ass.py" build/counter
           python3 "$tool/gen-clip.py" build/counter/fixture.mp4

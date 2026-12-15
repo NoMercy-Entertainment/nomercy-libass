@@ -80,9 +80,16 @@ let discontinuity = 0;
 let interrupted = 0;
 let playing = false;
 let decoder;
+let initialPacket;
+let paintError;
 const seeks = [];
 const presenter = new FramePresenter(engine, (frame, packet) => {
-  overlay.paint(frame, packet);
+  try {
+    overlay.paint(frame, packet);
+  } catch (error) {
+    paintError ??= String(error);
+    throw error;
+  }
   if (packet) {
     paired++;
     decoder ??= { format: packet.format, transfer: packet.colorSpace?.transfer,
@@ -158,6 +165,21 @@ window.start = async () => {
   video.currentTime = ${from};
   const [first] = await Promise.all([presented, seek]);
   previous = first;
+  // A capture that falls back to native video has no paired decoder info.
+  // Inspect the initial clear, paused frame before the measured interval.
+  if (source && !source.mediaKeys) {
+    try {
+      const probe = new VideoFrame(source);
+      try {
+        initialPacket = { format: probe.format, timestampUs: probe.timestamp, transfer: probe.colorSpace?.transfer,
+          matrix: probe.colorSpace?.matrix, callbackMs: first, clockSeconds: video.currentTime };
+      } finally {
+        probe.close();
+      }
+    } catch (error) {
+      initialPacket = { error: String(error) };
+    }
+  }
   await presenter.present({ mediaTimeMs: first, rate: 0, discontinuity }, source);
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 };
@@ -186,7 +208,7 @@ window.stopCapture = async () => {
   const finalQuality = video.getVideoPlaybackQuality?.();
   const droppedByBrowser = firstQuality && finalQuality
     ? finalQuality.droppedVideoFrames - firstQuality.droppedVideoFrames : null;
-  return { measurements, seeks, interrupted, decoder, received, queued, skipped, paired, canvas, droppedByBrowser };
+  return { measurements, seeks, interrupted, initialPacket, decoder, paintError, received, queued, skipped, paired, canvas, droppedByBrowser };
 };
 window.ready = true;
 </script>`;
