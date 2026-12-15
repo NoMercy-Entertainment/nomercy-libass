@@ -57,7 +57,8 @@ async function measure(page, url) {
   await page.addStyleTag({ content: '#player{width:1280px!important;height:720px!important}body{overflow:hidden}' });
   await page.evaluate(async () => {
     const p = window.player;
-    p.addPlugin(window.AssSubtitlesPlugin ?? window.LibassPlugin, { workerUrl: '/libass-worker/renderer.js' });
+    if (window.AssSubtitlesPlugin?.id !== 'ass-subtitles') throw Error('Expected the ass-subtitles player plugin');
+    p.addPlugin(window.AssSubtitlesPlugin, { workerUrl: '/libass-worker/renderer.js' });
     p.setup({ playlist: [{ id: 'one', file: new URL('/clock.mp4', location.href).href }], muted: true, autoPlay: true });
     await p.ready();
   });
@@ -66,9 +67,9 @@ async function measure(page, url) {
     const p = window.player;
     p.videoElement.pause();
     p.videoElement.currentTime = 5;
-    await p.getPlugin(window.AssSubtitlesPlugin ?? window.LibassPlugin).subtitle(new URL('/clock.ass', location.href).href);
+    await p.getPlugin(window.AssSubtitlesPlugin).subtitle(new URL('/clock.ass', location.href).href);
   });
-  await page.waitForFunction(() => window.player.getPlugin(window.AssSubtitlesPlugin ?? window.LibassPlugin).renderer()?.stats().frames > 0);
+  await page.waitForFunction(() => window.player.getPlugin(window.AssSubtitlesPlugin).renderer()?.stats().frames > 0);
   await page.waitForTimeout(200);
   let captured = 0;
   let playing = true;
