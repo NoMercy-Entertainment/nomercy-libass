@@ -262,6 +262,14 @@ jobs:
         with:
           name: swift
           path: native/build/dist
+      # The Maven mirror includes the Android publications even on macOS.
+      # Keep the SDK local to this job on the shared Apple host.
+      - name: Prepare the Android SDK for cross-platform publication
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        env:
+          ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
       - name: Check the assembled runtime on the Apple host
         run: |
           . native/versions.env
