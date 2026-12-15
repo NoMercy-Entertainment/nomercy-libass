@@ -1,4 +1,6 @@
 """Stage local release archives for engine builds. Never fetch at playback time."""
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
