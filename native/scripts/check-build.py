@@ -20,6 +20,8 @@ def verify(target: str) -> None:
         path = out / component / "meson-info/intro-buildoptions.json"
         options = {row["name"]: row["value"] for row in json.loads(path.read_bytes())}
         expect = required if component == "libass" else {"default_library": "static"}
+        if component == "freetype":
+            expect["hvf"] = "disabled"
         for name, value in expect.items():
             if options.get(name) != value:
                 raise ValueError(f"{target}/{component}: expected {name}={value}")

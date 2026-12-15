@@ -79,7 +79,9 @@ meson_build() {
 # whatever the machine happened to provide — the exact drift this repo exists to
 # end. mingw has none, so the Windows cross was the target that said so out
 # loud. `internal` builds the copy freetype ships, identically on all seven.
-meson_build freetype -Ddefault_library=static -Dwerror=false -Dzlib=internal -Dharfbuzz=disabled -Dbrotli=disabled -Dbzip2=disabled -Dpng=disabled
+# Keep font formats portable. New Apple SDKs auto-detect libhvf and would
+# leave unresolved HVF symbols in the static XCFramework slices.
+meson_build freetype -Dhvf=disabled -Ddefault_library=static -Dwerror=false -Dzlib=internal -Dharfbuzz=disabled -Dbrotli=disabled -Dbzip2=disabled -Dpng=disabled
 meson_build fribidi -Ddefault_library=static -Dwerror=false -Ddocs=false -Dbin=false
 # harfbuzz promotes its own warnings, so werror is not the lever.
 #
