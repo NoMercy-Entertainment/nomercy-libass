@@ -8,7 +8,11 @@ Arabic, Noto Sans Hebrew and Noto Sans Thai Regular. Roboto is licensed under
 the Apache License 2.0, the same licence this library ships under. The Noto
 faces are licensed under the SIL Open Font License 1.1. The merge uses the
 fontTools merger, with the Noto faces scaled to 2048 units per em;
-`tools/build-fallback-font.py` is the script.
+`tools/build-fallback-font.py` preserves the primary Roboto face's vertical
+metrics after merging. libass uses these metrics to scale glyphs to the ASS
+font size. The added scripts retain their own outlines and shaping tables.
+The base is Roboto Regular 2.138 from `fonts-roboto-unhinted` (20170802),
+SHA-256 `797e35f7f5d6020a5c6ea13b42ecd668bcfb3bbc4baa0e74773527e5b6cb3174`.
 
 It is here because libass resolves a cue's font through a system provider, and a
 machine whose provider answers nothing renders every cue as no glyphs at all:

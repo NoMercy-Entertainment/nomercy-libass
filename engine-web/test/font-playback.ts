@@ -1,3 +1,4 @@
+import { checkFallbackSize } from './fallback-size.ts';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { createServer } from 'node:http';
@@ -94,6 +95,7 @@ try {
 	const timer = setTimeout(() => { void page.close(); }, 15000);
 	try {
 		await measure(page);
+		await checkFallbackSize(page);
 	} finally {
 		clearTimeout(timer);
 	}

@@ -1,3 +1,4 @@
+import { checkFallbackSize } from './fallback-size.ts';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -30,6 +31,7 @@ try {
   page.on('pageerror', console.error);
   page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text()); });
   await page.goto('http://127.0.0.1:' + address.port);
+  await checkFallbackSize(page);
   if (process.env.GPU) {
     await page.evaluate(async () => {
       const entry = '/index.js';

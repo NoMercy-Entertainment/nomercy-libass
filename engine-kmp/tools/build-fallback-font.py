@@ -1,6 +1,6 @@
 """Merge a subtitle fallback font with Noto Arabic, Hebrew and Thai, then report cmap coverage.
 
-usage: python merge.py BASE.ttf OUT.ttf
+usage: python build-fallback-font.py BASE.ttf OUT.ttf
 """
 import os
 import sys
@@ -22,8 +22,23 @@ def coverage(path):
     return {name: f'{sum(c in cmap for c in range(lo, hi + 1))}/{hi - lo + 1}' for name, (lo, hi) in RANGES.items()}
 
 
+def preserve_text_metrics(merged, base):
+    # FontTools takes the largest ascents and descents across scripts. libass
+    # fits this combined height into the ASS Fontsize, shrinking even ordinary
+    # Latin text. Keep the primary face's scale while retaining every outline,
+    # glyph extent, shaping table and Unicode range from the merged font.
+    for table, fields in (
+        ('OS/2', ('usWinAscent', 'usWinDescent', 'sTypoAscender', 'sTypoDescender',
+                  'sTypoLineGap', 'sxHeight', 'sCapHeight')),
+        ('hhea', ('ascent', 'descent', 'lineGap')),
+    ):
+        for field in fields:
+            setattr(merged[table], field, getattr(base[table], field))
+
+
 def main(base, out):
-    upm = TTFont(base)['head'].unitsPerEm
+    primary = TTFont(base)
+    upm = primary['head'].unitsPerEm
     fonts = [base]
     for name in ADDS:
         add = TTFont(os.path.join(HERE, name))
@@ -35,6 +50,7 @@ def main(base, out):
         else:
             fonts.append(os.path.join(HERE, name))
     merged = Merger().merge(fonts)
+    preserve_text_metrics(merged, primary)
     merged.save(out)
     print('before', coverage(base))
     print('after ', coverage(out), os.path.getsize(out), 'bytes')
