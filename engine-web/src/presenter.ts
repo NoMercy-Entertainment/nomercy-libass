@@ -123,6 +123,14 @@ export class FramePresenter {
         this.watchPlayback(1500);
         return;
       }
+      // A newer callback can be waiting on a slow render. Keep the two
+      // layers together for one more interval, never indefinitely if the
+      // worker has stopped responding while callbacks keep arriving.
+      if (playback && this.pending && this.waiting && !playback.mediaKeys && !playback.seeking &&
+          !playback.error && playback.currentSrc === url && position !== undefined && playback.currentTime > position) {
+        this.watchPlayback(250);
+        return;
+      }
       // WebKit can stop notifying while decoded frames keep advancing.
       // Refresh from a timestamped packet instead of uncovering native
       // video behind the last subtitle. Stalled sources still time out.
@@ -209,8 +217,10 @@ export class FramePresenter {
     this.pending?.close();
     this.pending = video;
     this.previous = this.prepared = undefined;
-    // Never leave an opaque, frozen frame over a playing video on a stall.
-    this.watchPlayback(250, undefined, source);
+    // A paused seek can spend the whole interval loading the first font.
+    // The worker has its own deadline. Seek and reset still close the packet.
+    if (!time.rate && source.paused) clearTimeout(this.expiry);
+    else this.watchPlayback(250, undefined, source);
     try {
       const url = source.currentSrc;
       const untimed = untimedNv12(video);
@@ -239,16 +249,29 @@ export class FramePresenter {
       const sample = { rate: time.rate, discontinuity: time.discontinuity, mediaTimeMs: at };
       const repeat = resumed && !jumped && last.time.mediaTimeMs === at &&
         last.frame.kind !== 'held' && this.current(last.frame);
-      const frame: RenderedFrame = repeat
+      let frame: RenderedFrame = repeat
         ? { ...last.frame, kind: 'unchanged' }
         : await this.engine.render(sample);
-      if (serial !== this.serial || source.seeking || source.currentSrc !== url) return frame;
+      const superseded = () => serial !== this.serial || source.seeking || source.currentSrc !== url;
+      if (superseded()) return frame;
+      // Installing a font can invalidate the first render after a seek.
+      // There is no next callback while paused. Reuse the same pixels and
+      // sample once, without crossing a track change or reviving a seek.
+      if (!time.rate && source.paused && this.pending && !this.current(frame) &&
+          this.engine.stats().token === frame.token) {
+        frame = await this.engine.render(sample);
+        if (superseded()) return frame;
+      }
       if (!this.current(frame)) {
         this.releaseVideo();
         return frame;
       }
       if (!this.pending) {
-        this.commit(frame, at);
+        // The watchdog exposed native video. Avoid overlaying a subtitle
+        // whose next event boundary has already passed on that video.
+        if (frame.nextChangeAtMs !== null && source.currentTime * 1000 >= frame.nextChangeAtMs)
+          this.commit({ ...frame, kind: 'empty' }, at);
+        else this.commit(frame, at);
         return frame;
       }
       try {

@@ -284,6 +284,97 @@ it('unpins immediately on failure and releases the previous opaque frame', async
   await engine.close();
 });
 
+it('retries a paused picture when its masks are invalidated during the first render', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const element = { ...source, paused: true };
+  const packet = decoded();
+  const render = vi.spyOn(engine, 'render');
+  const pending = presenter.present({ ...time, rate: 0 }, element);
+  engine.setFontScale(1.25);
+  await pending;
+  expect(render).toHaveBeenCalledTimes(2);
+  expect(render.mock.calls[0]).toEqual(render.mock.calls[1]);
+  expect(paint).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ generation: engine.stats().generation }), packet);
+  expect(packet.close).toHaveBeenCalledOnce();
+  presenter.reset();
+  await engine.close();
+});
+
+it('does not retry the paused picture with a different track', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const packet = decoded();
+  const render = vi.spyOn(engine, 'render');
+  const pending = presenter.present({ ...time, rate: 0 }, { ...source, paused: true });
+  await engine.loadTrack({ ...track, id: 'two' });
+  await pending;
+  expect(render).toHaveBeenCalledOnce();
+  expect(paint).not.toHaveBeenCalled();
+  expect(packet.close).toHaveBeenCalledOnce();
+  presenter.reset();
+  await engine.close();
+});
+
+it('keeps the first paused packet while waiting longer than the playback timeout', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const packet = decoded();
+  const render = engine.render.bind(engine);
+  vi.spyOn(engine, 'render').mockImplementationOnce(async sample => {
+    await new Promise(resolve => setTimeout(resolve, 320));
+    return render(sample);
+  });
+  const pending = presenter.present({ ...time, rate: 0 }, { ...source, paused: true });
+  await vi.advanceTimersByTimeAsync(320);
+  const frame = await pending;
+  expect(paint).toHaveBeenCalledExactlyOnceWith(frame, packet);
+  expect(packet.close).toHaveBeenCalledOnce();
+  presenter.reset();
+  await engine.close();
+});
+
+it.each([320, 520])('bounds a slow render at %i ms even with a queued callback', async delay => {
+  const { engine, paint, presenter } = await presentation();
+  const element = { ...source, paused: false, currentTime: 0.2 };
+  const render = engine.render.bind(engine);
+  vi.spyOn(engine, 'render').mockImplementationOnce(async sample => {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    return render(sample);
+  });
+  const first = decoded();
+  const pending = presenter.present(time, element);
+  const next = decoded('bt709', 250000);
+  element.currentTime = 0.25;
+  const queued = presenter.present({ ...time, mediaTimeMs: 250 }, element);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(first.close).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(first.close).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(20);
+  await Promise.all([pending, queued]);
+  expect(paint.mock.calls[0]?.[1]).toBe(delay < 500 ? first : undefined);
+  expect(paint.mock.calls.at(-1)?.[1]).toBe(next);
+  expect(next.close).toHaveBeenCalledOnce();
+  presenter.reset();
+  await engine.close();
+});
+
+it('discards expired masks when native playback has already resumed', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const element = { ...source, paused: false, currentTime: 0.2 };
+  const packet = decoded();
+  vi.spyOn(engine, 'render').mockImplementationOnce(async () => {
+    await new Promise(resolve => setTimeout(resolve, 320));
+    return { ...engine.stats(), kind: 'frame', images: [], waitingLines: 0, nextChangeAtMs: 300 };
+  });
+  const pending = presenter.present(time, element);
+  element.currentTime = 0.5;
+  await vi.advanceTimersByTimeAsync(320);
+  await pending;
+  expect(paint).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'empty' }), undefined);
+  expect(packet.close).toHaveBeenCalledOnce();
+  presenter.reset();
+  await engine.close();
+});
+
 it('exposes native playback when callbacks stop, but retains a paused frame', async () => {
   const { engine, paint, presenter } = await presentation();
   decoded();

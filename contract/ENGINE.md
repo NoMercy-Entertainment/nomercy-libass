@@ -82,7 +82,12 @@ When a video callback arrives during a render, the presenter accepts one pending
 its timestamp. A later callback replaces a still waiting picture to bound memory and latency.
 `queueStats()` reports the number queued and replaced. A seek or reset closes both active
 and waiting pictures. Queued work is discarded if the source, track or generation has changed.
-Only paused frames stay on screen indefinitely. After 250 ms without a callback, an advancing
+A paused render keeps the packet while the worker is busy. If a font invalidates that render,
+the presenter retries the same sample once, provided the track and source are still current.
+Only paused frames stay on screen indefinitely. When the clock advances and another callback
+is queued behind a slow worker, the presenter allows one extra 250 ms interval. If the
+worker is still busy after 500 ms, it releases the picture and discards masks past their
+next event boundary. After 250 ms without a callback, an advancing
 clock on a readable timestamped source triggers a fresh capture. Otherwise a stall during
 playback exposes native video. This path excludes protected sources and untimed pictures.
 If the source is seeking when the player invalidates its clock, the presenter holds the previous
