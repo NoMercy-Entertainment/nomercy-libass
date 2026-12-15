@@ -451,9 +451,11 @@ export class FramePresenter {
     if (submitted && video && packet && !snapshot?.deferred) {
       // The submitted picture may be readable before its decoder tick.
       // Account for that tick once, so a slow render cannot double-count it.
-      if (last && last.count === count && count !== undefined && at !== last.time.mediaTimeMs &&
+      // A single notification can span more than one sample. Count the
+      // observed steps first and only fill the confirmed one-tick gap.
+      if (last?.count !== undefined && count !== undefined && count >= last.count &&
           last.time.discontinuity === time.discontinuity &&
-          advanceVideoTime(video, last.time.mediaTimeMs, 1) === at) count++;
+          advanceVideoTime(video, last.time.mediaTimeMs, count - last.count + 1) === at) count++;
       return this.composite(time, packet, video, count, at);
     }
     // A deferred submission can already expose the following picture.

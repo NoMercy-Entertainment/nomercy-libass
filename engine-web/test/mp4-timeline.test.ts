@@ -506,9 +506,9 @@ it.each([0.14, 0.6])('uses the pinned WebKit RGB packet when the clock reads %s 
   presenter.reset();
 });
 
-async function playingRgb() {
-  const { presenter, renderer, video } = countedVideo(0.04);
-  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+async function playingRgb(mediaTimeMs = 40) {
+  const { presenter, renderer, video } = countedVideo(mediaTimeMs / 1000);
+  const time = { mediaTimeMs, rate: 1, discontinuity: 0 };
   await presenter.present(time, video);
   return { presenter, renderer, video, time };
 }
@@ -585,4 +585,16 @@ it('rechecks a queued RGB submission when the decoder ticks during capture', asy
   expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140 });
   presenter.reset();
   expect(closed).toHaveBeenCalled();
+});
+
+it('charges a late tick even when a submitted callback spans multiple samples', async () => {
+  const { presenter, renderer, video, time: start } = await playingRgb(0);
+  video.currentTime = 0.076;
+  video.frames++;
+  await presenter.present({ ...start, mediaTimeMs: 80, display: submission(true, 3) }, video);
+  video.currentTime = 0.081;
+  video.frames++;
+  await presenter.present({ ...start, mediaTimeMs: 80, display: submission(false, 4) }, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([0, 80, 80]);
+  presenter.reset();
 });
