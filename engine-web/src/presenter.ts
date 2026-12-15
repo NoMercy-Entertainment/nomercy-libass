@@ -14,6 +14,13 @@ function trackRgb(frame: VideoFrame): boolean {
     String(frame.colorSpace.transfer) === 'unspecified';
 }
 
+// AVFoundation can expose a perfectly readable NV12 picture with no
+// timestamp. Its callback names the frame, while totalVideoFrames can
+// include a whole batch of pictures that have not yet been displayed.
+function untimedNv12(frame: VideoFrame): boolean {
+  return frame.format === 'NV12' && frame.timestamp === 0;
+}
+
 interface Snapshot {
   deferred: boolean;
   packet: VideoFrame | undefined;
@@ -32,6 +39,7 @@ export class FramePresenter {
   private pending: VideoFrame | undefined;
   private paired: {
     source: HTMLVideoElement;
+    untimed: boolean;
     seeking?: boolean;
     frame: RenderedFrame;
     time: PresentationTime;
@@ -50,7 +58,7 @@ export class FramePresenter {
   // Only a readable picture carrying a precise timestamp can replace a
   // missed browser callback. RGB decoders need the callback's MP4 index.
   canSampleVideo(video: HTMLVideoElement): boolean {
-    return this.paired?.source === video && !this.callbackClock && !this.overlayOnly;
+    return this.paired?.source === video && !this.paired.untimed && !this.callbackClock && !this.overlayOnly;
   }
 
   queueStats(): { queued: number; replaced: number } {
@@ -174,7 +182,7 @@ export class FramePresenter {
     // Use the callback and, after seeks, the source sample table.
     this.callbackClock = !transfer && ['BGRA', 'BGRX', 'RGBA', 'RGBX'].includes(frame.format ?? '');
     const sdr = transfer && ['bt709', 'iec61966-2-1', 'smpte170m'].includes(transfer);
-    if (this.callbackClock || (sdr && Math.abs(frame.timestamp / 1000 - at) <= 250) ||
+    if (this.callbackClock || (sdr && (untimedNv12(frame) || Math.abs(frame.timestamp / 1000 - at) <= 250)) ||
         (trackRgb(frame) && Number.isFinite(frame.timestamp))) return frame;
     frame.close();
   }
@@ -205,7 +213,8 @@ export class FramePresenter {
     this.watchPlayback(250, undefined, source);
     try {
       const url = source.currentSrc;
-      let at = this.callbackClock ? indexedTime ?? time.mediaTimeMs : video.timestamp / 1000;
+      const untimed = untimedNv12(video);
+      let at = untimed ? time.mediaTimeMs : this.callbackClock ? indexedTime ?? time.mediaTimeMs : video.timestamp / 1000;
       const last = this.paired;
       const resumed = last?.time.rate === 0 && time.rate > 0;
       const jumped = last?.time.discontinuity !== time.discontinuity;
@@ -254,7 +263,7 @@ export class FramePresenter {
         const pinned = held ?? (this.callbackClock && (!time.rate || origin !== undefined) ? video : undefined);
         if (!held) last?.pinned?.close();
         const clippedSubmission = anchor && at < time.mediaTimeMs - 0.001 ? lateSubmission : undefined;
-        this.paired = { source, frame, time: sample, count: origin, pinned, clippedSubmission };
+        this.paired = { source, frame, untimed, time: sample, count: origin, pinned, clippedSubmission };
         if (!time.rate) clearTimeout(this.expiry);
       } catch {
         // VideoFrame texture upload is unavailable on some WebGL backends.

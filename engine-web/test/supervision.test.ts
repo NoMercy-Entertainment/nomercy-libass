@@ -241,6 +241,22 @@ it('uses the pinned frame PTS without predicting a lead, even on unchanged masks
   await engine.close();
 });
 
+it('uses the callback for untimed SDR NV12 pictures without using the batch decoder count', async () => {
+  const { engine, presenter, paint } = await presentation();
+  const render = vi.spyOn(engine, 'render');
+  const video = { ...source, currentTime: 5, getVideoPlaybackQuality: () => ({ totalVideoFrames: 24 }) } as HTMLVideoElement;
+  for (const mediaTimeMs of [4963.29, 5005, 5046.71]) {
+    const packet = decoded('bt709', 0, 'NV12');
+    await presenter.present({ ...time, mediaTimeMs }, video);
+    expect(paint.mock.calls.at(-1)?.[1]).toBe(packet);
+    expect(packet.close).toHaveBeenCalledOnce();
+    expect(presenter.canSampleVideo(video)).toBe(false);
+  }
+  expect(render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([4963.29, 5005, 5046.71]);
+  presenter.reset();
+  await engine.close();
+});
+
 it('closes the pinned frame on seek and suppresses a late result', async () => {
   const engine = await ready();
   const packet = decoded();
