@@ -15,6 +15,43 @@ import kotlin.test.assertTrue
  * phone mid-episode on 2026-08-31.
  */
 class ReadableBytesTest {
+    @Test
+    fun copiesTheVisibleLastRowAndLeavesItsPaddingZero() {
+        val native = byteArrayOf(1, 2, 3, 0, 4, 5, 6)
+        val pixels = copyCoverage(stride = 4, height = 2, width = 3) { dest, count ->
+            native.copyInto(dest, endIndex = count)
+        }
+        assertTrue(pixels.contentEquals(byteArrayOf(1, 2, 3, 0, 4, 5, 6, 0)))
+    }
+
+    @Test
+    fun reusesTheFullDestinationAndLimitsTheNativeRead() {
+        val pooled = ByteArray(8)
+        val pixels = copyCoverage(4, 2, 3, { size ->
+            assertEquals(8, size)
+            pooled
+        }) { dest, count ->
+            assertEquals(7, count)
+            dest.fill(1, toIndex = count)
+        }
+        assertTrue(pixels === pooled)
+        assertEquals(0, pixels.last().toInt())
+    }
+
+    @Test
+    fun rejectsAnUndersizedStrideAndAnOverflowingDestination() {
+        assertEquals(0, readableBytes(stride = 2, height = 1, width = 3))
+        assertEquals(0, readableBytes(stride = 65536, height = 65537, width = 1))
+    }
+
+    @Test
+    fun noNativeReadForAnEmptyMask() {
+        val pixels = copyCoverage(stride = 64, height = 1, width = 0) { _, _ ->
+            error("An empty mask has no readable pixels")
+        }
+        assertTrue(pixels.isEmpty())
+    }
+
 
     @Test
     fun stopsWhereLibassStopsRatherThanAtTheRectangle() {

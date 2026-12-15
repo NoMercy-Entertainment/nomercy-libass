@@ -16,13 +16,14 @@ import tv.nomercy.player.video.subtitles.AssImage
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.refTo
+import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import libass.ASS_Image
 import libass.ASS_Library
@@ -45,6 +46,7 @@ import libass.ass_set_fonts
 import libass.ass_set_frame_size
 import libass.ass_set_selective_style_override_enabled
 import libass.ass_set_storage_size
+import platform.posix.memcpy
 
 // libass on Apple, over Kotlin/Native cinterop.
 //
@@ -185,7 +187,11 @@ internal class AppleAssRenderer(
 
         while (cursor != null) {
             val image = cursor.pointed
-            val size: Int = image.stride * image.h
+            val pixels = copyCoverage(image.stride, image.h, image.w) { dest, count ->
+                image.bitmap?.let { bitmap ->
+                    dest.usePinned { pinned -> memcpy(pinned.addressOf(0), bitmap, count.toULong()) }
+                }
+            }
             images += AssImage(
                 x = image.dst_x,
                 y = image.dst_y,
@@ -193,7 +199,7 @@ internal class AppleAssRenderer(
                 height = image.h,
                 stride = image.stride,
                 colour = image.color.toInt(),
-                pixels = image.bitmap?.readBytes(size) ?: ByteArray(0),
+                pixels = pixels,
             )
             cursor = image.next
         }
