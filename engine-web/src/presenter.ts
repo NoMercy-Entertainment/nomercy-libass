@@ -1,6 +1,11 @@
 import type { PresentationTime, RenderedFrame, TrackRenderer } from './contract.js';
 import { advanceVideoTime, nextVideoSample, videoSampleTime } from './mp4-timeline.js';
 
+// A browser may submit an RGB frame before its intended display time.
+// Keep this hint out of the cross-platform rendering clock.
+type Display = Pick<VideoFrameCallbackMetadata, 'presentationTime' | 'expectedDisplayTime' | 'presentedFrames'>;
+type VideoTime = PresentationTime & { display?: Display | undefined };
+
 interface Snapshot {
   packet: VideoFrame | undefined;
   count: number | undefined;
@@ -22,6 +27,7 @@ export class FramePresenter {
     frame: RenderedFrame;
     time: PresentationTime;
     count: number | undefined;
+    clippedSubmission?: number | undefined;
     pinned: VideoFrame | undefined;
   } | undefined;
   private expiry: ReturnType<typeof setTimeout> | undefined;
@@ -161,7 +167,7 @@ export class FramePresenter {
   // inside the same rVFC. Pin the decoded frame before awaiting the worker.
   private async composite(
     time: PresentationTime, video: VideoFrame, source: HTMLVideoElement,
-    count: number | undefined, indexedTime: number | undefined,
+    count: number | undefined, indexedTime: number | undefined, lateSubmission?: number,
   ): Promise<RenderedFrame> {
     const serial = ++this.serial;
     this.pending?.close();
@@ -187,7 +193,7 @@ export class FramePresenter {
       }
       // A clipped sample may be delivered twice, first on seek and then
       // on resume, only a few milliseconds before the next video callback.
-      const sample = { ...time, mediaTimeMs: at };
+      const sample = { rate: time.rate, discontinuity: time.discontinuity, mediaTimeMs: at };
       const repeat = resumed && !jumped && last.time.mediaTimeMs === at &&
         last.frame.kind !== 'held' && this.current(last.frame);
       const frame: RenderedFrame = repeat
@@ -217,7 +223,8 @@ export class FramePresenter {
         // both clocks still name this sample. Retain one indexed picture.
         const pinned = held ?? (this.callbackClock && (!time.rate || origin !== undefined) ? video : undefined);
         if (!held) last?.pinned?.close();
-        this.paired = { source, frame, time: sample, count: origin, pinned };
+        const clippedSubmission = anchor && at < time.mediaTimeMs - 0.001 ? lateSubmission : undefined;
+        this.paired = { source, frame, time: sample, count: origin, pinned, clippedSubmission };
         if (!time.rate) clearTimeout(this.expiry);
       } catch {
         // VideoFrame texture upload is unavailable on some WebGL backends.
@@ -239,7 +246,7 @@ export class FramePresenter {
 
   // Pin the picture at notification time, even while the worker is busy.
   // One waiting frame absorbs a short overrun without building up latency.
-  present(time: PresentationTime, video?: HTMLVideoElement): Promise<RenderedFrame> {
+  present(time: VideoTime, video?: HTMLVideoElement): Promise<RenderedFrame> {
     if (video?.seeking || (this.paired && video && video.readyState < 2)) {
       return Promise.resolve({ ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null });
     }
@@ -280,7 +287,7 @@ export class FramePresenter {
     });
   }
 
-  private start(time: PresentationTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
+  private start(time: VideoTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
     const job = this.draw(time, video, snapshot);
     this.running = job;
     const finish = () => {
@@ -294,8 +301,11 @@ export class FramePresenter {
     return job;
   }
 
-  private async draw(time: PresentationTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
+  private async draw(time: VideoTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
     const last = this.paired;
+    const display = time.display;
+    const displayDue = display && display.expectedDisplayTime > 0 && display.presentationTime > 0
+      ? display.expectedDisplayTime <= display.presentationTime : undefined;
     const canCount = video && !video.mediaKeys && !this.overlayOnly && (this.callbackClock || !last);
     const counter = () => canCount ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined;
     const indexed = (value: number | undefined) => {
@@ -307,6 +317,17 @@ export class FramePresenter {
       // cannot be visible at normal speed. Rebase on the confirmed MP4 PTS.
       if (estimate === undefined || time.rate <= 0 || time.rate > 1) return estimate;
       const clock = video.currentTime * 1000;
+      // At a clipped seek the first real picture can already belong to
+      // the previous count. Require the exact adjacent MP4 timestamp and
+      // a callback submitted for immediate display before rebasing.
+      // A late first tick can also absorb a submission. In that case
+      // both the submission delta and the source index must agree.
+      const missed = display && last.clippedSubmission !== undefined && value > last.count &&
+        display.presentedFrames - last.clippedSubmission === value - last.count + 1;
+      if ((displayDue || missed) && estimate <= clock && time.mediaTimeMs > clock) {
+        const next = advanceVideoTime(video, estimate, 1);
+        if (next !== undefined && Math.abs(next - time.mediaTimeMs) <= 0.001) return next;
+      }
       if (time.mediaTimeMs > clock && estimate > time.mediaTimeMs + 0.001)
         return advanceVideoTime(video, time.mediaTimeMs, 0) ?? estimate;
       // The opposite race includes the following sample in the initial
@@ -345,7 +366,8 @@ export class FramePresenter {
       // Firefox may count the new picture a few milliseconds before it
       // becomes readable. Never pin those old pixels for a future sample.
       const clock = video.currentTime * 1000;
-      if (at === undefined && last?.seeking && time.rate <= 1 && time.mediaTimeMs > clock) {
+      if (time.rate <= 1 && time.mediaTimeMs > clock &&
+          (last?.seeking || (at !== undefined && displayDue !== undefined))) {
         // After a decoder flush Firefox can announce a picture several
         // samples ahead and immediately follow it with an earlier one.
         // Waiting for that first timestamp would block the valid callback.
@@ -354,7 +376,8 @@ export class FramePresenter {
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       }
       const delay = ((at ?? time.mediaTimeMs) - clock) / time.rate;
-      if (delay > 0 && delay < 250) {
+      const due = displayDue && at !== undefined && Math.abs(at - time.mediaTimeMs) <= 0.001;
+      if (!due && delay > 0 && delay < 250) {
         const serial = ++this.serial;
         await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
         if (serial !== this.serial || video.seeking || video.paused)
@@ -370,9 +393,16 @@ export class FramePresenter {
         updateCount(after);
       }
     }
+    // When the compositor already submitted this exact picture, pin it
+    // now. Reacquiring on a late counter tick can charge the same picture
+    // twice or replace it with a different one under the old callback.
+    const submitted = video && displayDue && time.rate > 0 && time.rate <= 1 &&
+      at !== undefined && at > video.currentTime * 1000 && Math.abs(at - time.mediaTimeMs) <= 0.001;
     let packet = video && this.capture(video, time.mediaTimeMs);
+    if (submitted && video && packet) return this.composite(time, packet, video, count, at);
     // Some browsers publish the RGB pixels one task before incrementing
     // totalVideoFrames. Check the counter again after that task finishes.
+    let lateSubmission: number | undefined;
     const liveSeek = this.callbackClock && count !== undefined && time.rate > 0 &&
       last?.time.discontinuity !== time.discontinuity;
     if (video && packet && (at !== undefined || liveSeek) && time.rate <= 1) {
@@ -386,7 +416,11 @@ export class FramePresenter {
       // A late first count belongs to the clipped seek sample only until
       // the next callback arrives. Its picture is already queued and must
       // receive the increment when it starts.
-      if (liveSeek && !this.waiting) count = counter();
+      if (liveSeek && !this.waiting) {
+        const settled = counter();
+        if (count !== undefined && settled === count + 1) lateSubmission = display?.presentedFrames;
+        count = settled;
+      }
     }
     // If playback advanced during acquisition, retry with the new counter.
     for (let i = 0; video && packet && at !== undefined && i < 2; i++) {
@@ -404,12 +438,15 @@ export class FramePresenter {
       // the readable picture can lead the media clock by at most one sample.
       if (at !== undefined && time.rate > 0 && time.rate <= 1) {
         const clock = video.currentTime * 1000;
-        if (time.mediaTimeMs < clock && at > clock) {
+        if (at > clock && (time.mediaTimeMs < clock || displayDue === false)) {
           const next = nextVideoSample(video, clock);
-          if (next !== undefined && at > next) at = next;
+          // After a slow capture another real sample can already be due.
+          // Bound only increments too early for that sample's actual PTS.
+          if (next !== undefined && at > next && (time.mediaTimeMs < clock || !display ||
+              (performance.now() - display.expectedDisplayTime) * time.rate < at - next)) at = next;
         }
       }
-      return this.composite(time, packet, video, count, at);
+      return this.composite(time, packet, video, count, at, lateSubmission);
     }
     if (video?.seeking || (last && video && video.readyState < 2))
       return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
@@ -417,8 +454,8 @@ export class FramePresenter {
     return this.presentOverlay(time);
   }
 
-  private async presentOverlay(time: PresentationTime): Promise<RenderedFrame> {
-    const { mediaTimeMs: at, rate, discontinuity } = time;
+  private async presentOverlay({ mediaTimeMs: at, rate, discontinuity }: PresentationTime): Promise<RenderedFrame> {
+    const time = { mediaTimeMs: at, rate, discontinuity };
     const step = at - (this.previous?.mediaTimeMs ?? at);
     if (!rate || this.previous?.discontinuity !== discontinuity || rate !== this.previous?.rate ||
         step <= 0 || step > 250) this.resetPrediction();

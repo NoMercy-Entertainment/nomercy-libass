@@ -212,6 +212,81 @@ it('reanchors the RGB counter after a live seek and ignores an early callback on
   presenter.reset();
 });
 
+function submission(due: boolean, presentedFrames = 1) {
+  const presentationTime = performance.now();
+  return { presentationTime, expectedDisplayTime: presentationTime + (due ? 0 : 7), presentedFrames };
+}
+
+it.each([
+  { displayDue: true, steps: 0, expected: 80 },
+  { displayDue: false, steps: 0, expected: 40 },
+  { displayDue: true, steps: 1, expected: 140 },
+  { displayDue: false, steps: 1, expected: 80 },
+])('pairs the first RGB callback after a clipped seek (due=$displayDue, ticks=$steps)',
+  async ({ displayDue, steps, expected }) => {
+    const { presenter, video, renderer } = countedVideo(0.14);
+    await presenter.present({ mediaTimeMs: 140, discontinuity: 0, rate: 1 }, video);
+    presenter.seek();
+    video.currentTime = 0.065;
+    const jump = { mediaTimeMs: 65, discontinuity: 1, rate: 1 };
+    const pending = presenter.present(jump, video);
+    video.frames++;
+    await pending;
+    video.frames += steps;
+    video.currentTime = steps ? 0.126 : 0.065;
+    await presenter.present({ ...jump, mediaTimeMs: steps ? 140 : 80, display: submission(displayDue) }, video);
+    expect(renderer.render).toHaveBeenLastCalledWith({ ...jump, mediaTimeMs: expected });
+    presenter.reset();
+  });
+
+it('does not count the first already displayed sample twice when its tick arrives late', async () => {
+  const { presenter, renderer, video } = countedVideo(0.04);
+  const start = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(start, video);
+  video.currentTime = 0.076;
+  const job = presenter.present({ ...start, mediaTimeMs: 80, display: submission(true) }, video);
+  video.frames++;
+  await job;
+  video.frames++;
+  video.currentTime = 0.136;
+  await presenter.present({ ...start, mediaTimeMs: 140, display: submission(true) }, video);
+  // Callback metadata must stay local to the presenter.
+  expect(renderer.render.mock.calls).toEqual([
+    [start], [{ ...start, mediaTimeMs: 80 }], [{ ...start, mediaTimeMs: 140 }],
+  ]);
+  presenter.reset();
+});
+
+it('rebases a late clipped counter when the next callback spans two submissions', async () => {
+  const { presenter, renderer, video } = countedVideo(0.065);
+  const jump = { mediaTimeMs: 65, rate: 1, discontinuity: 1, display: submission(true, 57) };
+  const pending = presenter.present(jump, video);
+  video.frames++;
+  await pending;
+  video.frames++;
+  video.currentTime = 0.125;
+  await presenter.present({ ...jump, mediaTimeMs: 140, display: submission(false, 59) }, video);
+  expect(renderer.render.mock.calls.map(call => call[0].mediaTimeMs)).toEqual([40, 140]);
+  presenter.reset();
+});
+
+it('limits a second tick during acquisition to the announced upcoming sample', async () => {
+  const { presenter, renderer, video } = countedVideo(0.04);
+  const start = { mediaTimeMs: 40, rate: 1, discontinuity: 1 };
+  await presenter.present(start, video);
+  vi.useFakeTimers();
+  vi.setSystemTime(1000);
+  await vi.advanceTimersByTimeAsync(1);
+  video.currentTime = 0.077;
+  video.frames++;
+  const job = presenter.present({ ...start, mediaTimeMs: 80, display: submission(false) }, video);
+  video.frames++;
+  await vi.advanceTimersByTimeAsync(10);
+  await job;
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...start, mediaTimeMs: 80 });
+  presenter.reset();
+});
+
 it('retains the first picture of a live seek until the sample counter advances', async () => {
   const { presenter, paint, video, closed } = countedVideo(0.078);
   const target = { mediaTimeMs: 78, rate: 1, discontinuity: 2 };
