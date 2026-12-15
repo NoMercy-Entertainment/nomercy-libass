@@ -68,6 +68,12 @@ GStreamer can also expose BGRX with an explicit unspecified transfer and an uned
 track timestamp. The presenter applies the MP4 edit list and allows up to two microseconds
 of truncation in this conversion. It uses the original presentation time of the sample.
 
+A progressive MP4 may have an empty edit before a single continuous video segment.
+The gap is measured on the movie clock and the composition offset on the video clock.
+When an untagged RGB decoder reports only the segment duration, callbacks and counts
+start at that segment. The presenter restores the gap for subtitle rendering. If the
+browser retains the gap, the original movie timestamps are already correct.
+
 The lookup uses the media element's resolved URL and credential mode. It starts with a
 64 KiB range, can skip media boxes, and accepts at most 4 MiB of movie metadata and one
 million samples. The request aborts after 200 ms. Protected content, media streams, missing
@@ -90,6 +96,9 @@ worker is still busy after 500 ms, it releases the picture and discards masks pa
 next event boundary. After 250 ms without a callback, an advancing
 clock on a readable timestamped source triggers a fresh capture. Otherwise a stall during
 playback exposes native video. This path excludes protected sources and untimed pictures.
+After a discontinuity the first untimed NV12 picture has a 500 ms deadline. This covers
+a clipped Safari callback followed by a delayed first full picture without combining
+the previous masks with native playback in between.
 If the source is seeking when the player invalidates its clock, the presenter holds the previous
 picture and masks together for 500 ms. If the decoder is still seeking with only metadata
 available and no media error, it grants up to 1,500 ms more for that seek. The browser may

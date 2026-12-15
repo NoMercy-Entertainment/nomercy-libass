@@ -1,5 +1,5 @@
 import type { PresentationTime, RenderedFrame, TrackRenderer } from './contract.js';
-import { advanceVideoTime, decodedTrackTime, nextVideoSample, videoSampleTime } from './mp4-timeline.js';
+import { advanceVideoTime, decodedTrackTime, nextVideoSample, subtitleOffsetMs, videoSampleTime } from './mp4-timeline.js';
 
 // A browser may submit an RGB frame before its intended display time.
 // Keep this hint out of the cross-platform rendering clock.
@@ -247,11 +247,13 @@ export class FramePresenter {
       // A clipped sample may be delivered twice, first on seek and then
       // on resume, only a few milliseconds before the next video callback.
       const sample = { rate: time.rate, discontinuity: time.discontinuity, mediaTimeMs: at };
+      const offset = this.callbackClock ? subtitleOffsetMs(source) : 0;
+      const renderTime = offset ? { ...sample, mediaTimeMs: at + offset } : sample;
       const repeat = resumed && !jumped && last.time.mediaTimeMs === at &&
         last.frame.kind !== 'held' && this.current(last.frame);
       let frame: RenderedFrame = repeat
         ? { ...last.frame, kind: 'unchanged' }
-        : await this.engine.render(sample);
+        : await this.engine.render(renderTime);
       const superseded = () => serial !== this.serial || source.seeking || source.currentSrc !== url;
       if (superseded()) return frame;
       // Installing a font can invalidate the first render after a seek.
@@ -259,7 +261,7 @@ export class FramePresenter {
       // sample once, without crossing a track change or reviving a seek.
       if (!time.rate && source.paused && this.pending && !this.current(frame) &&
           this.engine.stats().token === frame.token) {
-        frame = await this.engine.render(sample);
+        frame = await this.engine.render(renderTime);
         if (superseded()) return frame;
       }
       if (!this.current(frame)) {
@@ -269,7 +271,7 @@ export class FramePresenter {
       if (!this.pending) {
         // The watchdog exposed native video. Avoid overlaying a subtitle
         // whose next event boundary has already passed on that video.
-        if (frame.nextChangeAtMs !== null && source.currentTime * 1000 >= frame.nextChangeAtMs)
+        if (frame.nextChangeAtMs !== null && source.currentTime * 1000 + offset >= frame.nextChangeAtMs)
           this.commit({ ...frame, kind: 'empty' }, at);
         else this.commit(frame, at);
         return frame;
@@ -292,6 +294,9 @@ export class FramePresenter {
         const clippedSubmission = anchor && at < time.mediaTimeMs - 0.001 ? lateSubmission : undefined;
         this.paired = { source, frame, untimed, time: sample, count: origin, pinned, clippedSubmission };
         if (!time.rate) clearTimeout(this.expiry);
+        // Safari can leave over 250 ms between the clipped seek picture
+        // and the next callback. An untimed packet cannot be resampled.
+        else if (untimed && jumped) this.watchPlayback(500, undefined, source);
       } catch {
         // VideoFrame texture upload is unavailable on some WebGL backends.
         this.overlayOnly = true;

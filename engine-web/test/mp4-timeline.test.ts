@@ -19,7 +19,7 @@ function box(type: string, ...data: number[][]) {
   return [...words(8 + body.length), ...new TextEncoder().encode(type), ...body];
 }
 
-function clip(count = 4) {
+function clip(count = 4, list = words(0, 1, 200, 80, 65536)) {
   // Decode order 0, 2, 1, 3. The last display interval starts at 140 ms.
   const table = box('stbl',
     box('stsz', words(0, 0, count)),
@@ -29,7 +29,7 @@ function clip(count = 4) {
     box('mdhd', words(0, 0, 0, 1000, 200)),
     box('hdlr', words(0, 0, 0x76696465)),
     box('minf', table));
-  const edits = box('edts', box('elst', words(0, 1, 200, 80, 65536)));
+  const edits = box('edts', box('elst', list));
   return box('trak', video, edits);
 }
 
@@ -151,6 +151,37 @@ function untaggedVideo() {
   const presenter = new FramePresenter(renderer as unknown as TrackRenderer, paint);
   return { renderer, presenter, closed, paint };
 }
+
+// Movie clock 2 kHz, video clock 1 kHz. A leading 83 ms gap is
+// independent of the 80 ms composition offset of the reordered pictures.
+const movie = box('mvhd', words(0, 0, 0, 2000, 566));
+const gap = words(0, 2, 166, -1, 65536, 400, 80, 65536);
+
+it('reads leading empty edits in movie units and rejects splices and non-unit rates', () => {
+  const pts = (list: number[]) => presentationTimes(view([...movie, ...clip(4, list)]));
+  expect([...pts(gap)!]).toEqual([83, 123, 163, 223]);
+  expect([...pts(words(1 << 24, 2, 0, 166, -1, -1, 65536, 0, 400, 0, 80, 65536))!]).toEqual([...pts(gap)!]);
+  expect(pts(words(0, 2, 166, 0, 65536, 400, 80, 65536))).toBeUndefined();
+  expect(pts(words(0, 2, 166, -1, 65536, 400, 80, 32768))).toBeUndefined();
+  expect(presentationTimes(view(clip(4, gap)))).toBeUndefined();
+});
+
+it.each([[0.2, 0.051], [0.283, 0.134]])('aligns a leading edit on a %s second browser timeline', async (duration, clock) => {
+  const { renderer, presenter } = untaggedVideo();
+  const data = [...box('ftyp'), ...box('moov', movie, clip(4, gap))];
+  vi.stubGlobal('fetch', vi.fn(async () => partial(data)));
+  let totalVideoFrames = 0;
+  const video = Object.assign(source(), { readyState: 2, duration, currentTime: clock,
+    getVideoPlaybackQuality: () => ({ totalVideoFrames }) });
+  const start = { mediaTimeMs: clock * 1000, rate: 0, discontinuity: 0 };
+  await presenter.present(start, video);
+  totalVideoFrames++;
+  video.currentTime = clock + 0.04;
+  await presenter.present({ ...start, mediaTimeMs: video.currentTime * 1000 - 11, rate: 1 }, video);
+  expect(renderer.render).toHaveBeenNthCalledWith(1, { ...start, mediaTimeMs: 123 });
+  expect(renderer.render).toHaveBeenNthCalledWith(2, { ...start, rate: 1, mediaTimeMs: 163 });
+  presenter.reset();
+});
 
 it('recovers the next presentation time after a decoder timestamp jumps far ahead', async () => {
   const { renderer, presenter } = untaggedVideo();

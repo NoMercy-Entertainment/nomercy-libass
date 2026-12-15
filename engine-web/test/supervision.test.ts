@@ -257,6 +257,21 @@ it('uses the callback for untimed SDR NV12 pictures without using the batch deco
   await engine.close();
 });
 
+it('keeps an untimed NV12 seek pair through a delayed callback but still exposes a stalled source', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const video = { ...source, currentTime: 8.026 };
+  const packet = decoded('bt709', 0, 'NV12');
+  await presenter.present({ ...time, mediaTimeMs: 8000, discontinuity: 2 }, video);
+  video.currentTime = 8.283;
+  await vi.advanceTimersByTimeAsync(290);
+  expect(paint.mock.calls.map(args => args[1])).toEqual([packet]);
+  await vi.advanceTimersByTimeAsync(210);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(paint.mock.calls[1]?.[1]).toBeUndefined();
+  presenter.reset();
+  await engine.close();
+});
+
 it('closes the pinned frame on seek and suppresses a late result', async () => {
   const engine = await ready();
   const packet = decoded();

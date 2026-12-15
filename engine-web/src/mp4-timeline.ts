@@ -71,6 +71,8 @@ function table(stbl: DataView, scale: number, start: number): Float64Array | und
 interface Timeline {
   index: Float64Array;
   editMs: number;
+  gapMs: number;
+  segmentMs: number;
 }
 
 export function presentationTimes(moov: DataView): Float64Array | undefined {
@@ -92,16 +94,37 @@ function timeline(moov: DataView): Timeline | undefined {
     if (!scale) return;
     const edits = child(track, 'edts');
     let start = 0;
+    let gapMs = 0;
+    let segmentMs = 0;
     if (edits) {
       const list = child(edits, 'elst');
-      if (!list || list.getUint32(4) !== 1 || list.getUint8(0) > 1) return;
+      if (!list || list.getUint8(0) > 1) return;
       const wide = list.getUint8(0) === 1;
-      start = wide ? Number(list.getBigInt64(16)) : list.getInt32(12);
-      if (start < 0 || !Number.isSafeInteger(start) || list.getInt32(wide ? 24 : 16) !== 65536) return;
+      const stride = wide ? 20 : 12;
+      const count = list.getUint32(4);
+      if ((count !== 1 && count !== 2) || list.byteLength < 8 + count * stride) return;
+      const mediaTime = (pos: number) => wide ? Number(list.getBigInt64(pos + 8)) : list.getInt32(pos + 4);
+      const unitRate = (pos: number) => list.getInt32(pos + stride - 4) === 65536;
+      const pos = 8 + (count - 1) * stride;
+      if (count === 2) {
+        // Accept only an initial empty edit followed by one continuous
+        // segment. Edit lengths use mvhd units, media_time uses mdhd.
+        const movie = child(moov, 'mvhd');
+        if (mediaTime(8) !== -1 || !unitRate(8) || !movie || movie.getUint8(0) > 1) return;
+        const movieScale = movie.getUint32(movie.getUint8(0) ? 20 : 12);
+        const length = (at: number) => wide ? Number(list.getBigUint64(at)) : list.getUint32(at);
+        if (!movieScale || !Number.isSafeInteger(length(8)) || !Number.isSafeInteger(length(pos))) return;
+        gapMs = length(8) * 1000 / movieScale;
+        segmentMs = length(pos) * 1000 / movieScale;
+        if (!gapMs || !segmentMs) return;
+      }
+      start = mediaTime(pos);
+      if (start < 0 || !Number.isSafeInteger(start) || !unitRate(pos)) return;
     }
     const index = table(samples, scale, start);
     if (!index) return;
-    result = { index, editMs: start * 1000 / scale };
+    if (gapMs) for (let i = 0; i < index.length; i++) index[i] = index[i]! + gapMs;
+    result = { index, editMs: start * 1000 / scale - gapMs, gapMs, segmentMs };
   }
   return result;
 }
@@ -170,7 +193,16 @@ const cache = new WeakMap<HTMLVideoElement, {
   url: string;
   times: Promise<Timeline | undefined>;
   index?: Float64Array;
+  offsetMs?: number;
 }>();
+
+// Some RGB decoders expose a clock starting at the first picture. Keep
+// all callback and counter arithmetic on that clock. Restore the movie
+// origin only when rendering the subtitle, never on a timed packet.
+export function subtitleOffsetMs(video: HTMLVideoElement): number {
+  const entry = cache.get(video);
+  return entry && entry.url === video.currentSrc ? entry.offsetMs ?? 0 : 0;
+}
 
 // Unlike a callback timestamp, the playback clock can be inside a sample.
 export function nextVideoSample(video: HTMLVideoElement, clockMs: number): number | undefined {
@@ -211,13 +243,23 @@ async function readTimeline(video: HTMLVideoElement): Promise<Timeline | undefin
   }
   const times = await entry.times;
   if (!times || cache.get(video) !== entry) return;
-  entry.index = times.index;
+  entry.index ??= times.index;
   return times;
 }
 
 export async function videoSampleTime(video: HTMLVideoElement, ms: number, after?: number): Promise<number> {
   const times = ms < 0 ? undefined : await readTimeline(video);
-  return times ? sampleStart(times.index, ms, after) : ms;
+  if (!times) return ms;
+  const entry = cache.get(video);
+  if (!entry || entry.url !== video.currentSrc) return ms;
+  if (entry.offsetMs === undefined) {
+    // Match the declared segment duration to within one millisecond
+    // of container rounding. A retained gap must not be added twice.
+    const delta = video.duration * 1000 - times.segmentMs;
+    entry.offsetMs = Math.abs(delta) <= 1 && Math.abs(delta) < Math.abs(delta - times.gapMs) ? times.gapMs : 0;
+    if (entry.offsetMs) entry.index = times.index.map(value => value - times.gapMs);
+  }
+  return sampleStart(entry.index ?? times.index, ms, after);
 }
 
 // The GStreamer RGB decoder reports a buffer PTS on the unedited track.
