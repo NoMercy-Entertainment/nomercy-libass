@@ -167,6 +167,27 @@ jobs:
           name: libass-${{ matrix.target }}
           path: native/build/dist/*.tar.gz
 
+      # Make the tested SwiftPM candidate available independently of Android
+      # and Maven. The packaging job reuses this exact zip for a tagged release.
+      - name: Validate the Apple archive with Xcode
+        if: matrix.apple
+        run: |
+          . versions.env
+          python3 scripts/swift-package.py "$LIBASS_PAYLOAD_VERSION" --from-archive
+          cd build/dist
+          shasum -a 256 -c "NoMercyLibass-$LIBASS_PAYLOAD_VERSION.zip.sha256"
+          unzip -q "NoMercyLibass-$LIBASS_PAYLOAD_VERSION.zip" -d ../build-swift
+          cd ../build-swift/NoMercyLibass
+          swift package describe
+          xcodebuild -scheme NoMercyLibass -destination 'generic/platform=iOS Simulator' build
+          xcodebuild -scheme NoMercyLibass -destination 'generic/platform=tvOS Simulator' build
+      - uses: actions/upload-artifact@v7.0.1
+        if: matrix.apple
+        with:
+          name: swift
+          path: native/build/dist/NoMercyLibass-*.zip*
+          if-no-files-found: error
+
   checks:
     needs: build
     runs-on: ubuntu-24.04
@@ -237,13 +258,15 @@ jobs:
           pattern: libass-*
           merge-multiple: true
           path: native/build/dist
-      - name: Assemble Maven repository and Swift package on the Apple host
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: swift
+          path: native/build/dist
+      - name: Check the assembled runtime on the Apple host
         run: |
           . native/versions.env
           python3 native/scripts/stage.py --version "$LIBASS_PAYLOAD_VERSION"
-          python3 native/scripts/swift-package.py "$LIBASS_PAYLOAD_VERSION"
-          unzip -q "native/build/dist/NoMercyLibass-$LIBASS_PAYLOAD_VERSION.zip" -d build-swift
-          (cd build-swift/NoMercyLibass && xcodebuild -scheme NoMercyLibass -destination 'generic/platform=iOS Simulator' build)
+          (cd native/build/dist && shasum -a 256 -c "NoMercyLibass-$LIBASS_PAYLOAD_VERSION.zip.sha256")
           bash gradlew :engine-kmp:jvmTest
       - name: Stage Maven publications for the release mirror
         env:
@@ -252,13 +275,13 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           . native/versions.env
-          flags=()
+          asset_args=("$LIBASS_PAYLOAD_VERSION")
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             test -n "$ORG_GRADLE_PROJECT_signingInMemoryKey"
-            flags+=(--signed)
+            asset_args+=(--signed)
           fi
           bash gradlew publishAllPublicationsToStagingRepository --no-configuration-cache
-          python3 native/scripts/maven-assets.py "$LIBASS_PAYLOAD_VERSION" "${flags[@]}"
+          python3 native/scripts/maven-assets.py "${asset_args[@]}"
           (cd build && zip -qr "../native/build/dist/maven-$LIBASS_PAYLOAD_VERSION.zip" maven)
       - uses: actions/upload-artifact@v7.0.1
         with:
