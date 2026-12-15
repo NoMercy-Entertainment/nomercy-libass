@@ -91,10 +91,13 @@ meson_build fribidi -Ddefault_library=static -Dwerror=false -Ddocs=false -Dbin=f
 # no warning of ours is silenced.
 # HarfBuzz 15 turns its GPU library and command-line tools on by default; libass needs
 # neither, and the GPU library wants an Objective-C++ compiler on Apple targets.
-hb_flags=(-Dcpp_args=-DHB_NO_PRAGMA_GCC_DIAGNOSTIC_ERROR)
-# Apple supplies this flag alongside -arch and the SDK root in the cross file.
-if [[ "$TARGET" == apple-* ]]; then hb_flags=(); fi
-meson_build harfbuzz -Ddefault_library=static -Dwerror=false "${hb_flags[@]}" -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dgpu=disabled -Dsubset=disabled -Dvector=disabled -Draster=disabled -Dutilities=disabled -Dtests=disabled -Ddocs=disabled
+# Keep the array nonempty under nounset on macOS Bash 3.2. The Apple cross
+# file already supplies the C++ flag together with -arch and the SDK root.
+hb_flags=(-Ddefault_library=static -Dwerror=false)
+if [[ "$TARGET" != apple-* ]]; then
+    hb_flags+=(-Dcpp_args=-DHB_NO_PRAGMA_GCC_DIAGNOSTIC_ERROR)
+fi
+meson_build harfbuzz "${hb_flags[@]}" -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled -Dgpu=disabled -Dsubset=disabled -Dvector=disabled -Draster=disabled -Dutilities=disabled -Dtests=disabled -Ddocs=disabled
 # No system font provider, and that is deliberate rather than a concession.
 #
 # libass insists on DirectWrite, Core Text or Fontconfig unless told otherwise,
