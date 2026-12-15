@@ -43,7 +43,9 @@ pkg-config = 'pkg-config'
 # Mach-O object carries the platform it was built for and the linker refuses
 # the mix outright.
 [built-in options]
-c_args = ['-arch', '$arch', '-isysroot', '$sysroot', '$minflag']
+# A fused multiply-add can round a rotated glyph to a different pixel
+# on arm64. Match the separate operations used by the shared mask fixtures.
+c_args = ['-ffp-contract=off', '-arch', '$arch', '-isysroot', '$sysroot', '$minflag']
 c_link_args = ['-arch', '$arch', '-isysroot', '$sysroot', '$minflag']
 cpp_args = ['-DHB_NO_PRAGMA_GCC_DIAGNOSTIC_ERROR', '-arch', '$arch', '-isysroot', '$sysroot', '$minflag']
 cpp_link_args = ['-arch', '$arch', '-isysroot', '$sysroot', '$minflag']
