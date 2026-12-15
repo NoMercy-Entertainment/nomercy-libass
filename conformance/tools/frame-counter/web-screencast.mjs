@@ -80,6 +80,7 @@ let discontinuity = 0;
 let interrupted = 0;
 let playing = false;
 let decoder;
+const packetTimes = [];
 let initialPacket;
 let paintError;
 const seeks = [];
@@ -92,6 +93,7 @@ const presenter = new FramePresenter(engine, (frame, packet) => {
   }
   if (packet) {
     paired++;
+    packetTimes.push({ timestampUs: packet.timestamp, clockSeconds: video.currentTime, paintedMs: performance.now() });
     decoder ??= { format: packet.format, transfer: packet.colorSpace?.transfer,
       timestampUs: packet.timestamp, clockSeconds: video.currentTime };
   }
@@ -208,7 +210,7 @@ window.stopCapture = async () => {
   const finalQuality = video.getVideoPlaybackQuality?.();
   const droppedByBrowser = firstQuality && finalQuality
     ? finalQuality.droppedVideoFrames - firstQuality.droppedVideoFrames : null;
-  return { measurements, seeks, interrupted, initialPacket, decoder, paintError, received, queued, skipped, paired, canvas, droppedByBrowser };
+  return { measurements, seeks, interrupted, initialPacket, decoder, packetTimes, paintError, received, queued, skipped, paired, canvas, droppedByBrowser };
 };
 window.ready = true;
 </script>`;
@@ -251,6 +253,7 @@ try {
   const errors = [];
   tab.on('pageerror', err => errors.push(err.message));
   const client = sampling ? undefined : await tab.context().newCDPSession(tab);
+  const captureSeconds = [];
   let captured = 0;
   let stopped = false;
   const pending = new Set();
@@ -262,6 +265,7 @@ try {
   function save(data) {
     // Number at receipt and flush in parallel. Synchronous writes used to
     // delay the CDP acknowledgement under disk contention.
+    captureSeconds.push(performance.now() / 1000);
     const file = path.join(shots, 's' + String(captured++).padStart(5, '0') + '.png');
     track(fs.promises.writeFile(file, data));
   }
@@ -315,7 +319,7 @@ try {
   if (errors.length || !captured || !result.measurements.some(frame => frame.kind === 'frame'))
     throw Error('Capture failed ' + errors.join(', '));
   fs.writeFileSync(path.join(args.out, 'timing.json'), JSON.stringify({
-    captured, browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
+    captured, receiptSeconds: captureSeconds.map(t => t - captureSeconds[0]), browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
   }, null, 2));
   if (targets.length && (result.seeks.length !== targets.length ||
       result.seeks.some((seek, i) => !seek.completed || Math.abs(seek.position - targets[i]) >= 0.5 * rate)))

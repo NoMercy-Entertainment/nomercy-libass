@@ -34,7 +34,7 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
     subprocess.run([
         sys.executable, TOOLS / "read-offsets.py", dest / "shots/s%05d.png",
         "--crop-left", strip(LEFT_X), "--crop-right", strip(RIGHT_X),
-        "--quiet", "--pairs", pairs,
+        "--quiet", "--timing", dest / "timing.json", "--pairs", pairs,
     ], stdout=subprocess.DEVNULL, check=True)
     rows = [line.split() for line in pairs.read_text().splitlines()[1:]]
     video = {int(row[2]) for row in rows if row[2] != "-"}

@@ -8,6 +8,8 @@ Usage: read-offsets.py REC.mp4 --crop-left x,y,w,h --crop-right x,y,w,h
          [--scale S] [--offset dx,dy] [--quiet] [--pairs FILE]
 """
 import argparse
+import json
+import math
 import subprocess
 import sys
 
@@ -55,12 +57,20 @@ def main():
     ap.add_argument('--scale', type=float, default=1.0, help='recording pixels per 1280x720 pixel')
     ap.add_argument('--offset', default='0,0', help='letterbox offset dx,dy in recording pixels')
     ap.add_argument('--quiet', action='store_true', help='summary only')
+    ap.add_argument('--timing', help='Use screenshot receipt times from web-screencast timing.json')
     ap.add_argument('--pairs', help='write one line per frame to this file')
     a = ap.parse_args()
     off = [int(v) for v in a.offset.split(',')]
     left = cells(a.video, a.crop_left, a.scale, off)
     right = cells(a.video, a.crop_right, a.scale, off)
-    times = pts_times(a.video)
+    if a.timing:
+        with open(a.timing, encoding="utf-8") as timing:
+            times = json.load(timing)["receiptSeconds"]
+        if (len(times) != len(left) or len(times) != len(right) or not all(map(math.isfinite, times))
+                or times != sorted(times)):
+            raise ValueError("Invalid screenshot times or capture count")
+    else:
+        times = pts_times(a.video)
     n = min(len(left), len(right))
     rows = []
     for k in range(n):
