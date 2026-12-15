@@ -57,7 +57,16 @@ sample can arrive before an earlier one. The presenter skips that prediction. If
 counter advances while waiting and the media clock passes the callback time or a new
 callback arrives, the next callback establishes the origin. For a late RGB capture
 at normal speed the presenter caps an estimate ahead of the clock at the next indexed
-sample. At higher speeds it uses the sample index directly.
+sample unless the decoder has already overtaken a queued notification. At higher speeds
+it uses the sample index directly. A readable submitted picture can precede its counter
+tick. The presenter charges that tick only once at a confirmed adjacent sample.
+
+WebKit can deliver SDR NV12 pictures with a zero timestamp. In this case the presenter
+uses the video callback and resolves clipped seek positions through the MP4 sample table.
+A decoder count can advance in batches and does not identify these pictures.
+GStreamer can also expose BGRX with an explicit unspecified transfer and an unedited
+track timestamp. The presenter applies the MP4 edit list and allows up to two microseconds
+of truncation in this conversion. It uses the original presentation time of the sample.
 
 The lookup uses the media element's resolved URL and credential mode. It starts with a
 64 KiB range, can skip media boxes, and accepts at most 4 MiB of movie metadata and one
@@ -73,7 +82,9 @@ When a video callback arrives during a render, the presenter accepts one pending
 its timestamp. A later callback replaces a still waiting picture to bound memory and latency.
 `queueStats()` reports the number queued and replaced. A seek or reset closes both active
 and waiting pictures. Queued work is discarded if the source, track or generation has changed.
-Only paused frames stay on screen indefinitely. A 250 ms stall during playback exposes the native video.
+Only paused frames stay on screen indefinitely. After 250 ms without a callback, an advancing
+clock on a readable timestamped source triggers a fresh capture. Otherwise a stall during
+playback exposes native video. This path excludes protected sources and untimed pictures.
 If the source is seeking when the player invalidates its clock, the presenter holds the previous
 picture and masks together for 500 ms. If the decoder is still seeking with only metadata
 available and no media error, it grants up to 1,500 ms more for that seek. The browser may

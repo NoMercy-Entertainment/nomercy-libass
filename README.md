@@ -65,6 +65,8 @@ A channel error above one fails the check. For a different libass build, set `LI
 - `cd engine-web && npm pack` creates the npm archive. Keep every file under `dist/worker` together when serving the worker.
 - `./gradlew publishAllPublicationsToStagingRepository` writes Maven artifacts to `build/maven` locally. Run this on macOS to include the Apple engine targets.
 - `python3 native/scripts/swift-package.py 0.17.5-3` validates the merged XCFramework and creates the SwiftPM zip and its checksum.
+  With just the Apple build available, put `libass-0.17.5-3-apple.tar.gz` in `native/build/dist` and add `--from-archive`. This leaves the staged runtime untouched.
+  The Apple CI job checks both simulator builds and uploads the verified zip and checksum as the `swift` artifact.
 - The tag workflow is configured to attach archives to a GitHub release after the build and comparison jobs. It stages signed Maven files for the NoMercy mirror and uses npm trusted publishing with the `next` dist-tag on a pushed version tag. Signing keys, mirror registration, npm trust and a release rehearsal still need verification.
 
 Use `python3 contract/debt.py --workspace` with sibling checkouts of both players and both apps.

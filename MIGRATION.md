@@ -1,6 +1,6 @@
 # Migration status
 
-Local work on `feat/unified-libass` as of 14 December 2026. This is a development candidate.
+Integration on `fix/issue-11-web-timing` as of 15 December 2026. This is a development candidate.
 No remote release, package publication, repository archival or production deployment has taken place.
 
 ## What moved
@@ -309,6 +309,44 @@ node conformance/tools/frame-counter/check-player-seeks.mjs build/counter/short-
   --browser firefox --clip 1080g24-no-b.mp4 --ass 1080.ass
 ```
 
+### December 15 timing retest
+
+The historical results above describe earlier revisions. Use the same input, target sequence
+and viewport on both sides of a comparison. The following Windows tests use generated
+24000/1001 fps clips. We have no same-file verdict for the 1080p copy of item 17473.
+
+| Test | Equal counters | Completed jumps |
+| --- | ---: | ---: |
+| Firefox 159.0, 1080p viewport, plain playback for 20 s | 262/262 | n/a |
+| Firefox, same video, minimum 80 ms render latency | 286/286 | n/a |
+| Firefox, 1080p long GOP, 10 and 24 jumps | 274/274 | **18/34** |
+| Firefox, separate 24-frame GOP without B-frames | 266/266 | 34/34 |
+| Chrome 158, 1080p long GOP | 208/208 | 10/10 |
+| WebKit 27.2, macOS 26.5.2 arm64, 720p playback | 189/189 | n/a |
+| WebKit, same Mac and clip, live seeks | 191/191 | 10/10 |
+
+The Firefox results above use `60eb687`. The two series use a 500 ms interval.
+The long-GOP run still fails seek completion. The same symptom occurred with a bare video element.
+Under forced render latency, 249 waiting notifications were superseded. The equality counts
+describe visible pictures only. The Mac used `8944636` and the checksum-pinned bootstrap
+worker. WebKit reported 52 and 41 dropped frames respectively. No presenter notification
+was superseded in these runs. [WebKit CI and screenshots](https://github.com/NoMercy-Entertainment/nomercy-libass/actions/runs/49480721309)
+cover Playwright WebKit. The Safari app remains a separate check.
+
+For the generated WebKit test run `python3 "$tool/check-web.py" build/counter/webkit --browser webkit`.
+For the 1080p capture add `--viewport 1920x1080` to the recorder and `--scale 1.5` to the
+counter reader when the strips occupy the same relative positions as the 720p fixture.
+Use `--timing "$dest/timing.json"` on the reader for measured screenshot receipt times.
+These are wall times since the first received screenshot. They do not measure display latency.
+Add `--render-delay-ms 80` only for a separate slow-render test. Record plain playback
+first, then repeat with each target list. Leave enough time for the final jump.
+
+```sh
+# Six seconds for the first sequence and fourteen for the second
+jumps10=8,25,11,45,19,7,30,20,45,12
+jumps24=$jumps10,15,20,8,2,11,4,9,7,3,10,5,12,18,23
+```
+
 ### Delayed font check
 
 After building the web engine with the staged worker, run the following in `engine-web`
@@ -336,8 +374,8 @@ python3 "$tool/check-clearkey.py" --browser firefox --packager packager --output
 
 ## Reproduce the local integration
 
-For the Firefox and font follow-up, check out `fix/issue-11-web-timing` in the engine, both
-players and the web app. Use `feat/unified-libass` in the KMP app. Source revisions before the migration were
+For the timing and device retest, check out `fix/issue-11-web-timing` in the engine, both
+players and both apps. The exact revisions are in [issue 11](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11). Source revisions before the migration were
 `78ad5d3` (libass), `8b9c8c5` (web player), `f76c0d4` (KMP player), `59c7862` (web app)
 and `1e027e9` (KMP app, based on `feat/sdui-kit`). The web app had no corresponding SDUI branch.
 Keep web app changes isolated until the coordinated integration window.
@@ -365,7 +403,7 @@ Keep web app changes isolated until the coordinated integration window.
 tracks access, the original test title and commercial DRM checks. The local browser tests
 used generated media. The candidate has not been published.
 
-- Build the Apple candidate with Xcode. Verify static linking, macOS JNA, Kotlin native API dumps and SwiftPM integration. Rehearse all build jobs in CI.
+- Verify static linking in the consuming app, macOS JNA, Kotlin native API dumps and playback on iOS and tvOS. The [SwiftPM package builds](https://github.com/NoMercy-Entertainment/nomercy-libass/actions/runs/49479677286/job/152319840594) passed for both generic simulator destinations.
 - Complete the contract differences listed in [ENGINE.md](contract/ENGINE.md). Test low-memory devices, delayed fonts, colour handling, GPU recovery, timing and long playback.
 - Verify identical title playback at identical sizes on web, Cast, Android phone, Android TV, Windows, Linux, macOS, iOS and Apple TV. Include actual hardware and video timing measurements.
 - Reduce duplicate blocks, run remaining quality checks and inventory compatibility aliases before retiring repositories.
