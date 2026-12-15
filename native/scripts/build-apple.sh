@@ -13,6 +13,11 @@
 # them, which is why it is its own script rather than another cross file.
 set -euo pipefail
 
+if [[ $# -ne 0 && ( $# -ne 1 || "$1" != --macos-arm64-only ) ]]; then
+    echo "usage: build-apple.sh [--macos-arm64-only]" >&2
+    exit 2
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/build/prefix/apple"
 mkdir -p "$OUT/lib"
@@ -67,6 +72,9 @@ INI
 }
 
 slice macos-arm64      macosx            arm64  -mmacosx-version-min=11.0 aarch64
+# The diagnostic job runs the same macOS binary and mask assertions
+# before the other six slices and the full release matrix are ready.
+if [[ "${1:-}" == --macos-arm64-only ]]; then exit 0; fi
 slice macos-x64        macosx            x86_64 -mmacosx-version-min=11.0 x86-64
 slice ios-arm64        iphoneos          arm64  -mios-version-min=15.0
 slice ios-sim-arm64    iphonesimulator   arm64  -mios-simulator-version-min=15.0

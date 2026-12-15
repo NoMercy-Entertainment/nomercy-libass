@@ -1,0 +1,44 @@
+name: Apple subtitle masks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, fix/issue-11-web-timing]
+    paths:
+      - '.github/workflows/apple-masks.yml'
+      - 'native/scripts/build-apple.sh'
+      - 'native/scripts/build-target.sh'
+      - 'native/versions.env'
+      - 'engine-kmp/src/maskTest/**'
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64:
+    runs-on: [self-hosted, macOS, ARM64, mac-mini]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build the native macOS renderer
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          bash native/scripts/fetch.sh
+          bash native/scripts/build-apple.sh --macos-arm64-only
+          mkdir -p native/build/runtime
+          cp -R native/build/prefix/apple/lib/desktop native/build/runtime/
+      - name: Verify the shared rendering hashes
+        run: bash gradlew :engine-kmp:jvmTest --tests 'tv.nomercy.libass.MaskTest' --info
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: macos-mask-hashes
+          path: engine-kmp/build/conformance/*.txt
+          if-no-files-found: error
+          retention-days: 7
