@@ -1,0 +1,75 @@
+# Episode frame counter
+
+These tools use the renderer inputs supplied for issue #11. Unpack the trusted
+bundle outside the source tree. Keep the tracks, fonts, video and recordings
+private. Use a new directory for each run. Python 3, FFmpeg and ffprobe are
+required for the reference video. Install numpy and fonttools in your Python
+environment.
+
+## Silent reference video
+
+Run from the repository root. The optional duration limits the video. Omit
+it for all 34,080 frames.
+
+```sh
+python conformance/tools/frame-counter/ep-pattern.py INPUTS OUT --seconds 240
+```
+
+This reads only `frames.csv`, `unstamped-full.ass` and `fonts-free/`. The
+generated `fixture.mp4` uses a 1920×1080 test pattern, H.264 and no audio.
+The clock starts at zero. The generator verifies each relative timestamp
+against the 24000/1001 cadence and refuses a different timeline. Use
+`fixture.ass` with `fonts/` or play the same file with `unstamped.ass` to
+remove the counter. Both tracks retain the ASS sizes. Font substitution
+can change glyph widths. The original source recipe without `--pattern`
+uses real media, audio and fonts.
+
+Run a reference proof with a fresh output directory (Bash, 4 seconds):
+
+```sh
+bash conformance/tools/frame-counter/ep-recipe.sh --pattern INPUTS PROOF 4
+```
+
+The proof checks the clean video stamp, the subtitle stamp, two deliberate
+one-frame offsets and luma outside the stamp boxes. Right minus left is the
+signed offset. A negative value means late. The first stamp in the delayed
+case stays at zero. Its raw difference remains visible in the report.
+
+## Renderer replay on Android
+
+Use an authorized test device and the Android device test APK built from
+the revision being measured. The test package is separate from the player.
+The replay uses the original full tracks and the original `fonts-used/`
+manifest to match the TV inputs. It needs Python 3 and adb.
+
+```sh
+./gradlew :engine-kmp:assembleAndroidDeviceTest
+adb -s SERIAL install -t -r engine-kmp/build/outputs/apk/androidTest/engine-kmp-androidTest.apk
+python conformance/tools/frame-counter/ep-profile.py INPUTS RESULTS --serial SERIAL
+```
+
+Run each revision twice in A/B then B/A order on the same device. Keep
+the Git revisions alongside the results. The script stages inputs under
+a unique private test directory, removes them after the run and saves
+`sha256.json`, `unstamped.csv` and `counter.csv`. The output contains
+hashes and numbers only. The windows are 52–95.2, 118.4–121.27 and
+200–235 seconds on the zero-based clock. The last window covers both
+the seek target and the reported trace positions.
+
+Each row records the media time, image count, change flag, native render
+including image transfer, and composition time. Durations are nanoseconds.
+Unchanged frames skip composition. A pixel hash is sampled on every 24th
+row if redrawn. In the counter pass the test reads all 16 squares on every
+frame, retains the last stamp on an unchanged frame and fails on a wrong or
+unreadable stamp. The unstamped pass uses -1 as the missing stamp.
+
+This is unpaced renderer work. It excludes video decode, surface upload,
+scheduling, playback and physical display. To measure visible timing, record
+both stamps during playback. For a full-frame 1920×1080 recording use
+
+```sh
+python conformance/tools/frame-counter/read-offsets.py RECORDING --crop-left 20,130,512,32 --crop-right 748,130,512,32 --scale 1.5 --quiet --pairs pairs.txt
+```
+
+Use scale 1 for 1280×720. Adjust `--offset` for letterboxing. Keep the
+first video PTS, app, player and engine revisions with the capture.
