@@ -19,12 +19,6 @@ import kotlin.concurrent.withLock
 
 // libass on the JVM, over JNA.
 //
-// The renderer is built lazily and thrown away when a font arrives after it,
-// exactly as on Android and for the same reason: libass builds its font provider
-// when the renderer is initialised, so a font added afterwards is one it has
-// already decided not to use. The failure is a cue in a fallback face with
-// nothing reported.
-//
 // Every native call is serialized. libass contexts are not thread-safe, and a
 // render racing an add is a native crash whose Kotlin stack names neither.
 // The cache budget is a PARAMETER, not a constant, because the two platforms
@@ -66,13 +60,16 @@ internal class NativeAssRenderer(
     private var hostStorage: Boolean = false
     private var fontScale: Double = 1.0
     private val fallback = FallbackFamily()
+    private var fontsDirty = false
     private var released: Boolean = false
 
     override fun addFont(name: String, data: ByteArray): Unit = lock.withLock {
         if (released) return
         lib.ass_add_font(library, name, data, data.size)
         fallback.add(name)
-        disposeRenderer()
+        fontsDirty = true
+        lastStill = null
+        imageReader.clear()
     }
 
     // Drops every font the library holds. A queue advancing to a title with its
@@ -81,9 +78,11 @@ internal class NativeAssRenderer(
     // one the disc carried.
     override fun clearFonts(): Unit = lock.withLock {
         if (released) return
+        // ass_clear_fonts requires every track and renderer to be released first.
+        disposeRenderer()
+        fontsDirty = false
         lib.ass_clear_fonts(library)
         fallback.clear()
-        disposeRenderer()
     }
 
     // Read off the content it was last handed, which it already keeps. An empty
@@ -107,6 +106,7 @@ internal class NativeAssRenderer(
             return
         }
         fallback.select(header)
+        fontsDirty = renderer != null
         trackBytes = content
         // Primed from the script, because one title ships tracks authored in
         // different spaces — No Game No Life's alternative track is 1280x720
@@ -190,6 +190,7 @@ internal class NativeAssRenderer(
         }
         try {
             if (released) return null
+            val fontsChanged = fontsDirty
             val target: Pointer = activeRenderer() ?: return null
             val loaded: Pointer = activeTrack() ?: return null
 
@@ -203,7 +204,7 @@ internal class NativeAssRenderer(
             val head: Pointer? = lib.ass_render_frame(target, loaded, timeMillis, changed)
             val frame = AssFrame(
                 images = imageReader.read(head),
-                changed = afterDirect || changed[0] != 0,
+                changed = afterDirect || fontsChanged || changed[0] != 0,
             )
             if (spans != null && spans.sameStill(timeMillis, timeMillis)) {
                 lastTime = timeMillis
@@ -226,7 +227,7 @@ internal class NativeAssRenderer(
             return false
         }
         try {
-            val same = id === directOwner
+            val same = !fontsDirty && id === directOwner
             if (same && staticSpans?.sameStill(lastTime, ms) == true) return true
             directOwner = null
             lastStill = null
@@ -258,27 +259,27 @@ internal class NativeAssRenderer(
         lib.ass_set_frame_size(target, width, height)
     }
 
-    // The renderer is rebuilt when a font arrives, so the scale is kept here and
-    // applied to every new one rather than set once on the first.
     private fun applyFontScale(target: Pointer) {
         lib.ass_set_selective_style_override_enabled(target, OVERRIDE_SELECTIVE_FONT_SCALE)
         lib.ass_set_font_scale(target, fontScale)
     }
 
+    // Refresh the selector once for all fonts that arrived between pictures.
+    // ass_set_fonts clears the glyph and bitmap caches while keeping the parsed
+    // track, its embedded fonts, the geometry and the viewer's scale intact.
+    private fun refreshFonts(target: Pointer) {
+        lib.ass_set_fonts(target, FallbackFont.path, fallback.family("sans-serif"), FONT_PROVIDER_NONE, null, 1)
+        fontsDirty = false
+    }
+
     private fun activeRenderer(): Pointer? {
-        renderer?.let { return it }
+        renderer?.let {
+            if (fontsDirty) refreshFonts(it)
+            return it
+        }
 
         val created: Pointer = lib.ass_renderer_init(library) ?: return null
-        // Not optional. Without a font provider libass renders nothing, and
-        // every other call still succeeds.
-        // The carried face as the fallback, and the system provider on top of it.
-        //
-        // A machine whose provider answers nothing renders every cue as no
-        // glyphs at all, silently. Passing a path here is what makes the
-        // difference: with it, all three render gates draw; without it they
-        // fail with "failed to find any fallback with glyph 0x0" on a box
-        // where fontconfig resolves the same family perfectly at the shell.
-        lib.ass_set_fonts(created, FallbackFont.path, fallback.family("sans-serif"), FONT_PROVIDER_NONE, null, 1)
+        refreshFonts(created)
 
         // Before anything is drawn. libass defaults to 128MB of bitmap cache,
         // which is a number chosen for a desktop with headroom to spare — and
@@ -293,7 +294,7 @@ internal class NativeAssRenderer(
         return created
     }
 
-    // The parsed track, parsing it if a font arrival threw the last parse away.
+    // The parsed track belongs to the library. Clearing fonts releases the track.
     //
     // A refusal drops the content as well, so hasTrack() says false and the
     // layer blanks instead of freezing the last cue.
@@ -323,9 +324,6 @@ internal class NativeAssRenderer(
     }
 
     private fun disposeRenderer() {
-        // A track belongs to the renderer that drew it, so it goes first;
-        // keeping one across a rebuild is a pointer into a context that no
-        // longer exists.
         disposeTrack()
         renderer?.let { lib.ass_renderer_done(it) }
         renderer = null

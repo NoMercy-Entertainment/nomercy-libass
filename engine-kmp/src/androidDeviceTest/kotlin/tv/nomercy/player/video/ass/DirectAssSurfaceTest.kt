@@ -12,6 +12,42 @@ import kotlin.test.assertFalse
 
 class DirectAssSurfaceTest {
     @Test
+    fun aLateFaceInvalidatesThePausedStaticSurface() {
+        assumeTrue(DirectAssSurface.available)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val renderer = assertNotNull(AssRenderers.create(AssPlatformContext(context)))
+        try {
+            val width = 640
+            val height = 360
+            renderer.frameSize(width, height)
+            renderer.storageSize(width, height)
+            val track = skeletonAss("DejaVu Serif").replace("Hello", """{\clip(0,0,1920,1080)}Hello""")
+            assertTrue(assertNotNull(StaticAssSpans.index(track.encodeToByteArray())).sameStill(2000L, 2000L))
+            renderer.loadTrack(track)
+            val surface = DirectAssSurface(width, height)
+            val actual = IntArray(width * height)
+            fun picture(): IntArray {
+                assertTrue(surface.prepare(renderer, 2000L))
+                surface.upload { y, count, buffer ->
+                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(actual, y * width, count * width)
+                }
+                assertTrue(actual.any { it != 0 })
+                return actual.copyOf()
+            }
+            val fallback = picture()
+            val face = assertNotNull(javaClass.getResourceAsStream("/tv/nomercy/player/video/ass/TestFaceSerif.ttf"))
+            renderer.addFont("DejaVu Serif", face.use { it.readBytes() })
+            val authored = picture()
+            assertFalse(fallback.contentEquals(authored), "Paused cue kept its fallback pixels")
+            assertTrue(authored.contentEquals(picture()))
+            renderer.clearFonts()
+            assertTrue(fallback.contentEquals(picture()))
+        } finally {
+            renderer.release()
+        }
+    }
+
+    @Test
     fun exactColoursOverlapsSeeksAndClear() {
         assumeTrue(DirectAssSurface.available)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
