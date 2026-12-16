@@ -63,8 +63,48 @@ internal class NativeAssRenderer(
     private var fontsDirty = false
     private var released: Boolean = false
 
-    override fun addFont(name: String, data: ByteArray): Unit = lock.withLock {
-        if (released) return
+    // A loader waiting on the native image list cannot fetch the next
+    // font. Conversely a GL draw which loses tryLock to addFont can go
+    // blank. Hand off a bounded set to the next direct draw instead.
+    // Never wait on the native lock while holding this monitor.
+    private val arrivals = mutableListOf<Pair<String, ByteArray>>()
+    private var directDelivery = false
+
+    override fun addFont(name: String, data: ByteArray) {
+        synchronized(arrivals) {
+            if (directDelivery && arrivals.size < MAX_ARRIVALS &&
+                data.size <= MAX_ARRIVAL_BYTES - arrivals.sumOf { it.second.size }
+            ) {
+                arrivals.add(name to data.copyOf())
+                return
+            }
+        }
+        // Large fonts and full batches retain the synchronous path and
+        // registration order without increasing the queue's memory limit.
+        lock.withLock {
+            if (released) return
+            receiveFonts(direct = false)
+            registerFont(name, data)
+        }
+    }
+
+    // Only the native lock owner may drain pending fonts. Detach first so
+    // font I/O can continue while libass consumes the previous batch.
+    private fun receiveFonts(direct: Boolean) {
+        val batch = synchronized(arrivals) {
+            directDelivery = direct
+            if (arrivals.isEmpty()) return
+            arrivals.toList().also { arrivals.clear() }
+        }
+        for ((name, data) in batch) registerFont(name, data)
+    }
+
+    private fun discardArrivals() = synchronized(arrivals) {
+        directDelivery = false
+        arrivals.clear()
+    }
+
+    private fun registerFont(name: String, data: ByteArray) {
         lib.ass_add_font(library, name, data, data.size)
         fallback.add(name)
         fontsDirty = true
@@ -78,6 +118,7 @@ internal class NativeAssRenderer(
     // one the disc carried.
     override fun clearFonts(): Unit = lock.withLock {
         if (released) return
+        discardArrivals()
         // ass_clear_fonts requires every track and renderer to be released first.
         disposeRenderer()
         fontsDirty = false
@@ -96,6 +137,7 @@ internal class NativeAssRenderer(
     // Keeps [content] itself, not a copy: the caller hands it over.
     override fun loadTrackBytes(content: ByteArray): Unit = lock.withLock {
         if (released) return
+        receiveFonts(direct = false)
         // Only the header is decoded; the guard and the PlayRes keys live there.
         val header: String = content.assHeader()
         // Structural gate before ass_read_memory — see AssContentGuard.
@@ -190,6 +232,7 @@ internal class NativeAssRenderer(
         }
         try {
             if (released) return null
+            receiveFonts(direct = false)
             val fontsChanged = fontsDirty
             val target: Pointer = activeRenderer() ?: return null
             val loaded: Pointer = activeTrack() ?: return null
@@ -227,6 +270,7 @@ internal class NativeAssRenderer(
             return false
         }
         try {
+            if (!released) receiveFonts(direct = true)
             val same = !fontsDirty && id === directOwner
             if (same && staticSpans?.sameStill(lastTime, ms) == true) return true
             directOwner = null
@@ -332,6 +376,7 @@ internal class NativeAssRenderer(
     override fun release(): Unit = lock.withLock {
         if (released) return
         released = true
+        discardArrivals()
         disposeRenderer()
         staticSpans = null
         trackBytes = null
@@ -339,6 +384,9 @@ internal class NativeAssRenderer(
     }
 
     private companion object {
+        const val MAX_ARRIVALS = 8
+        const val MAX_ARRIVAL_BYTES = 2 * 1024 * 1024
+
         // Every ASS header ends well inside this; [Events] on the densest track
         // here is line 40.
         const val HEADER_LINES = 200

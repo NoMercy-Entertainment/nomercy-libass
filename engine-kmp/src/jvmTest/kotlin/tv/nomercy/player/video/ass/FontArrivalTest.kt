@@ -2,6 +2,8 @@ package tv.nomercy.player.video.ass
 
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.test.runTest
 import tv.nomercy.libass.LibassEngine
 import tv.nomercy.libass.TrackInput
@@ -14,6 +16,13 @@ import kotlin.test.assertTrue
 class FontArrivalTest {
     private class Calls(private val lib: LibAss) : LibAss by lib {
         val history = mutableListOf<String>()
+        val fonts = mutableListOf<String>()
+        var captureOnly = false
+
+        override fun ass_add_font(library: Pointer, name: String, data: ByteArray, dataSize: Int) {
+            fonts.add(name)
+            if (!captureOnly) lib.ass_add_font(library, name, data, dataSize)
+        }
 
         override fun ass_read_memory(library: Pointer, buf: ByteArray, bufSize: Int, codepage: String?): Pointer? {
             history += "parse"
@@ -75,6 +84,76 @@ class FontArrivalTest {
         } finally {
             engine.close()
         }
+    }
+
+    @Test
+    fun aFontCanArriveDuringDirectCompositionAndRepaintsTheSameTime() {
+        val lib = binding() ?: return
+        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val worker = Executors.newSingleThreadExecutor()
+        val id = Any()
+        try {
+            native.frameSize(640, 360)
+            native.loadTrack(skeletonAss("DejaVu Serif"))
+            val serif = face("Serif")
+            val sans = face("Sans")
+            var pictures = 0
+            assertTrue(native.drawDirect(id, 2000) {
+                pictures++
+                // Another worker must be able to finish the fetch and move on
+                // while this frame still owns the native image list.
+                worker.submit {
+                    native.addFont("DejaVu Sans", sans)
+                    native.addFont("DejaVu Serif", serif)
+                }.get(3, TimeUnit.SECONDS)
+                // addFont has always consumed its input before returning.
+                serif.fill(0)
+                sans.fill(0)
+            })
+            assertTrue(native.drawDirect(id, 2000) { pictures++ })
+            assertEquals(2, pictures)
+            val actual = assertNotNull(native.render(2000)).images.map { it.pixels.contentHashCode() }
+            assertTrue(actual.isNotEmpty())
+            assertEquals(1, lib.history.count { it == "parse" })
+            native.clearFonts()
+            native.addFont("DejaVu Sans", face("Sans"))
+            native.addFont("DejaVu Serif", face("Serif"))
+            assertEquals(actual, assertNotNull(native.render(2000)).images.map { it.pixels.contentHashCode() })
+        } finally {
+            worker.shutdownNow()
+            native.release()
+            assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun directFontHandoffIsBoundedOrderedAndDiscardedOnClearAndRelease() {
+        val lib = binding() ?: return
+        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val id = Any()
+        try {
+            native.frameSize(640, 360)
+            native.loadTrack(skeletonAss())
+            assertTrue(native.drawDirect(id, 2000) {})
+            lib.captureOnly = true
+            val serif = byteArrayOf(1)
+            repeat(8) { native.addFont("first$it", serif) }
+            assertTrue(lib.fonts.isEmpty())
+            native.addFont("ninth", serif)
+            assertEquals(List(8) { "first$it" } + "ninth", lib.fonts)
+            assertTrue(native.drawDirect(id, 2000) {})
+            native.addFont("pending", serif)
+            native.addFont("large", serif.copyOf(2 * 1024 * 1024 + 1))
+            assertEquals(listOf("pending", "large"), lib.fonts.takeLast(2))
+            assertTrue(native.drawDirect(id, 2000) {})
+            native.addFont("cleared", serif)
+            native.clearFonts()
+            assertTrue(native.drawDirect(id, 2000) {})
+            native.addFont("released", serif)
+        } finally {
+            native.release()
+        }
+        assertEquals(11, lib.fonts.size)
     }
 
     @Test
