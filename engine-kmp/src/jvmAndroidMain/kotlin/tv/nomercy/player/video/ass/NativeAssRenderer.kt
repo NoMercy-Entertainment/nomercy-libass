@@ -54,6 +54,9 @@ internal class NativeAssRenderer(
     // Bytes, not a String: a 72 MB script is 144 MB as UTF-16, and this copy is
     // kept for the whole time the track is loaded.
     private var trackBytes: ByteArray? = null
+    private var staticSpans: StaticAssSpans? = null
+    private var lastTime = 0L
+    private var lastStill: AssFrame? = null
     private var width: Int = 0
     private var height: Int = 0
     // Zero until a host or a track says otherwise, and zero means "the frame",
@@ -98,6 +101,7 @@ internal class NativeAssRenderer(
         val header: String = content.assHeader()
         // Structural gate before ass_read_memory — see AssContentGuard.
         if (!looksLikeAssScript(header)) {
+            staticSpans = null
             trackBytes = null
             disposeTrack()
             return
@@ -123,6 +127,7 @@ internal class NativeAssRenderer(
         // with nothing to draw, so the layer read the null from render() as
         // "nothing changed" and kept the previous track's last cue on screen,
         // re-trying the parse on every frame. A refusal is a track of none.
+        staticSpans = StaticAssSpans.index(content)
         if (activeTrack() == null) return
         renderer?.let { applySize(it) }
     }
@@ -135,6 +140,7 @@ internal class NativeAssRenderer(
         if (released) return
         // A host that knows the decoded size outranks the script, and keeps
         // outranking it: the next track must not quietly take the answer back.
+        lastStill = null
         hostStorage = width > 0 && height > 0
         storageWidth = width.coerceAtLeast(0)
         storageHeight = height.coerceAtLeast(0)
@@ -151,12 +157,14 @@ internal class NativeAssRenderer(
 
     override fun fontScale(scale: Double): Unit = lock.withLock {
         if (released) return
+        lastStill = null
         fontScale = scale
         renderer?.let { applyFontScale(it) }
     }
 
     override fun frameSize(width: Int, height: Int): Unit = lock.withLock {
         if (released) return
+        lastStill = null
         this.width = width.coerceAtLeast(1)
         this.height = height.coerceAtLeast(1)
         renderer?.let { applySize(it) }
@@ -182,12 +190,21 @@ internal class NativeAssRenderer(
             val target: Pointer = activeRenderer() ?: return null
             val loaded: Pointer = activeTrack() ?: return null
 
+            val spans = staticSpans
+            val previous = lastStill
+            if (previous != null && spans?.sameStill(lastTime, timeMillis) == true) return previous
+            lastStill = null
             val changed = IntArray(1)
             val head: Pointer? = lib.ass_render_frame(target, loaded, timeMillis, changed)
-            return AssFrame(
+            val frame = AssFrame(
                 images = imageReader.read(head),
                 changed = changed[0] != 0,
             )
+            if (spans != null && spans.sameStill(timeMillis, timeMillis)) {
+                lastTime = timeMillis
+                lastStill = frame.copy(changed = false)
+            }
+            return frame
         } finally {
             lock.unlock()
         }
@@ -251,6 +268,7 @@ internal class NativeAssRenderer(
             lib.ass_read_memory(library, content, content.size, null)
         }.getOrNull()
         if (loaded == null) {
+            staticSpans = null
             trackBytes = null
             return null
         }
@@ -259,6 +277,7 @@ internal class NativeAssRenderer(
     }
 
     private fun disposeTrack() {
+        lastStill = null
         track?.let { lib.ass_free_track(it) }
         track = null
     }
@@ -276,6 +295,7 @@ internal class NativeAssRenderer(
         if (released) return
         released = true
         disposeRenderer()
+        staticSpans = null
         trackBytes = null
         lib.ass_library_done(library)
     }

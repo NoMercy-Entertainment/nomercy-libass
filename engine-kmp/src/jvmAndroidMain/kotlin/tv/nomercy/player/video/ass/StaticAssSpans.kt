@@ -1,0 +1,100 @@
+// -----------------------------------------------------------------------------
+//  Copyright (c) NoMercy Entertainment
+//
+//  Licensed under the Apache License, Version 2.0. See LICENSE for details.
+//
+//  SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
+package tv.nomercy.player.video.ass
+
+import java.util.TreeMap
+
+// A static vector clip may be rasterized and blurred again on every call to
+// libass. Only reuse the last output within a single proven static interval.
+// The native parser remains authoritative for all text, shaping and painting.
+internal class StaticAssSpans private constructor(
+    private val boundaries: LongArray,
+    private val animated: BooleanArray,
+) {
+    fun sameStill(previous: Long, now: Long): Boolean {
+        val result = boundaries.binarySearch(previous)
+        val index = if (result < 0) -result - 2 else result
+        return index >= 0 && index < boundaries.lastIndex && !animated[index] &&
+            now >= boundaries[index] && now < boundaries[index + 1]
+    }
+
+    companion object {
+        // Keep large scripts (including per-frame measurement tracks) on the
+        // existing byte-only path. Never make a second whole-script string.
+        private const val MAX_BYTES = 4 * 1024 * 1024
+        private const val MAX_BOUNDARIES = 32768
+        private const val MAX_LINE_BYTES = 65536
+        private const val FORMAT = "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+        private val time = Regex("""[0-9]:[0-5][0-9]:[0-5][0-9]\.[0-9]{2}""")
+        private val timedTag = Regex("""\\(?:k|t|move|fad)""", RegexOption.IGNORE_CASE)
+
+        private fun millis(s: String): Long? {
+            if (!time.matches(s)) return null
+            return s[0].digitToInt() * 3600000L + s.substring(2, 4).toInt() * 60000L +
+                s.substring(5, 7).toInt() * 1000L + s.substring(8).toInt() * 10L
+        }
+
+        fun index(content: ByteArray): StaticAssSpans? {
+            if (content.size > MAX_BYTES) return null
+            // Bound readLine even on a malformed script without newlines.
+            var length = 0
+            for (byte in content) {
+                if (byte == 10.toByte() || byte == 13.toByte()) length = 0
+                else if (++length > MAX_LINE_BYTES) return null
+            }
+            val changes = TreeMap<Long, Int>()
+            var events = false
+            var formatSeen = false
+            var foundClip = false
+            content.inputStream().bufferedReader(Charsets.UTF_8).useLines { lines ->
+                for (line in lines) {
+                    if ('\u0000' in line || '\uFFFD' in line) return null
+                    if (line.startsWith('[')) {
+                        if (line.equals("[Events]", ignoreCase = true) && (events || formatSeen)) return null
+                        events = line == "[Events]"
+                        continue
+                    }
+                    if (!events) {
+                        if (line.trimStart().startsWith("Dialogue:", ignoreCase = true) ||
+                            line.trimStart().startsWith("Timer:", ignoreCase = true)) return null
+                        continue
+                    }
+                    if (line.isBlank() || line.startsWith("Comment:") || line.startsWith(';')) continue
+                    if (line == FORMAT && !formatSeen) {
+                        formatSeen = true
+                        continue
+                    }
+                    if (!formatSeen || !line.startsWith("Dialogue:")) return null
+                    val fields = line.split(',', limit = 10)
+                    if (fields.size != 10) return null
+                    val start = millis(fields[1]) ?: return null
+                    val end = millis(fields[2]) ?: return null
+                    if (end < start) return null
+                    if (end == start) continue
+                    // Effect covers banner/scroll. The tag prefixes cover karaoke
+                    // (including kt), transforms, motion and both forms of fade.
+                    val text = fields[9]
+                    val dynamic = if (fields[8].isNotBlank() || timedTag.containsMatchIn(text)) 1 else 0
+                    if ("\\iclip(" in text || "\\clip(" in text) foundClip = true
+                    changes[start] = (changes[start] ?: 0) + dynamic
+                    changes[end] = (changes[end] ?: 0) - dynamic
+                    if (changes.size > MAX_BOUNDARIES) return null
+                }
+            }
+            if (!foundClip || changes.isEmpty()) return null
+            var active = 0
+            val keys = changes.keys.toLongArray()
+            val animated = BooleanArray(keys.size) { i ->
+                active += changes.getValue(keys[i])
+                active != 0
+            }
+            return StaticAssSpans(keys, animated)
+        }
+    }
+}
