@@ -23,6 +23,53 @@ import kotlin.test.assertTrue
 
 class AssCompositeTest {
 
+    @Test
+    fun premultipliedBlendMatchesSeparateChannelsAcrossAllByteProducts() {
+        for (alpha in 0..255) {
+            val source = (alpha shl 24) or (alpha shl 16) or ((alpha / 2) shl 8) or (alpha / 3)
+            for (value in 0..255) {
+                val destination = (255 shl 24) or (value shl 16) or ((255 - value) shl 8) or (value xor 85)
+                var expected = 0
+                for (shift in 0..24 step 8) {
+                    val fg = (source ushr shift) and 255
+                    val bg = (destination ushr shift) and 255
+                    expected = expected or ((fg + bg * (255 - alpha) / 255) shl shift)
+                }
+                assertEquals(expected, over(source, destination))
+            }
+        }
+    }
+
+    @Test
+    fun sparseOverlappingRunsRetainEveryPixelAcrossBufferRotation() = runTest {
+        val serial = AssFrameCompositor()
+        val parallel = AssFrameCompositor()
+        val random = kotlin.random.Random(17473)
+        repeat(24) { frame ->
+            val runs = List(if (frame % 5 == 0) 0 else 60) { index ->
+                val w = random.nextInt(1, 120)
+                val h = random.nextInt(1, 12)
+                val stride = w + index % 4
+                AssImage(
+                    x = random.nextInt(-16, 110),
+                    y = random.nextInt(-8, 8) + if (index % 3 == 0) 120 else 10,
+                    width = w,
+                    height = h,
+                    stride = stride,
+                    colour = random.nextInt(),
+                    pixels = random.nextBytes(stride * h),
+                )
+            }
+            val reference = serial.render(runs, 128, 128)
+            val actual = parallel.renderParallel(runs, 128, 128)
+            assertTrue(reference.pixels.contentEquals(actual.pixels))
+            for (y in 0 until 128) {
+                assertEquals(reference.changed.leftAt(y), actual.changed.leftAt(y))
+                assertEquals(reference.changed.rightAt(y), actual.changed.rightAt(y))
+            }
+        }
+    }
+
     // libass colour 0xRRGGBBAA with INVERSE alpha in the last byte.
     private fun libassColour(red: Int, green: Int, blue: Int, alpha: Int): Int =
         (red shl 24) or (green shl 16) or (blue shl 8) or (255 - alpha)

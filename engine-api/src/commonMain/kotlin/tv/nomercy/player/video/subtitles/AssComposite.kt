@@ -108,10 +108,7 @@ public class AssFrameCompositor {
     /**
      * The same as [render], with the blending spread over [bands] strips.
      *
-     * Four by default. It is enough to halve the worst frames of an ending
-     * sequence and small enough that a television with four slow cores is not
-     * asked to schedule more work than it has places to run it — the machines
-     * that need this least are the ones a large number would hurt.
+     * Eight by default. Each strip writes disjoint rows in script order.
      */
     public suspend fun renderParallel(
         images: List<AssImage>,
@@ -311,31 +308,23 @@ public class AssFrameCompositor {
         val area: Area = clip(surface, image, band) ?: return
         val table: IntArray = band.palette.of(colour, tintAlpha)
 
+        // Keep the arrays and bounds local to this run. A dense sign has
+        // thousands of rows and previously allocated a wrapper for each one.
+        val coverage = image.pixels
+        val pixels = surface.pixels
+        val left = area.left
+        val right = area.right
         for (y in area.top..area.bottom) {
-            blitRow(surface, Run(image, table), y, area)
-            band.written.include(y, area.left, area.right)
-        }
-    }
-
-    // One row of one run. The inner loop is where every pixel of every frame is
-    // spent, so it is kept flat: a coverage lookup, a zero test and a blend.
-    private fun blitRow(surface: Surface, run: Run, row: Int, area: Area) {
-        val image: AssImage = run.image
-        val table: IntArray = run.table
-        val sourceRow: Int = (row - image.y) * image.stride - image.x
-        val targetRow: Int = row * surface.width
-
-        for (x in area.left..area.right) {
-            // Zero coverage reads back as a zero entry, so the two cases that
-            // used to be skipped separately are one test.
-            val source: Int = table[image.pixels[sourceRow + x].toInt() and BYTE_MASK]
-            if (source == 0) continue
-
-            val offset: Int = targetRow + x
-            val destination: Int = surface.pixels[offset]
-            // Nothing under it, which is most pixels: a glyph and its outline
-            // touch, they do not tile.
-            surface.pixels[offset] = if (destination == 0) source else over(source, destination)
+            val sourceRow = (y - image.y) * image.stride - image.x
+            val targetRow = y * surface.width
+            for (x in left..right) {
+                val source = table[coverage[sourceRow + x].toInt() and BYTE_MASK]
+                if (source == 0) continue
+                val offset = targetRow + x
+                val destination = pixels[offset]
+                pixels[offset] = if (destination == 0) source else over(source, destination)
+            }
+            band.written.include(y, left, right)
         }
     }
 
@@ -383,13 +372,6 @@ private class Strips(
     val count: Int,
     val rows: Int,
     val spans: Array<AssChangedRows>,
-)
-
-// A run and the colour table it is drawn through, which are never useful apart:
-// the table IS this run's colour expanded over every coverage value.
-private class Run(
-    val image: AssImage,
-    val table: IntArray,
 )
 
 // The rectangle of a run that actually lands on a band, in surface pixels.
@@ -559,14 +541,21 @@ internal fun over(source: Int, destination: Int): Int {
     val inverse: Int = BYTE_MASK - sourceAlpha
     if (inverse == 0) return source
 
-    val alpha: Int = sourceAlpha + div255(((destination ushr ALPHA_SHIFT) and BYTE_MASK) * inverse)
-    val red: Int = ((source ushr RED_SHIFT) and BYTE_MASK) +
-        div255(((destination ushr RED_SHIFT) and BYTE_MASK) * inverse)
-    val green: Int = ((source ushr GREEN_SHIFT) and BYTE_MASK) +
-        div255(((destination ushr GREEN_SHIFT) and BYTE_MASK) * inverse)
-    val blue: Int = (source and BYTE_MASK) + div255((destination and BYTE_MASK) * inverse)
+    // Each product occupies at most 16 bits. Apply div255 to two lanes
+    // together, with no carry between them even for 255 * 255 + 255.
+    val rb = scalePair(destination, inverse)
+    val ag = scalePair(destination ushr BYTE_BITS, inverse)
+    // Each source channel is premultiplied and at most sourceAlpha.
+    // Adding the scaled destination therefore cannot overflow a channel.
+    return source + (rb or (ag shl BYTE_BITS))
+}
 
-    return (alpha shl ALPHA_SHIFT) or (red shl RED_SHIFT) or (green shl GREEN_SHIFT) or blue
+private const val PAIR_MASK = 0x00ff00ff
+
+private fun scalePair(channels: Int, inverse: Int): Int {
+    val product = (channels and PAIR_MASK) * inverse
+    val biased = product + 0x00010001 + ((product ushr BYTE_BITS) and PAIR_MASK)
+    return (biased ushr BYTE_BITS) and PAIR_MASK
 }
 
 // Exact division by 255 for a product of two bytes, without dividing. Verified
