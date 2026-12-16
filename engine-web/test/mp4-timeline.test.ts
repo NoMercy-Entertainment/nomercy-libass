@@ -629,3 +629,112 @@ it('charges a late tick even when a submitted callback spans multiple samples', 
   expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([0, 80, 80]);
   presenter.reset();
 });
+
+function fragmentedVideo() {
+  return Object.assign(source(), { currentSrc: 'blob:one', currentTime: 5, paused: true, readyState: 2 });
+}
+
+function initFragment(scale = 24000) {
+  return box('moov', box('trak',
+    box('tkhd', words(7, 0, 0, 1, 0)),
+    box('mdia', box('mdhd', words(0, 0, 0, scale, 0)), box('hdlr', words(0, 0, 0x76696465)))),
+    box('mvex', box('trex', words(0, 1, 1, 1001, 0, 0))));
+}
+
+function fragment(start: number, trun = words(0, 3), track = 1) {
+  return box('moof', box('traf', box('tfhd', words(0x020000, track)),
+    box('tfdt', words(1 << 24, 0, start)), box('trun', trun)));
+}
+
+it('restores a clipped MediaSource picture in Firefox on pause and resume', async () => {
+  const { presenter, renderer } = untaggedVideo();
+  const video = fragmentedVideo();
+  const clock = FramePresenter.mediaSource(video);
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(119 * 1001), ...box('mdat', [1, 2])]));
+  const paused = { mediaTimeMs: 5000, rate: 0, discontinuity: 1 };
+  await presenter.present(paused, video);
+  expect(renderer.render.mock.calls[0]![0].mediaTimeMs).toBeCloseTo(4963.291667);
+  video.paused = false;
+  video.currentTime = 5.005;
+  await presenter.present({ ...paused, mediaTimeMs: 5005, rate: 1 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(5005);
+  expect(fetch).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('indexes reordered timestamps and never reads a protected picture', async () => {
+  const { presenter, renderer } = untaggedVideo();
+  const video = Object.assign(fragmentedVideo(), { mediaKeys: {} as MediaKeys });
+  const forbidden = vi.fn();
+  vi.stubGlobal('VideoFrame', forbidden);
+  const clock = FramePresenter.mediaSource(video);
+  clock.append(Uint8Array.from(initFragment(1000)));
+  const bytes = Uint8Array.from([7, ...fragment(0, words(0x01000900, 3, 40, 0, 30, 30, 40, -30))]);
+  clock.append(bytes.subarray(1), 5);
+  const paused = { mediaTimeMs: 5069, rate: 0, discontinuity: 1 };
+  await presenter.present(paused, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(5040);
+  await presenter.present({ ...paused, mediaTimeMs: 5070 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(5070);
+  expect(forbidden).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('never carries an old fragment across a gap, eviction, replacement or detached source', async () => {
+  const { presenter, renderer } = untaggedVideo();
+  const video = fragmentedVideo();
+  const clock = FramePresenter.mediaSource(video);
+  const paused = async (ms: number) => {
+    video.currentTime = ms / 1000;
+    await presenter.present({ mediaTimeMs: ms, rate: 0, discontinuity: 1 }, video);
+    return renderer.render.mock.calls.at(-1)![0].mediaTimeMs;
+  };
+  clock.append(Uint8Array.from(initFragment(1000)));
+  clock.append(Uint8Array.from(fragment(100, words(0x100, 2, 20, 40))));
+  clock.append(Uint8Array.from(fragment(800, words(0x100, 1, 30))));
+  expect(await paused(157)).toBe(120);
+  expect(await paused(160)).toBe(160);
+  expect(await paused(808)).toBe(800);
+  clock.remove(0.1, 0.16);
+  expect(await paused(157)).toBe(157);
+  expect(await paused(809)).toBe(800);
+  clock.append(Uint8Array.from(fragment(800, words(0x100, 2, 10, 20))));
+  expect(await paused(815)).toBe(810);
+  const newer = FramePresenter.mediaSource(video);
+  newer.append(Uint8Array.from([...initFragment(1000), ...fragment(800, words(0x100, 1, 30))]));
+  clock.dispose();
+  expect(await paused(815)).toBe(800);
+  Object.assign(video, { currentSrc: 'blob:two' });
+  expect(await paused(816)).toBe(816);
+  presenter.reset();
+});
+
+it('ignores malformed fragment timing without retaining stale PTS or blocking playback', async () => {
+  const { presenter, renderer } = untaggedVideo();
+  const video = fragmentedVideo();
+  const clock = FramePresenter.mediaSource(video);
+  for (const bad of [fragment(0, words(0, 0xffffffff)), fragment(0, words(0x100, 5, 1)), [1, 2]]) {
+    clock.append(Uint8Array.from([...initFragment(), ...fragment(119 * 1001)]));
+    clock.append(Uint8Array.from(bad));
+    await presenter.present({ mediaTimeMs: 5000, rate: 0, discontinuity: 1 }, video);
+    expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(5000);
+  }
+  presenter.reset();
+});
+
+it('keeps buffered samples on rendition change and detaches the clock on emptied', async () => {
+  const { presenter, renderer } = untaggedVideo();
+  const video = fragmentedVideo();
+  const clock = FramePresenter.mediaSource(video);
+  const paused = { mediaTimeMs: 5000, rate: 0, discontinuity: 1 };
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(119 * 1001)]));
+  clock.append(Uint8Array.from([...initFragment(1000), ...fragment(7000, words(0x100, 1, 40))]));
+  await presenter.present(paused, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(119 * 1001 / 24);
+  video.dispatchEvent(new Event('emptied'));
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(119 * 1001)]));
+  await presenter.present(paused, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(5000);
+  presenter.reset();
+});

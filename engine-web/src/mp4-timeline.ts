@@ -14,7 +14,7 @@ function box(view: DataView, offset: number) {
   return { type, length, header };
 }
 
-function* children(parent: DataView, kind: string) {
+export function* children(parent: DataView, kind: string) {
   let offset = 0;
   while (offset < parent.byteLength) {
     const { type, length, header } = box(parent, offset);
@@ -24,7 +24,7 @@ function* children(parent: DataView, kind: string) {
   }
 }
 
-function child(parent: DataView, kind: string): DataView | undefined {
+export function child(parent: DataView, kind: string): DataView | undefined {
   for (const found of children(parent, kind)) return found;
 }
 
@@ -129,7 +129,7 @@ function timeline(moov: DataView): Timeline | undefined {
   return result;
 }
 
-function sampleIndex(pts: Float64Array, ms: number, precisionMs = 0.001): number {
+export function sampleIndex(pts: Float64Array, ms: number, precisionMs = 0.001): number {
   let low = 0;
   let high = pts.length;
   // Browser callbacks are quantized to microseconds.

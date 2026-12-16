@@ -55,6 +55,28 @@ one-frame offsets and luma outside the stamp boxes. Right minus left is the
 signed offset. A negative value means late. The first stamp in the delayed
 case stays at zero. Its raw difference remains visible in the report.
 
+## Browser playback through MediaSource
+
+Build engine-web and install its Playwright browsers. Use a generated H.264 fragmented MP4
+counter and its matching ASS and font. The clear clip and its encrypted copy must have the
+same sample timestamps. Pass the file directly to the fixture. The command below uses the
+stage presenter and starts at five seconds, inside a sample for a 24000/1001 fps counter.
+
+~~~sh
+node web-screencast.mjs --kit ../../../engine-web/dist --clip "$clip" --ass "$ass" \
+  --font "$font" --out "$out" --browser firefox --mse clear --mode stage
+python read-offsets.py "$out/shots/s%05d.png" --crop-left 20,130,512,32 \
+  --crop-right 748,130,512,32 --timing "$out/timing.json" --pairs "$out/pairs.txt"
+~~~
+
+Repeat with Chrome and fresh output directories. For the generated CENC copy use
+`--mse clearkey` with the public synthetic key and key ID in check-clearkey.py.
+Only use the generated counter with that fixture. Check that the key was usable and that
+`reads` and `paired` were zero. Compare every captured pair, including missing counters,
+and report distinct video frames and dropped frames separately. A usable key and the
+five colour checks alone do not establish frame alignment. Firefox screenshots sample
+the page and may miss intervening pictures.
+
 ## Renderer replay on Android
 
 Use an authorized test device and the Android device test APK built from

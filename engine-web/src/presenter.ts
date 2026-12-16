@@ -1,6 +1,8 @@
 import type { PresentationTime, RenderedFrame, TrackRenderer } from './contract.js';
 import { advanceVideoTime, decodedTrackTime, nextVideoSample, subtitleOffsetMs, videoSampleTime } from './mp4-timeline.js';
 
+import { mediaSourceClock, mediaSourceSample } from './media-source.js';
+
 // A browser may submit an RGB frame before its intended display time.
 // Keep this hint out of the cross-platform rendering clock.
 type Display = Pick<VideoFrameCallbackMetadata, 'presentationTime' | 'expectedDisplayTime' | 'presentedFrames'>;
@@ -31,6 +33,9 @@ interface Snapshot {
 // Render readable video and its masks in one canvas update. Overlay-only
 // playback prepares masks using the median of the last five frame intervals.
 export class FramePresenter {
+  /** Feed fragmented MP4 timing at the same point the player appends to MSE. */
+  static mediaSource = mediaSourceClock;
+
   private steps: number[] = [];
   private previous: PresentationTime | undefined;
   private prepared: { at: number; frame: RenderedFrame } | undefined;
@@ -324,6 +329,13 @@ export class FramePresenter {
   present(time: VideoTime, video?: HTMLVideoElement): Promise<RenderedFrame> {
     if (video?.seeking || (this.paired && video && video.readyState < 2)) {
       return Promise.resolve({ ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null });
+    }
+    // A clipped seek can return the requested clock as the first callback.
+    // Use the original PTS only at a discontinuity, pause or first resume.
+    const previous = this.paired?.time ?? this.previous;
+    if (video && (!time.rate || !previous?.rate || previous.discontinuity !== time.discontinuity)) {
+      const pts = mediaSourceSample(video, time.mediaTimeMs);
+      if (pts !== undefined) time = { ...time, mediaTimeMs: pts };
     }
     if (!this.running) return this.start(time, video);
     if (this.waiting) {

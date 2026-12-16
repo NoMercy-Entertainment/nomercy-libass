@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { serveFile } from './media-range.mts';
+import { mediaFixture } from './media-source-fixture.mjs';
 
 const { chromium, firefox, webkit } = createRequire(new URL('../../../engine-web/package.json', import.meta.url))('playwright');
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), all[i + 1]]] : a), []));
@@ -27,16 +28,27 @@ if (targets.some(value => !Number.isFinite(value) || value < 0) || targets.lengt
   throw Error('Provide valid seek targets and leave time to record the final picture');
 const browserName = args.browser ?? 'chrome';
 if (!['chrome', 'firefox', 'webkit'].includes(browserName)) throw Error('Unknown browser');
+const mse = args.mse ?? 'off';
+if (!['off', 'clear', 'clearkey'].includes(mse)) throw Error('Use --mse clear or --mse clearkey');
 const mode = args.mode ?? 'stage';
 const rate = Number(args.rate ?? 1);
 if (!(rate > 0 && rate <= 16) || !Number.isFinite(from) || !(seconds > 0)) throw Error('Invalid capture range');
 if (!['direct', 'lead', 'overlay', 'stage'].includes(mode)) throw Error('Unknown timing mode');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mp4': 'video/mp4', '.wasm': 'application/wasm' };
 const page = `<!doctype html><style>body{margin:0;background:#000;overflow:hidden}#stage{position:relative;width:${width}px;height:${height}px}video{width:${width}px;height:${height}px}.nomercy-libass{position:absolute!important;top:0!important;left:0!important}</style>
-<div id="stage"><video id="v" src="/clip.mp4" muted playsinline></video></div>
+<div id="stage"><video id="v" ${mse === 'off' ? 'src="/clip.mp4"' : ''} muted playsinline></video></div>
 <script type="module">
 import { createLibassEngine, FramePresenter, MaskCompositor } from '/kit/index.js';
 const video = document.getElementById('v');
+const key = ${mse === 'clearkey' ? "{kid:'ABEiM0RVZneImaq7zN3u_w', k:'_-7dzLuqmYh3ZlVEMyIRAA'}" : 'null'};
+const fixture = ${mse === 'off' ? 'null' : "await (" + mediaFixture.toString() + ")(video, FramePresenter, '/clip.mp4', key)"};
+let reads = 0;
+if (fixture && typeof VideoFrame === 'function') window.VideoFrame = new Proxy(VideoFrame, {
+  construct(target, args) {
+    if (args[0] === video) reads++;
+    return Reflect.construct(target, args);
+  },
+});
 const engine = await createLibassEngine();
 const overlay = new MaskCompositor(document.getElementById('stage'), ${args.canvas !== '2d'});
 const size = { width: ${width}, height: ${height} };
@@ -210,7 +222,9 @@ window.stopCapture = async () => {
   const finalQuality = video.getVideoPlaybackQuality?.();
   const droppedByBrowser = firstQuality && finalQuality
     ? finalQuality.droppedVideoFrames - firstQuality.droppedVideoFrames : null;
-  return { measurements, seeks, interrupted, initialPacket, decoder, packetTimes, paintError, received, queued, skipped, paired, canvas, droppedByBrowser };
+  const usable = !key || Array.from(fixture.session.keyStatuses.values()).includes('usable');
+  await fixture?.close();
+  return { protected: !!key, reads, usable, measurements, seeks, interrupted, initialPacket, decoder, packetTimes, paintError, received, queued, skipped, paired, canvas, droppedByBrowser };
 };
 window.ready = true;
 </script>`;
@@ -319,8 +333,10 @@ try {
   if (errors.length || !captured || !result.measurements.some(frame => frame.kind === 'frame'))
     throw Error('Capture failed ' + errors.join(', '));
   fs.writeFileSync(path.join(args.out, 'timing.json'), JSON.stringify({
-    captured, receiptSeconds: captureSeconds.map(t => t - captureSeconds[0]), browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
+    captured, mse, receiptSeconds: captureSeconds.map(t => t - captureSeconds[0]), browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
   }, null, 2));
+  if (mse === 'clearkey' && (!result.usable || result.reads || result.paired))
+    throw Error('Clear Key session unusable or protected video read attempted');
   if (targets.length && (result.seeks.length !== targets.length ||
       result.seeks.some((seek, i) => !seek.completed || Math.abs(seek.position - targets[i]) >= 0.5 * rate)))
     throw Error('Some seeks did not complete. Inspect timing.json and the saved screenshots.');
