@@ -19,6 +19,7 @@ internal class MaskReadAhead(
 ) {
     private class Slot(val ms: Long, val start: Int, val space: Int) {
         var length = 0
+        var reserved = 0
         var provisional = false
         var usable = true
         var replaces: Slot? = null
@@ -160,7 +161,7 @@ internal class MaskReadAhead(
                     // old extent reserved even on failure. Never expose a partial
                     // replacement to the consumer or discard later exact slots.
                     slot.usable = false
-                    return Slot(observed, slot.start, slot.length).also { it.replaces = slot }
+                    return Slot(observed, slot.start, slot.reserved).also { it.replaces = slot }
                 }
             }
         }
@@ -174,7 +175,7 @@ internal class MaskReadAhead(
             prediction
         }
         val head = ready.firstOrNull()?.start ?: 0
-        val tail = ready.lastOrNull()?.let { it.start + it.length } ?: 0
+        val tail = ready.lastOrNull()?.let { it.start + it.reserved } ?: 0
         // Every slot, including an empty frame, owns at least one byte.
         // On wrapping, leave any unused suffix alone until the head moves.
         val slot = when {
@@ -206,6 +207,14 @@ internal class MaskReadAhead(
                 }
                 slot.length = length
                 val old = slot.replaces
+                // A one-millisecond correction can change the width of
+                // compressed rows. Leave a small margin only on estimates,
+                // inside the existing byte budget. Replay the exact length.
+                slot.reserved = when {
+                    old != null -> old.reserved
+                    slot.provisional -> length + minOf(length / 32, 4096, slot.space - length)
+                    else -> length
+                }
                 if (old == null) {
                     ready.addLast(slot)
                 } else {

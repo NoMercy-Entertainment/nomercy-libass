@@ -105,6 +105,41 @@ class MaskReadAheadTest {
     }
 
     @Test
+    fun correctionCanGrowInsideTheRingWithoutReplayingPadding() {
+        val inputs = AssInputTimes()
+        val q = MaskReadAhead(24 * 132, inputs)
+        val corrected = pts(31) - 1
+        val work = mutableListOf<Long>()
+        fun fill(i: Int) {
+            q.task(pts(i)) { t, data, start, space ->
+                val length = if (t == corrected) 132 else 128
+                assertTrue(space >= length)
+                work.add(t)
+                data.putLong(start, t)
+                data.putLong(start + length - 8, t)
+                length
+            }?.invoke()
+        }
+        for (i in 0..28) inputs.offer(pts(i) * 1000)
+        for (i in 0..24) {
+            q.read(pts(i), true) { _, _, _ -> true }
+            fill(i)
+        }
+        assertTrue(pts(31) in work)
+        inputs.offer(corrected * 1000)
+        fill(24)
+        for (i in 25..48) {
+            val ms = if (i == 31) corrected else pts(i)
+            assertTrue(q.read(ms, true) { data, offset, length ->
+                assertEquals(if (ms == corrected) 132 else 128, length)
+                assertEquals(ms, data.getLong(offset))
+                assertEquals(ms, data.getLong(offset + length - 8))
+                true
+            })
+        }
+    }
+
+    @Test
     fun oversizedCorrectionCannotPublishPartialBytesOrDamageTheFollowingMask() {
         val inputs = AssInputTimes()
         val q = MaskReadAhead(24 * 16, inputs)
