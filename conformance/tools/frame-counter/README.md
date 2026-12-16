@@ -65,10 +65,15 @@ unreadable stamp. The unstamped pass uses -1 as the missing stamp.
 
 This is unpaced renderer work. It excludes video decode, surface upload,
 scheduling, playback and physical display. To measure visible timing, record
-both stamps during playback. For a full-frame 1920×1080 recording use
+both stamps during playback. The moving sign can obscure the large video
+stamp. The new pattern adds two independent copies above the digits,
+one inverted. With `--pattern`, at least two of the three video codes must
+agree. The reader reports recoveries and leaves ambiguous frames unreadable.
+Only pixels from the same frame are used. Omit `--pattern` for older videos.
+For a full-frame 1920×1080 recording of the new pattern use
 
 ```sh
-python conformance/tools/frame-counter/read-offsets.py RECORDING --crop-left 20,130,512,32 --crop-right 748,130,512,32 --scale 1.5 --quiet --pairs pairs.txt
+python conformance/tools/frame-counter/read-offsets.py RECORDING --crop-left 20,130,512,32 --crop-right 748,130,512,32 --scale 1.5 --pattern --quiet --pairs pairs.txt
 ```
 
 Use scale 1 for 1280×720. Adjust `--offset` for letterboxing. Keep the

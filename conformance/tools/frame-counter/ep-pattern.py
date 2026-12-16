@@ -59,7 +59,7 @@ def main():
         video = out / 'fixture.mp4'
         subprocess.run([
             'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={W}x{H}:rate=24000/1001',
-            '-vf', stamp_filter(), '-frames:v', str(count), '-an', '-c:v', 'libx264', '-preset', 'veryfast',
+            '-vf', stamp_filter(redundant=True), '-frames:v', str(count), '-an', '-c:v', 'libx264', '-preset', 'veryfast',
             '-crf', '25', '-bf', '0', '-pix_fmt', 'yuv420p', '-fps_mode', 'passthrough',
             '-video_track_timescale', '24000', video,
         ], cwd=work, check=True)

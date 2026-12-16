@@ -24,6 +24,7 @@ ap.add_argument('video')
 ap.add_argument('pairs')
 ap.add_argument('--clean', required=True)
 ap.add_argument('--orig')
+ap.add_argument('--pattern', action='store_true')
 ap.add_argument('--expect-offset', type=int, default=0)
 a = ap.parse_args()
 here = os.path.dirname(os.path.abspath(__file__))
@@ -31,7 +32,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 
 def reader(video, left, right, pairs):
     r = subprocess.run([sys.executable, os.path.join(here, 'read-offsets.py'), video, '--crop-left', left,
-                        '--crop-right', right, '--scale', str(SCALE), '--quiet', '--pairs', pairs],
+                        '--crop-right', right, '--scale', str(SCALE), '--quiet', '--pairs', pairs] + (['--pattern'] if a.pattern else []),
                        capture_output=True, text=True)
     if r.returncode:
         sys.exit('reader failed: ' + r.stderr[-400:])
@@ -69,7 +70,7 @@ print('PROOF clean fixture video number == file position: %d / %d' % (c_ok, len(
 bad = [k for k, ok in enumerate(vid_ok) if not ok]
 print('burned-in video number wrong or unreadable on %d / %d frames' % (len(bad), total))
 explained = None
-if a.orig and bad:
+if a.orig and bad and not a.pattern:
     clean, orig = strips(a.clean), strips(a.orig)
     if len(clean) != total or len(orig) != total:
         sys.exit('missing original or clean frames')

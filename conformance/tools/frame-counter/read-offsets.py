@@ -13,7 +13,7 @@ import math
 import subprocess
 import sys
 
-NBITS = 16
+from epcommon import BACKUP_CROPS, NBITS
 
 
 def cells(path, crop, scale, off):
@@ -39,6 +39,17 @@ def decode(c):
     return n
 
 
+def consensus(primary, copy, inverse):
+    """Two independent reads of the same video index must agree."""
+    a, b = decode(primary), decode(copy)
+    c = decode(inverse)
+    if c is not None:
+        c ^= (1 << NBITS) - 1
+    if a is not None and (a == b or a == c):
+        return a
+    return b if b is not None and b == c else None
+
+
 def pts_times(path):
     r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pts_time',
                         '-of', 'csv=p=0', path], capture_output=True, text=True)
@@ -56,6 +67,7 @@ def main():
     ap.add_argument('--crop-right', required=True)
     ap.add_argument('--scale', type=float, default=1.0, help='recording pixels per 1280x720 pixel')
     ap.add_argument('--offset', default='0,0', help='letterbox offset dx,dy in recording pixels')
+    ap.add_argument('--pattern', action='store_true', help='Require two matching video codes from ep-pattern.py')
     ap.add_argument('--quiet', action='store_true', help='summary only')
     ap.add_argument('--timing', help='Use screenshot receipt times from web-screencast timing.json')
     ap.add_argument('--pairs', help='write one line per frame to this file')
@@ -71,10 +83,21 @@ def main():
             raise ValueError("Invalid screenshot times or capture count")
     else:
         times = pts_times(a.video)
-    n = min(len(left), len(right))
+    if len(left) != len(right):
+        sys.exit('inconsistent video and overlay capture counts')
+    n = len(left)
+    if a.pattern:
+        copy, inverse = (cells(a.video, crop, a.scale, off) for crop in BACKUP_CROPS)
+        if len(copy) != n or len(inverse) != n:
+            sys.exit('incomplete backup video codes')
+    recovered = 0
     rows = []
     for k in range(n):
         v, o = decode(left[k]), decode(right[k])
+        if a.pattern:
+            agreed = consensus(left[k], copy[k], inverse[k])
+            recovered += agreed is not None and agreed != v
+            v = agreed
         rows.append((k, times[k] if k < len(times) else float('nan'), v, o, None if v is None or o is None else o - v))
     lines = ['rec_frame pts_s video overlay diff']
     for r in rows:
@@ -88,6 +111,8 @@ def main():
     diffs = [r[4] for r in rows if r[4] is not None]
     print('recorded frames: %d, with both numbers: %d, no video number: %d, no overlay number: %d' % (
         n, len(diffs), sum(1 for r in rows if r[2] is None), sum(1 for r in rows if r[3] is None)))
+    if a.pattern:
+        print('video stamps recovered from both backup strips: %d' % recovered)
     if not diffs:
         print('no readable frames')
         return 1
@@ -107,4 +132,5 @@ def main():
     return 0
 
 
-sys.exit(main())
+if __name__ == '__main__':
+    sys.exit(main())
