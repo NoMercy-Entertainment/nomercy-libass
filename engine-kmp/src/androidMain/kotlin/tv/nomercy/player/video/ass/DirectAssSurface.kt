@@ -32,7 +32,9 @@ public class DirectAssSurface(
     public var visible: Boolean = false
         private set
 
-    private external fun composeMasks(address: Long, pixels: ByteBuffer, rows: ByteBuffer, width: Int, height: Int): Int
+    private external fun composeLayer(
+        address: Long, pixels: ByteBuffer, rows: ByteBuffer, width: Int, height: Int, append: Boolean,
+    ): Int
 
     /** False means the track is being replaced. Retry this PTS on the actual draw. */
     public fun prepare(renderer: AssRenderer?, ms: Long): Boolean {
@@ -45,7 +47,7 @@ public class DirectAssSurface(
             return true
         }
         require(renderer is NativeAssRenderer)
-        if (renderer.drawDirect(id, ms, cache, ::replace)) return true
+        if (renderer.drawDirect(id, ms, cache, ::replaceGroups, ::replace)) return true
         // A preview can race a font or subtitle replacement. Never cache the
         // miss or fall through to the previous cue on a second miss at draw time.
         id = Any()
@@ -64,7 +66,21 @@ public class DirectAssSurface(
     private var dirty = true
 
     private fun replace(address: Long) {
-        val area = composeMasks(address, rgba, rows, width, height)
+        val area = composeLayer(address, rgba, rows, width, height, false)
+        finish(area)
+    }
+
+    private fun replaceGroups(addresses: LongArray) {
+        var area = 0
+        for (i in addresses.indices) {
+            val part = composeLayer(addresses[i], rgba, rows, width, height, i > 0)
+            check(part >= 0)
+            area = minOf(width * height, area + part)
+        }
+        finish(area)
+    }
+
+    private fun finish(area: Int) {
         check(area >= 0)
         cache.composed(area)
         visible = (0 until height).any { rows.get(it).toInt() != 0 }

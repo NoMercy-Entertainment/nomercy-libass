@@ -109,9 +109,9 @@ static void blend(uint32_t *out, const uint8_t *in, int length, const uint32_t *
 // Return the clipped sum of mask areas, saturated at one frame. A negative
 // result is an invalid buffer. The accumulation cannot exceed two frames.
 JNIEXPORT jint JNICALL
-Java_tv_nomercy_player_video_ass_DirectAssSurface_composeMasks(
+Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
     JNIEnv *env, jobject self, jlong address, jobject buffer, jobject occupied,
-    jint width, jint height) {
+    jint width, jint height, jboolean append) {
     (void) self;
     if (width < 1 || width > 1920 || height < 1 || height > 1080 ||
         (*env)->GetDirectBufferCapacity(env, buffer) < width * height * 4 ||
@@ -120,9 +120,11 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeMasks(
     uint8_t *rows = (*env)->GetDirectBufferAddress(env, occupied);
     if (!pixels || !rows) return -1;
 
-    for (int y = 0; y < height; ++y) {
-        if (rows[y]) memset(pixels + y * width, 0, width * sizeof *pixels);
-        rows[y] = 0;
+    if (!append) {
+        for (int y = 0; y < height; ++y) {
+            if (rows[y]) memset(pixels + y * width, 0, width * sizeof *pixels);
+            rows[y] = 0;
+        }
     }
     int area = 0;
     uint32_t table[256], color = 255;

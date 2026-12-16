@@ -12,6 +12,67 @@ import kotlin.test.assertFalse
 
 class DirectAssSurfaceTest {
     @Test
+    fun drawingGroupsPreserveLayerOrderAndTheExactHandoffAtBothEdges() {
+        assumeTrue(DirectAssSurface.available)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8, true)
+        val control = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        try {
+            val script = skeletonAss("DejaVu Serif") + buildString {
+                appendLine("""Dialogue: 3,0:00:01.00,0:00:05.00,Skeleton,,0,0,0,,{\an7\pos(40,40)\clip(0,0,1920,1080)}Top""")
+                repeat(30) { i ->
+                    val color = if (i % 2 == 0) "00FF00" else "0000FF"
+                    appendLine("Dialogue: 2,0:00:02.00,0:00:02.50,Skeleton,,0,0,0,fx," +
+                        """{\an7\move($i,10,70,100)\1c&H$color&\alpha&H80&\p1}m 0 0 l 0 100 80 20""")
+                }
+            }
+            val candidates = listOf(renderer, control)
+            val actual = IntArray(1920 * 1080)
+            val expected = IntArray(actual.size)
+            val surface = DirectAssSurface(1920, 1080, true, true)
+            val reference = DirectAssSurface(1920, 1080, true, true)
+            for (r in candidates) {
+                r.storageSize(1920, 1080)
+                r.frameSize(1920, 1080)
+                r.loadTrack(script)
+            }
+            fun draw(s: DirectAssSurface, r: NativeAssRenderer, ms: Long, output: IntArray) {
+                assertTrue(s.prepare(r, ms))
+                s.upload { y, count, buffer ->
+                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(output, y * 1920, count * 1920)
+                }
+            }
+            fun compare(ms: Long, grouped: Boolean) {
+                draw(surface, renderer, ms, actual)
+                draw(reference, control, ms, expected)
+                assertTrue(renderer.lastGrouped == grouped)
+                assertTrue(actual.contentEquals(expected), "Changed pixels at $ms")
+            }
+            compare(1999L, false)
+            compare(2000L, true)
+            compare(2499L, true)
+            compare(2500L, false)
+            compare(2240L, true)
+            val face = assertNotNull(javaClass.getResourceAsStream("/tv/nomercy/player/video/ass/TestFaceSerif.ttf"))
+                .use { it.readBytes() }
+            for (r in candidates) r.addFont("DejaVu Serif", face)
+            compare(2240L, true)
+            for (r in candidates) {
+                r.fontScale(1.3)
+                r.storageSize(1280, 720)
+            }
+            compare(2240L, true)
+            for (r in candidates) r.loadTrack(skeletonAss())
+            compare(2240L, false)
+            compare(5000L, false)
+            assertFalse(actual.any { it != 0 })
+        } finally {
+            renderer.release()
+            control.release()
+        }
+    }
+
+    @Test
     fun aLateFaceInvalidatesThePausedStaticSurface() {
         assumeTrue(DirectAssSurface.available)
         val context = InstrumentationRegistry.getInstrumentation().targetContext

@@ -30,6 +30,7 @@ internal class NativeAssRenderer(
     private val library: Pointer,
     private val glyphMax: Int,
     private val bitmapCacheMegabytes: Int,
+    private val parallelMasks: Boolean = false,
 ) : AssRenderer, ByteTrackRenderer {
 
     // A ReentrantLock, not `synchronized`, because [render] needs `tryLock` —
@@ -60,6 +61,16 @@ internal class NativeAssRenderer(
     private var hostStorage: Boolean = false
     private var fontScale: Double = 1.0
     private val fallback = FallbackFamily()
+    private var drawingGroups: AssDrawingGroups? = null
+    private var grouped: GroupedMasks? = null
+    internal var lastGrouped = false
+        private set
+
+    private fun releaseGroups() {
+        grouped?.close()
+        grouped = null
+    }
+
     private var fontsDirty = false
     private var released: Boolean = false
 
@@ -105,6 +116,7 @@ internal class NativeAssRenderer(
     }
 
     private fun registerFont(name: String, data: ByteArray) {
+        releaseGroups()
         lib.ass_add_font(library, name, data, data.size)
         fallback.add(name)
         fontsDirty = true
@@ -171,6 +183,9 @@ internal class NativeAssRenderer(
         // re-trying the parse on every frame. A refusal is a track of none.
         staticSpans = StaticAssSpans.index(content)
         if (activeTrack() == null) return
+        if (parallelMasks && bitmapCacheMegabytes == 8 && staticSpans != null) {
+            drawingGroups = AssDrawingGroups.index(content)
+        }
         renderer?.let { applySize(it) }
     }
 
@@ -184,6 +199,7 @@ internal class NativeAssRenderer(
         // outranking it: the next track must not quietly take the answer back.
         lastStill = null
         directOwner = null
+        releaseGroups()
         hostStorage = width > 0 && height > 0
         storageWidth = width.coerceAtLeast(0)
         storageHeight = height.coerceAtLeast(0)
@@ -202,6 +218,7 @@ internal class NativeAssRenderer(
         if (released) return
         lastStill = null
         directOwner = null
+        releaseGroups()
         fontScale = scale
         renderer?.let { applyFontScale(it) }
     }
@@ -210,6 +227,7 @@ internal class NativeAssRenderer(
         if (released) return
         lastStill = null
         directOwner = null
+        releaseGroups()
         this.width = width.coerceAtLeast(1)
         this.height = height.coerceAtLeast(1)
         renderer?.let { applySize(it) }
@@ -237,6 +255,7 @@ internal class NativeAssRenderer(
             val target: Pointer = activeRenderer() ?: return null
             val loaded: Pointer = activeTrack() ?: return null
 
+            releaseGroups()
             setBudget(target, bitmapCacheMegabytes)
             val spans = staticSpans
             val previous = lastStill
@@ -337,6 +356,7 @@ internal class NativeAssRenderer(
             } else {
                 val began = System.nanoTime()
                 checkNotNull(job.cache).retain(samples[samples.lastIndex])
+                releaseGroups()
                 setBudget(target, DirectMaskBudget.PEAK_MIB)
                 var warmed = 0
                 for (pts in samples) {
@@ -363,6 +383,7 @@ internal class NativeAssRenderer(
         id: Any,
         ms: Long,
         cache: DirectMaskBudget? = null,
+        replaceGroups: ((LongArray) -> Unit)? = null,
         replace: (Long) -> Unit,
     ): Boolean {
         if (!lock.tryLock()) {
@@ -386,6 +407,12 @@ internal class NativeAssRenderer(
             if (!released) receiveFonts(direct = true)
             val same = !fontsDirty && id === directOwner
             cache?.observe(ms, same)
+            lastGrouped = false
+            val plan = drawingGroups
+            val limit = cache?.limit(bitmapCacheMegabytes, ms) ?: bitmapCacheMegabytes
+            val eligible = plan != null && replaceGroups != null && limit == 15 &&
+                cache?.adaptive == true && width == 1920 && height == 1080 && plan.near(ms)
+            if (grouped != null && !eligible) releaseGroups()
             if (same && staticSpans?.sameStill(lastTime, ms) == true) return true
             directOwner = null
             lastStill = null
@@ -397,7 +424,20 @@ internal class NativeAssRenderer(
                 return true
             }
             val changed = IntArray(1)
-            setBudget(target, cache?.limit(bitmapCacheMegabytes, ms) ?: bitmapCacheMegabytes)
+            setBudget(target, limit)
+            if (eligible && plan.contains(ms)) {
+                val heads = drawGroups(plan, ms)
+                if (heads != null) {
+                    replaceGroups(heads)
+                    lastGrouped = true
+                    // The single renderer still compares with the image from
+                    // before this interval. Force replacement on the next draw.
+                    comparisonAhead = true
+                    lastTime = ms
+                    directOwner = id
+                    return true
+                }
+            }
             val head = lib.ass_render_frame(target, loaded, ms, changed)
             if (!same || comparisonAhead || changed[0] != 0) replace(Pointer.nativeValue(head))
             comparisonAhead = false
@@ -407,6 +447,25 @@ internal class NativeAssRenderer(
         } finally {
             lock.unlock()
         }
+    }
+
+    private fun drawGroups(plan: AssDrawingGroups, ms: Long): LongArray? {
+        try {
+            if (grouped == null) {
+                grouped = GroupedMasks.create(lib, library, plan) { part ->
+                    refreshFonts(part)
+                    applyFontScale(part)
+                    applySize(part)
+                }
+            }
+            grouped?.let { return it.draw(ms) }
+        } catch (_: Exception) {
+            // A refused part or unavailable worker falls back to the original
+            // complete track at this same timestamp. Never upload partial work.
+        }
+        releaseGroups()
+        drawingGroups = null
+        return null
     }
 
     private val imageReader = AssImageReader()
@@ -477,6 +536,8 @@ internal class NativeAssRenderer(
     }
 
     private fun disposeTrack() {
+        releaseGroups()
+        drawingGroups = null
         comparisonAhead = false
         lastStill = null
         directOwner = null

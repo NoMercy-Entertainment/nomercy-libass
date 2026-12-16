@@ -14,7 +14,7 @@ internal class DirectMaskBudget(
 ) {
     private val pixels = width * height
     private val base = 8 + if (spareTexture) pixels * 4 / (1024 * 1024) else 0
-    private val adaptive = spareTexture && allowMotionCache && width == 1920 && height == 1080
+    internal val adaptive = spareTexture && allowMotionCache && width == 1920 && height == 1080
     private var large = false
     private var retainUntil = -1L
     var last = -1L

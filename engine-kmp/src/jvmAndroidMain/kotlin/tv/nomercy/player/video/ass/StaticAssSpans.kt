@@ -68,7 +68,7 @@ internal class StaticAssSpans private constructor(
 
         private val drawing = Regex("""\\p[1-9]""")
 
-        private fun millis(s: String): Long? {
+        internal fun millis(s: String): Long? {
             if (!time.matches(s)) return null
             return s[0].digitToInt() * 3600000L + s.substring(2, 4).toInt() * 60000L +
                 s.substring(5, 7).toInt() * 1000L + s.substring(8).toInt() * 10L
