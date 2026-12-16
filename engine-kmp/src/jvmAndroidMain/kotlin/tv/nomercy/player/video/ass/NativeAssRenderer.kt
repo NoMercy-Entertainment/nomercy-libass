@@ -118,6 +118,7 @@ internal class NativeAssRenderer(
     private fun registerFont(name: String, data: ByteArray) {
         releaseGroups()
         lib.ass_add_font(library, name, data, data.size)
+        directOwner = null
         fallback.add(name)
         fontsDirty = true
         lastStill = null
@@ -283,7 +284,7 @@ internal class NativeAssRenderer(
     // The texture token is deliberately separate from the surface so the
     // renderer never retains a released direct buffer. Ordinary render() calls
     // and geometry changes also invalidate this token.
-    private var directOwner: Any? = null
+    @Volatile private var directOwner: Any? = null
 
     @Volatile
     internal var appliedMiB = bitmapCacheMegabytes
@@ -376,6 +377,32 @@ internal class NativeAssRenderer(
                 warming = null
                 lock.unlock()
             }
+        }
+    }
+
+    // A speculative draw borrows the native renderer for one timestamp
+    // only. Owner publication follows any geometry, track or font change.
+    internal fun acceptsMasks(id: Any): Boolean =
+        directOwner === id && synchronized(arrivals) { arrivals.isEmpty() }
+
+    private fun canReadAhead(id: Any, ms: Long): Boolean =
+        !parallelMasks && bitmapCacheMegabytes == 8 && acceptsMasks(id) &&
+            width == 1920 && height == 1080 && staticSpans?.nearBurst(ms) == true
+
+    internal fun shouldStartAhead(id: Any, ms: Long): Boolean =
+        canReadAhead(id, ms) && staticSpans?.sameStill(ms, ms) == false
+
+    internal fun copyAhead(id: Any, ms: Long, copy: (Long) -> Int): Int {
+        if (!lock.tryLock()) return -1
+        try {
+            if (!canReadAhead(id, ms)) return -1
+            val target = renderer ?: return -1
+            val loaded = track ?: return -1
+            comparisonAhead = true
+            val image = lib.ass_render_frame(target, loaded, ms, null)
+            return copy(Pointer.nativeValue(image))
+        } finally {
+            lock.unlock()
         }
     }
 

@@ -22,6 +22,25 @@ public class DirectAssSurface(
     }
 
     private val cache = DirectMaskBudget(width, height, spareTexture, allowMotionCache)
+    private var ahead: MaskReadAhead? = null
+    internal var replayed = false
+        private set
+
+    /** Experimental. Call once at creation, only with the memory guard enabled. */
+    public fun enableReadAhead() {
+        if (cache.adaptive && ahead == null) ahead = MaskReadAhead()
+    }
+
+    /** Stop requesting future frames when the overlay releases its texture. */
+    public fun cancelReadAhead() {
+        ahead?.reset()
+    }
+
+    private external fun packMasks(address: Long, data: ByteBuffer, offset: Int, size: Int): Int
+    private external fun replayMasks(
+        data: ByteBuffer, offset: Int, size: Int, pixels: ByteBuffer, rows: ByteBuffer,
+    ): Boolean
+
     private var id = Any()
     private var owner: AssRenderer? = null
     private val rgba = ByteBuffer.allocateDirect(width * height * 4)
@@ -39,6 +58,8 @@ public class DirectAssSurface(
     /** False means the track is being replaced. Retry this PTS on the actual draw. */
     public fun prepare(renderer: AssRenderer?, ms: Long): Boolean {
         if (renderer !== owner) {
+            ahead?.reset()
+            replayed = false
             id = Any()
             owner = renderer
         }
@@ -47,6 +68,23 @@ public class DirectAssSurface(
             return true
         }
         require(renderer is NativeAssRenderer)
+        val queue = ahead
+        if (queue != null) {
+            val hit = queue.read(ms, renderer.acceptsMasks(id)) { bytes, offset, length ->
+                renderer.acceptsMasks(id) && replayMasks(bytes, offset, length, rgba, rows)
+            }
+            if (hit) {
+                replayed = true
+                markDirty()
+                return true
+            }
+            if (replayed) {
+                // libass compares to the producer's latest image, not our
+                // CPU pixels. Never reuse that comparison or a previous still.
+                id = Any()
+                replayed = false
+            }
+        }
         if (renderer.drawDirect(id, ms, cache, ::replaceGroups, ::replace)) return true
         // A preview can race a font or subtitle replacement. Never cache the
         // miss or fall through to the previous cue on a second miss at draw time.
@@ -58,10 +96,20 @@ public class DirectAssSurface(
     /**
      * Capture optional work under the surface lock. Invoke on the preview
      * worker AFTER releasing that lock. Returns the warmed PTS or null if
-     * superseded. No surface, image pointer or pixel buffer is captured.
+     * superseded. The optional queue owns its bytes. No native image
+     * pointer is retained and the worker never writes the output pixels.
      */
-    public fun cachePreview(ms: Long): (() -> Long?)? =
-        (owner as? NativeAssRenderer)?.cachePreview(id, ms, cache)
+    public fun cachePreview(ms: Long): (() -> Long?)? {
+        val renderer = owner as? NativeAssRenderer ?: return null
+        val token = id
+        val queue = ahead
+        if (queue != null && renderer.shouldStartAhead(token, ms)) {
+            queue.task(ms) { pts, data, offset, length ->
+                renderer.copyAhead(token, pts) { address -> packMasks(address, data, offset, length) }
+            }?.let { return it }
+        }
+        return renderer.cachePreview(token, ms, cache)
+    }
 
     private var dirty = true
 
@@ -83,6 +131,10 @@ public class DirectAssSurface(
     private fun finish(area: Int) {
         check(area >= 0)
         cache.composed(area)
+        markDirty()
+    }
+
+    private fun markDirty() {
         visible = (0 until height).any { rows.get(it).toInt() != 0 }
         dirty = true
     }

@@ -18,7 +18,17 @@ internal class StaticAssSpans private constructor(
     private val animated: BooleanArray,
     private val clipStarts: BooleanArray,
     private val movingDrawings: Map<Long, Int>,
+    private val bursts: LongArray,
 ) {
+    // Spend speculative time only around groups of moving vector drawings.
+    // These times control scheduling only, never which frame is displayed.
+    fun nearBurst(ms: Long): Boolean {
+        if (bursts.isEmpty()) return false
+        val i = java.util.Arrays.binarySearch(bursts, ms - 2000L)
+        val next = if (i < 0) -i - 1 else i
+        return next < bursts.size && bursts[next] <= ms + 2500L
+    }
+
     private fun indexAt(previous: Long): Int {
         // Avoid first-use initialization of Kotlin's array helpers in the
         // draw loop. On Android this took longer than a 24 fps frame.
@@ -87,6 +97,7 @@ internal class StaticAssSpans private constructor(
             var formatSeen = false
             val clips = HashSet<Long>()
             val moves = HashMap<Long, Int>()
+            val drawings = HashMap<Long, Int>()
             content.inputStream().bufferedReader(Charsets.UTF_8).useLines { lines ->
                 for (line in lines) {
                     if ('\u0000' in line || '\uFFFD' in line) return null
@@ -119,9 +130,12 @@ internal class StaticAssSpans private constructor(
                     if ("\\iclip(" in text || "\\clip(" in text) clips.add(start)
                     // A hint for speculative work only. Never mark animated
                     // lines static, change their times or rewrite their text.
-                    if (end - start >= 1000 && fields[8].isBlank() &&
-                        "\\move(" in text && drawing.containsMatchIn(text)
-                    ) moves[start] = (moves[start] ?: 0) + 1
+                    if ("\\move(" in text && drawing.containsMatchIn(text)) {
+                        drawings[start] = (drawings[start] ?: 0) + 1
+                        if (end - start >= 1000 && fields[8].isBlank()) {
+                            moves[start] = (moves[start] ?: 0) + 1
+                        }
+                    }
                     changes[start] = (changes[start] ?: 0) + dynamic
                     changes[end] = (changes[end] ?: 0) - dynamic
                     if (changes.size > MAX_BOUNDARIES) return null
@@ -137,7 +151,8 @@ internal class StaticAssSpans private constructor(
                 if ((moves[keys[i]] ?: 0) >= 8) dense[keys[i]] = active
                 active != 0
             }
-            return StaticAssSpans(keys, animated, BooleanArray(keys.size) { keys[it] in clips }, dense)
+            val bursts = keys.filter { (drawings[it] ?: 0) >= 8 }.toLongArray()
+            return StaticAssSpans(keys, animated, BooleanArray(keys.size) { keys[it] in clips }, dense, bursts)
         }
     }
 }

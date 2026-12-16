@@ -106,6 +106,31 @@ static void blend(uint32_t *out, const uint8_t *in, int length, const uint32_t *
     }
 }
 
+static int clip(const Image *p, int width, int height, int *left, int *top, int *cols, int *rows) {
+    if (!p->bitmap || p->w <= 0 || p->h <= 0 || p->stride < p->w ||
+        (p->color & 255) == 255 || p->dst_x >= width || p->dst_y >= height ||
+        p->dst_x <= -p->w || p->dst_y <= -p->h) return 0;
+    int x = p->dst_x < 0 ? 0 : p->dst_x;
+    int y = p->dst_y < 0 ? 0 : p->dst_y;
+    int w = p->w - (x - p->dst_x);
+    int h = p->h - (y - p->dst_y);
+    if (w > width - x) w = width - x;
+    if (h > height - y) h = height - y;
+    if ((size_t)(p->h - 1) > (SIZE_MAX - p->w) / p->stride) return 0;
+    *left = x;
+    *top = y;
+    *cols = w;
+    *rows = h;
+    return 1;
+}
+
+static void clear_rows(uint32_t *pixels, uint8_t *rows, int width, int height) {
+    for (int y = 0; y < height; ++y) {
+        if (rows[y]) memset(pixels + y * width, 0, width * sizeof *pixels);
+        rows[y] = 0;
+    }
+}
+
 // Return the clipped sum of mask areas, saturated at one frame. A negative
 // result is an invalid buffer. The accumulation cannot exceed two frames.
 JNIEXPORT jint JNICALL
@@ -120,25 +145,12 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
     uint8_t *rows = (*env)->GetDirectBufferAddress(env, occupied);
     if (!pixels || !rows) return -1;
 
-    if (!append) {
-        for (int y = 0; y < height; ++y) {
-            if (rows[y]) memset(pixels + y * width, 0, width * sizeof *pixels);
-            rows[y] = 0;
-        }
-    }
+    if (!append) clear_rows(pixels, rows, width, height);
     int area = 0;
     uint32_t table[256], color = 255;
     for (const Image *p = (const Image *)(uintptr_t)address; p; p = p->next) {
-        if (!p->bitmap || p->w <= 0 || p->h <= 0 || p->stride < p->w ||
-            (p->color & 255) == 255 || p->dst_x >= width || p->dst_y >= height ||
-            p->dst_x <= -p->w || p->dst_y <= -p->h) continue;
-        int x = p->dst_x < 0 ? 0 : p->dst_x;
-        int y = p->dst_y < 0 ? 0 : p->dst_y;
-        int w = p->w - (x - p->dst_x);
-        int h = p->h - (y - p->dst_y);
-        if (w > width - x) w = width - x;
-        if (h > height - y) h = height - y;
-        if ((size_t)(p->h - 1) > (SIZE_MAX - p->w) / p->stride) continue;
+        int x, y, w, h;
+        if (!clip(p, width, height, &x, &y, &w, &h)) continue;
         area += w * h;
         if (area > width * height) area = width * height;
         if (color != p->color) palette(table, color = p->color);
@@ -149,4 +161,89 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
         }
     }
     return area;
+}
+
+// The preview producer runs under the libass lock. Retain the nonzero
+// extent of each row, including empty rows for exact upload invalidation.
+// All records may be unaligned. A one-byte prefix also represents a clear.
+typedef struct {
+    uint32_t color;
+    uint16_t y, height;
+} LayerHeader;
+
+typedef struct {
+    uint16_t x, width;
+} RowHeader;
+
+static uint8_t *region(JNIEnv *env, jobject buffer, jint offset, jint size) {
+    if (offset < 0 || size <= 0 ||
+        (*env)->GetDirectBufferCapacity(env, buffer) < (jlong)offset + size) return NULL;
+    uint8_t *bytes = (*env)->GetDirectBufferAddress(env, buffer);
+    return bytes ? bytes + offset : NULL;
+}
+
+JNIEXPORT jint JNICALL
+Java_tv_nomercy_player_video_ass_DirectAssSurface_packMasks(
+    JNIEnv *env, jobject self, jlong address, jobject buffer, jint offset, jint size) {
+    (void) self;
+    uint8_t *out = region(env, buffer, offset, size);
+    if (!out) return -1;
+    const size_t cap = (size_t)size;
+    size_t pos = 0;
+    out[pos++] = 1;
+    for (const Image *p = (const Image *)(uintptr_t)address; p; p = p->next) {
+        int x, y, w, h;
+        if (!clip(p, 1920, 1080, &x, &y, &w, &h)) continue;
+        LayerHeader layer = { p->color, (uint16_t)y, (uint16_t)h };
+        if (cap - pos < sizeof layer) return 0;
+        memcpy(out + pos, &layer, sizeof layer);
+        pos += sizeof layer;
+        for (int j = y; j < y + h; j++) {
+            const uint8_t *src = p->bitmap + (size_t)(j - p->dst_y) * p->stride + (x - p->dst_x);
+            int l = 0, r = w;
+            while (l < r && !src[l]) l++;
+            while (r > l && !src[r - 1]) r--;
+            RowHeader row = { (uint16_t)(x + l), (uint16_t)(r - l) };
+            if (cap - pos < sizeof row + row.width) return 0;
+            memcpy(out + pos, &row, sizeof row);
+            pos += sizeof row;
+            memcpy(out + pos, src + l, row.width);
+            pos += row.width;
+        }
+    }
+    return (jint)pos;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
+    JNIEnv *env, jobject self, jobject buffer, jint offset, jint size, jobject rgba, jobject occupied) {
+    (void) self;
+    const int width = 1920, height = 1080;
+    const uint8_t *data = region(env, buffer, offset, size);
+    uint32_t *pixels = (uint32_t *)region(env, rgba, 0, width * height * 4);
+    uint8_t *rows = region(env, occupied, 0, height);
+    if (!data || !pixels || !rows || *data != 1) return JNI_FALSE;
+    clear_rows(pixels, rows, width, height);
+    uint32_t table[256], color = 255;
+    const size_t len = (size_t)size;
+    size_t pos = 1;
+    while (pos < len) {
+        LayerHeader layer;
+        if (len - pos < sizeof layer) return JNI_FALSE;
+        memcpy(&layer, data + pos, sizeof layer);
+        pos += sizeof layer;
+        if (layer.y + layer.height > height || !layer.height || (layer.color & 255) == 255) return JNI_FALSE;
+        if (color != layer.color) palette(table, color = layer.color);
+        for (int y = layer.y; y < layer.y + layer.height; y++) {
+            RowHeader row;
+            if (len - pos < sizeof row) return JNI_FALSE;
+            memcpy(&row, data + pos, sizeof row);
+            pos += sizeof row;
+            if (row.x + row.width > width || row.width > len - pos) return JNI_FALSE;
+            if (row.width) blend(pixels + y * width + row.x, data + pos, row.width, table, color);
+            pos += row.width;
+            rows[y] = 1;
+        }
+    }
+    return JNI_TRUE;
 }

@@ -12,6 +12,64 @@ import kotlin.test.assertFalse
 
 class DirectAssSurfaceTest {
     @Test
+    fun queuedMasksMatchEveryPixelAcrossMotionSeekFontTrackChangeAndClear() {
+        assumeTrue(DirectAssSurface.available)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val control = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        try {
+            val script = skeletonAss("DejaVu Serif").substringBefore("Dialogue:") + buildString {
+                appendLine("""Dialogue: 3,0:00:00.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(40,40)\clip(0,0,1920,1080)}Text""")
+                repeat(12) { i ->
+                    val color = if (i % 2 == 0) "00FF00" else "0000FF"
+                    appendLine("Dialogue: 2,0:00:01.00,0:00:02.50,Skeleton,,0,0,0,," +
+                        """{\an7\move($i,10,75,400)\1c&H$color&\alpha&H80&\p1}m 0 0 l 0 100 80 20""")
+                }
+            }
+            val candidates = listOf(renderer, control)
+            val actual = IntArray(1920 * 1080)
+            val expected = IntArray(actual.size)
+            val surface = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead() }
+            val reference = DirectAssSurface(1920, 1080, true, true)
+            for (r in candidates) {
+                r.storageSize(1920, 1080)
+                r.frameSize(1920, 1080)
+                r.loadTrack(script)
+            }
+            fun draw(s: DirectAssSurface, r: NativeAssRenderer, ms: Long, output: IntArray) {
+                assertTrue(s.prepare(r, ms))
+                s.upload { y, count, buffer ->
+                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(output, y * 1920, count * 1920)
+                }
+            }
+            fun compare(ms: Long, hit: Boolean) {
+                draw(surface, renderer, ms, actual)
+                draw(reference, control, ms, expected)
+                assertTrue(surface.replayed == hit, "Unexpected read-ahead result at $ms")
+                assertTrue(actual.contentEquals(expected), "Wrong pixels at $ms")
+                surface.cachePreview(ms)?.invoke()
+            }
+            fun pts(i: Int) = i * 1001L / 24
+            for (i in 0..62) compare(pts(i), i > 24)
+            assertFalse(actual.any { it != 0 })
+            for (i in 0..29) compare(pts(i), i > 24)
+            compare(pts(30) - 1, false)
+            compare(pts(31), false)
+            compare(pts(32), true)
+            val face = assertNotNull(javaClass.getResourceAsStream("/tv/nomercy/player/video/ass/TestFaceSerif.ttf"))
+                .use { it.readBytes() }
+            for (r in candidates) r.addFont("DejaVu Serif", face)
+            for (i in 33..58) compare(pts(i), i > 57)
+            for (r in candidates) r.loadTrack(skeletonAss().substringBefore("Dialogue:"))
+            compare(pts(59), false)
+            assertFalse(actual.any { it != 0 })
+        } finally {
+            renderer.release()
+            control.release()
+        }
+    }
+
+    @Test
     fun drawingGroupsPreserveLayerOrderAndTheExactHandoffAtBothEdges() {
         assumeTrue(DirectAssSurface.available)
         val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
