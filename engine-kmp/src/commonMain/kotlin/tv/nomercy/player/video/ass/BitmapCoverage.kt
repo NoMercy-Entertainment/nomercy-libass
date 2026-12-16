@@ -26,5 +26,8 @@ internal inline fun copyCoverage(
     if (count == 0) return ByteArray(0)
     val pixels = allocate(stride * height)
     copy(pixels, count)
+    // A previous, wider mask may have used the same storage. Never read
+    // the missing tail from native memory or carry it into the new frame.
+    if (count < pixels.size) pixels.fill(0, fromIndex = count)
     return pixels
 }

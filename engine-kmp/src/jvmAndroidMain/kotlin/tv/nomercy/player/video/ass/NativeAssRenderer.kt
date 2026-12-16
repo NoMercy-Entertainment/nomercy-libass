@@ -278,6 +278,7 @@ internal class NativeAssRenderer(
 
     private fun disposeTrack() {
         lastStill = null
+        imageReader.clear()
         track?.let { lib.ass_free_track(it) }
         track = null
     }

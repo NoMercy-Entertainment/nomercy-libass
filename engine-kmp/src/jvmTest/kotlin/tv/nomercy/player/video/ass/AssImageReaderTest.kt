@@ -12,10 +12,66 @@ import com.sun.jna.Memory
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class AssImageReaderTest {
+    private fun masks(reader: AssImageReader, vararg widths: Int): List<ByteArray> {
+        val chain = widths.map { width ->
+            AssImageStruct().apply {
+                w = width
+                h = 1
+                stride = width
+            }
+        }
+        chain.forEachIndexed { index, node ->
+            node.next = chain.getOrNull(index + 1)?.pointer
+            node.write()
+        }
+        return try {
+            reader.read(chain.firstOrNull()?.pointer).map { it.pixels }
+        } finally {
+            // Keep each native node alive until the reader reaches the end.
+            java.lang.ref.Reference.reachabilityFence(chain)
+        }
+    }
+
+    @Test
+    fun reorderedMasksReuseStorageWithoutAliasingRuns() {
+        val reader = AssImageReader()
+        val before = masks(reader, 2, 5, 2)
+        val after = masks(reader, 5, 2, 2)
+        assertSame(before[1], after[0])
+        assertSame(before[0], after[1])
+        assertSame(before[2], after[2])
+        assertNotSame(after[1], after[2])
+    }
+
+    @Test
+    fun smallerOrEmptyFramesRetireUnusedCoverage() {
+        val reader = AssImageReader()
+        val full = masks(reader, 3, 5)
+        val short = masks(reader, 3)
+        assertSame(full[0], short[0])
+        val again = masks(reader, 3, 5)
+        assertNotSame(full[1], again[1])
+        assertTrue(reader.read(null).isEmpty())
+        val restarted = masks(reader, 3, 5)
+        assertNotSame(again[0], restarted[0])
+        assertNotSame(again[1], restarted[1])
+    }
+
+    @Test
+    fun emptyNodesDoNotReserveMasksFromPreviousPictures() {
+        val reader = AssImageReader()
+        val before = masks(reader, 7, 9)
+        val after = masks(reader, 0, 7)
+        assertEquals(0, after[0].size)
+        assertSame(before[0], after[1])
+        assertNotSame(before[1], masks(reader, 7, 9)[1])
+    }
+
     @Test
     fun readsLinkedRunsWithNativeAlignmentAndNoFinalRowPadding() {
         val reader = AssImageReader()

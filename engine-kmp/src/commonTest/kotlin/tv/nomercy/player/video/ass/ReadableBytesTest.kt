@@ -26,7 +26,7 @@ class ReadableBytesTest {
 
     @Test
     fun reusesTheFullDestinationAndLimitsTheNativeRead() {
-        val pooled = ByteArray(8)
+        val pooled = ByteArray(8) { 42 }
         val pixels = copyCoverage(4, 2, 3, { size ->
             assertEquals(8, size)
             pooled
