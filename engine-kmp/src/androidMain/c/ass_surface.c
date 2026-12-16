@@ -1,0 +1,92 @@
+// Copyright (c) NoMercy Entertainment. SPDX-License-Identifier: Apache-2.0
+#include <jni.h>
+#include <stdint.h>
+#include <string.h>
+
+// Public ASS_Image prefix in libass 0.17.5. We never own a node, retain a
+// pointer or link a second copy of libass. Kotlin holds the lock for this call.
+typedef struct Image {
+    int w, h, stride;
+    const uint8_t *bitmap;
+    uint32_t color;
+    int dst_x, dst_y;
+    const struct Image *next;
+} Image;
+
+static inline uint32_t scale(uint32_t pair, uint32_t alpha) {
+    const uint32_t mask = 0xff00ff;
+    uint32_t p = (pair & mask) * alpha;
+    return ((p + 0x10001 + ((p >> 8) & mask)) >> 8) & mask;
+}
+
+// libass uses RRGGBB and inverse alpha. Android GL expects premultiplied
+// R,G,B,A bytes. Both multiplies truncate separately, as in AssComposite.kt.
+static void palette(uint32_t *table, uint32_t color) {
+    uint32_t rb = (color >> 24) | ((color & 0xff00) << 8);
+    uint32_t ga = ((color >> 16) & 255) | 0xff0000;
+    for (unsigned i = 0; i < 256; ++i) {
+        uint32_t a = i * (255 - (color & 255)) / 255;
+        table[i] = scale(rb, a) | (scale(ga, a) << 8);
+    }
+}
+
+static void blend(uint32_t *out, const uint8_t *in, int length, const uint32_t *table) {
+    for (int x = 0; x < length;) {
+        // A libass bitmap can be very sparse. The last row has no padding.
+        if (length - x >= 8) {
+            uint64_t coverage;
+            memcpy(&coverage, in + x, sizeof coverage);
+            if (!coverage) {
+                x += 8;
+                continue;
+            }
+        }
+        int end = length - x < 8 ? length : x + 8;
+        for (; x < end; ++x) {
+            uint32_t src = table[in[x]];
+            if (!src) continue;
+            uint32_t inv = 255 - (src >> 24);
+            uint32_t dst = out[x];
+            if (inv && dst) src += scale(dst, inv) | (scale(dst >> 8, inv) << 8);
+            out[x] = src;
+        }
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_tv_nomercy_player_video_ass_DirectAssSurface_compose(
+    JNIEnv *env, jobject self, jlong address, jobject buffer, jobject occupied,
+    jint width, jint height) {
+    (void) self;
+    if (width < 1 || width > 1920 || height < 1 || height > 1080 ||
+        (*env)->GetDirectBufferCapacity(env, buffer) < width * height * 4 ||
+        (*env)->GetDirectBufferCapacity(env, occupied) < height) return JNI_FALSE;
+    uint32_t *pixels = (*env)->GetDirectBufferAddress(env, buffer);
+    uint8_t *rows = (*env)->GetDirectBufferAddress(env, occupied);
+    if (!pixels || !rows) return JNI_FALSE;
+
+    for (int y = 0; y < height; ++y) {
+        if (rows[y]) memset(pixels + y * width, 0, width * sizeof *pixels);
+        rows[y] = 0;
+    }
+    uint32_t table[256], color = 255;
+    for (const Image *p = (const Image *)(uintptr_t)address; p; p = p->next) {
+        if (!p->bitmap || p->w <= 0 || p->h <= 0 || p->stride < p->w ||
+            (p->color & 255) == 255 || p->dst_x >= width || p->dst_y >= height ||
+            p->dst_x <= -p->w || p->dst_y <= -p->h) continue;
+        int x = p->dst_x < 0 ? 0 : p->dst_x;
+        int y = p->dst_y < 0 ? 0 : p->dst_y;
+        int w = p->w - (x - p->dst_x);
+        int h = p->h - (y - p->dst_y);
+        if (w > width - x) w = width - x;
+        if (h > height - y) h = height - y;
+        if ((size_t)(p->h - 1) > (SIZE_MAX - p->w) / p->stride) continue;
+        if (color != p->color) palette(table, color = p->color);
+        for (int row = y; row < y + h; ++row) {
+            const uint8_t *src = p->bitmap + (size_t)(row - p->dst_y) * p->stride;
+            blend(pixels + row * width + x, src + (x - p->dst_x), w, table);
+            rows[row] = 1;
+        }
+    }
+    return JNI_TRUE;
+}

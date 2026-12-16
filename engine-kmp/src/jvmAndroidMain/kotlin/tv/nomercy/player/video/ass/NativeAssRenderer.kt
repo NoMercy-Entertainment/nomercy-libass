@@ -141,6 +141,7 @@ internal class NativeAssRenderer(
         // A host that knows the decoded size outranks the script, and keeps
         // outranking it: the next track must not quietly take the answer back.
         lastStill = null
+        directOwner = null
         hostStorage = width > 0 && height > 0
         storageWidth = width.coerceAtLeast(0)
         storageHeight = height.coerceAtLeast(0)
@@ -158,6 +159,7 @@ internal class NativeAssRenderer(
     override fun fontScale(scale: Double): Unit = lock.withLock {
         if (released) return
         lastStill = null
+        directOwner = null
         fontScale = scale
         renderer?.let { applyFontScale(it) }
     }
@@ -165,6 +167,7 @@ internal class NativeAssRenderer(
     override fun frameSize(width: Int, height: Int): Unit = lock.withLock {
         if (released) return
         lastStill = null
+        directOwner = null
         this.width = width.coerceAtLeast(1)
         this.height = height.coerceAtLeast(1)
         renderer?.let { applySize(it) }
@@ -194,17 +197,52 @@ internal class NativeAssRenderer(
             val previous = lastStill
             if (previous != null && spans?.sameStill(lastTime, timeMillis) == true) return previous
             lastStill = null
+            val afterDirect = directOwner != null
+            directOwner = null
             val changed = IntArray(1)
             val head: Pointer? = lib.ass_render_frame(target, loaded, timeMillis, changed)
             val frame = AssFrame(
                 images = imageReader.read(head),
-                changed = changed[0] != 0,
+                changed = afterDirect || changed[0] != 0,
             )
             if (spans != null && spans.sameStill(timeMillis, timeMillis)) {
                 lastTime = timeMillis
                 lastStill = frame.copy(changed = false)
             }
             return frame
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    // The texture token is deliberately separate from the surface so the
+    // renderer never retains a released direct buffer. Ordinary render() calls
+    // and geometry changes also invalidate this token.
+    private var directOwner: Any? = null
+
+    internal fun drawDirect(id: Any, ms: Long, replace: (Long) -> Unit): Boolean {
+        if (!lock.tryLock()) {
+            dropped.incrementAndGet()
+            return false
+        }
+        try {
+            val same = id === directOwner
+            if (same && staticSpans?.sameStill(lastTime, ms) == true) return true
+            directOwner = null
+            lastStill = null
+            imageReader.clear()
+            val target = if (released) null else activeRenderer()
+            val loaded = if (target == null) null else activeTrack()
+            if (target == null || loaded == null) {
+                replace(0L)
+                return true
+            }
+            val changed = IntArray(1)
+            val head = lib.ass_render_frame(target, loaded, ms, changed)
+            if (!same || changed[0] != 0) replace(Pointer.nativeValue(head))
+            lastTime = ms
+            directOwner = id
+            return true
         } finally {
             lock.unlock()
         }
@@ -278,6 +316,7 @@ internal class NativeAssRenderer(
 
     private fun disposeTrack() {
         lastStill = null
+        directOwner = null
         imageReader.clear()
         track?.let { lib.ass_free_track(it) }
         track = null

@@ -72,6 +72,7 @@ def replay(args, track, times):
             data=base64.b64encode(bundle.getbuffer()))
         result = adb('am', 'instrument', '-w', '-e', 'class', TEST, '-e', 'episodeRun', run,
                      '-e', 'counter', str(track == 'counter').lower(),
+                     '-e', 'surface', args.surface,
                      PACKAGE + '/androidx.test.runner.AndroidJUnitRunner').decode()
         if 'OK (1 test)' not in result:
             raise RuntimeError(result)
@@ -102,6 +103,8 @@ def main():
     parser.add_argument('out', type=Path)
     parser.add_argument('--serial', required=True)
     parser.add_argument('--adb', default='adb')
+    parser.add_argument('--surface', choices=['default', 'direct', 'compare'], default='default',
+                        help='compare also checks every uploaded pixel against the Kotlin compositor')
     args = parser.parse_args()
     times = times_for(args.inputs / 'frames.csv')
     args.out.mkdir(parents=True, exist_ok=False)
@@ -114,6 +117,7 @@ def main():
     files = ['frames.csv', 'counter-full.ass', 'unstamped-full.ass', 'fonts-used/fonts.json']
     metadata = {p: hashlib.sha256((args.inputs / p).read_bytes()).hexdigest() for p in files}
     metadata['test_apk'] = apk_hash
+    metadata['surface'] = args.surface
     (args.out / 'sha256.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
     for track in ('unstamped', 'counter'):
         replay(args, track, times)

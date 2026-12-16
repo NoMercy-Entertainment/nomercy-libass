@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import tv.nomercy.player.video.subtitles.AssFrameCompositor
 import java.io.File
+import java.nio.ByteOrder
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -44,9 +45,33 @@ class EpisodeProfileTest {
             val rows = StringBuilder("time_ms,images,changed,render_ns,blend_ns,pixel_hash,stamp\n")
             var visible = false
             var stamp = -1
+            val mode = InstrumentationRegistry.getArguments().getString("surface") ?: "default"
+            val direct = if (mode == "default") null else DirectAssSurface(1920, 1080)
+            val actual = if (direct == null) null else IntArray(1920 * 1080)
             runBlocking {
                 for ((index, time) in times.withIndex()) {
                     val begin = System.nanoTime()
+                    if (direct != null && actual != null) {
+                        assertTrue(direct.prepare(renderer, time))
+                        val end = System.nanoTime()
+                        var uploaded = false
+                        direct.upload { y, count, buffer ->
+                            uploaded = true
+                            buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(actual, 1920 * y, 1920 * count)
+                        }
+                        if (mode == "compare") {
+                            val frame = assertNotNull(renderer.render(time))
+                            val expected = compositor.composite(frame.images.map { run ->
+                                val c = run.colour
+                                run.copy(colour = (c and 0x00ff00ff) or ((c ushr 16) and 0xff00) or ((c and 0xff00) shl 16))
+                            }, 1920, 1080)
+                            assertTrue(expected.contentEquals(actual), "RGBA mismatch at $time ms")
+                        }
+                        if (direct.visible) visible = true
+                        if (stamped) stamp = readStamp(actual)
+                        rows.appendLine("$time,-1,$uploaded,${end - begin},0,,$stamp")
+                        continue
+                    }
                     val frame = assertNotNull(renderer.render(time))
                     val copied = System.nanoTime()
                     val pixels = if (frame.changed) {
