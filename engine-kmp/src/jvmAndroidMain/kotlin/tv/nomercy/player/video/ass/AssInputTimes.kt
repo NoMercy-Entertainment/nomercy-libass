@@ -25,6 +25,33 @@ public class AssInputTimes {
         length = 0
     }
 
+    // A worker may look past the last compressed sample on an established
+    // clock, never across a known gap, missing anchor or reset.
+    @Synchronized
+    internal fun atTail(anchor: Long, last: Long): Boolean {
+        var found = false
+        for (i in 0 until length) {
+            val value = samples[i]
+            if (value == anchor) found = true
+            if (value > last) return false
+        }
+        return found && last > anchor
+    }
+
+    // Only repair a one-millisecond slip with an actual, unambiguous
+    // decoder timestamp. A wider divergence is a normal cache miss.
+    @Synchronized
+    internal fun observed(ms: Long): Long? {
+        var match = -1L
+        for (i in 0 until length) {
+            val value = samples[i]
+            if (value - ms !in -1L..1L) continue
+            if (match >= 0 && value != match) return null
+            match = value
+        }
+        return if (match >= 0) match else null
+    }
+
     // Only advance from a known sample through consecutive video times.
     // Wait for input if the decoder has not yet been given the next frame.
     @Synchronized

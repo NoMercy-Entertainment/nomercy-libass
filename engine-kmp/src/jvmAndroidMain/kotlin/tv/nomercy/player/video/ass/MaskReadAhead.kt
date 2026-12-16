@@ -10,8 +10,8 @@ import kotlin.concurrent.withLock
  * reader can use any completed frame while libass is busy with a later one.
  * On a miss it waits for at most the single write in progress and retries.
  * With decoder input timestamps, also start during the first cycle after
- * resume. Without them only predict 24000/1001 video. All misses still
- * render the exact requested time on demand.
+ * resume. Extend an established 24000/1001 clock past the input tail,
+ * correcting it with actual timestamps. A miss always draws on demand.
  */
 internal class MaskReadAhead(
     private val capacity: Int = 8 * 1024 * 1024,
@@ -19,6 +19,9 @@ internal class MaskReadAhead(
 ) {
     private class Slot(val ms: Long, val start: Int, val space: Int) {
         var length = 0
+        var provisional = false
+        var usable = true
+        var replaces: Slot? = null
     }
 
     private val ready = ArrayDeque<Slot>()
@@ -45,7 +48,7 @@ internal class MaskReadAhead(
     @Synchronized
     private fun take(ms: Long, use: (ByteBuffer, Int, Int) -> Boolean): Boolean {
         val slot = ready.firstOrNull() ?: return false
-        if (slot.ms != ms || !use(checkNotNull(store), slot.start, slot.length)) return false
+        if (!slot.usable || slot.ms != ms || !use(checkNotNull(store), slot.start, slot.length)) return false
         ready.removeFirst()
         return true
     }
@@ -91,10 +94,6 @@ internal class MaskReadAhead(
     }
 
     private fun record(ms: Long) {
-        if (inputs != null) {
-            current = ms
-            return
-        }
         if (ms == current) return
         val elapsed = ms - history[cursor]
         // A 41 ms step next to a single off-grid timestamp can shrink
@@ -136,7 +135,7 @@ internal class MaskReadAhead(
     fun task(ms: Long, pack: (Long, ByteBuffer, Int, Int) -> Int): (() -> Long?)? {
         if (disabled || ms != current || current < 0L) return null
         if (inputs == null && count <= history.size) return null
-        if (inputs != null && inputs.next(ready.lastOrNull()?.ms ?: current) == null) return null
+        if (inputs != null && inputs.next(ms) == null) return null
         val token = epoch
         return {
             // At most one cycle per worker invocation, even if a consumer
@@ -150,12 +149,26 @@ internal class MaskReadAhead(
 
     @Synchronized
     private fun reserve(token: Long): Slot? {
-        if (disabled || epoch != token || ready.size >= history.size) return null
+        if (disabled || epoch != token) return null
+        if (inputs != null) {
+            for (slot in ready) {
+                if (!slot.provisional) continue
+                val observed = inputs.observed(slot.ms) ?: continue
+                slot.provisional = false
+                if (observed != slot.ms) {
+                    // The writer owns this allocation until publication. Keep the
+                    // old extent reserved even on failure. Never expose a partial
+                    // replacement to the consumer or discard later exact slots.
+                    slot.usable = false
+                    return Slot(observed, slot.start, slot.length).also { it.replaces = slot }
+                }
+            }
+        }
+        if (ready.size >= history.size) return null
         val last = ready.lastOrNull()?.ms ?: current
-        val next = if (inputs != null) {
-            inputs.next(last) ?: return null
-        } else {
-            if (count <= history.size) return null
+        val submitted = inputs?.next(last)
+        val next = submitted ?: run {
+            if (count <= history.size || inputs?.atTail(current, last) == false) return null
             val prediction = history[(cursor + ready.size) % history.size] + 1001L
             if (prediction - last !in 41L..43L) return null
             prediction
@@ -170,6 +183,7 @@ internal class MaskReadAhead(
             head > capacity - tail -> Slot(next, 0, head)
             else -> Slot(next, tail, capacity - tail)
         }
+        slot.provisional = inputs != null && submitted == null
         return if (slot.space >= minSpace) slot else null
     }
 
@@ -187,11 +201,19 @@ internal class MaskReadAhead(
             synchronized(this) {
                 if (epoch != token) return false
                 if (length !in 1..slot.space) {
-                    if (length == 0) minSpace = minOf(capacity, slot.space + 1)
+                    if (length == 0 && slot.replaces == null) minSpace = minOf(capacity, slot.space + 1)
                     return false
                 }
                 slot.length = length
-                ready.addLast(slot)
+                val old = slot.replaces
+                if (old == null) {
+                    ready.addLast(slot)
+                } else {
+                    // An unusable slot cannot be consumed while the writer is
+                    // active. A reset would have changed the epoch above.
+                    slot.replaces = null
+                    ready[ready.indexOf(old)] = slot
+                }
                 // Nearby masks are usually of similar size. Avoid a full
                 // libass render for a tiny free suffix on every frame.
                 // An empty queue always offers the entire buffer again.

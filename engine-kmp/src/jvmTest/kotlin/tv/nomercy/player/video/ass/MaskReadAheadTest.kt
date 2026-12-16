@@ -71,6 +71,82 @@ class MaskReadAheadTest {
     }
 
     @Test
+    fun producerExtendsTheInputTailAndRepairsAOneMillisecondSlipBeforeUse() {
+        for (error in listOf(-1L, 1L)) {
+            val inputs = AssInputTimes()
+            val q = MaskReadAhead(24 * 8, inputs)
+            val work = mutableListOf<Long>()
+            fun fill(index: Int) {
+                q.task(pts(index)) { ms, bytes, start, space ->
+                    assertTrue(space >= 8)
+                    work.add(ms)
+                    bytes.putLong(start, ms)
+                    8
+                }?.invoke()
+            }
+            fun draw(ms: Long): Boolean = q.read(ms, true) { data, offset, _ ->
+                assertEquals(ms, data.getLong(offset))
+                true
+            }
+            for (i in 0..28) inputs.offer(pts(i) * 1000)
+            for (i in 0..24) {
+                assertEquals(i > 0, draw(pts(i)))
+                fill(i)
+            }
+            assertTrue(pts(48) in work)
+            val real = pts(30) + error
+            inputs.offer(real * 1000)
+            inputs.offer(pts(29) * 1000)
+            fill(24)
+            assertEquals(1, work.count { it == real })
+            assertEquals(1, work.count { it == pts(30) })
+            for (i in 25..48) assertTrue(draw(if (i == 30) real else pts(i)))
+        }
+    }
+
+    @Test
+    fun oversizedCorrectionCannotPublishPartialBytesOrDamageTheFollowingMask() {
+        val inputs = AssInputTimes()
+        val q = MaskReadAhead(24 * 16, inputs)
+        for (i in 0..26) inputs.offer(pts(i) * 1000)
+        for (i in 0..24) {
+            assertEquals(i > 0, consume(q, pts(i)))
+            q.task(pts(i), ::store)?.invoke()
+        }
+        val real = pts(28) - 1
+        inputs.offer(real * 1000)
+        assertNotNull(q.task(pts(24)) { ms, bytes, pos, space ->
+            assertEquals(real, ms)
+            bytes.putLong(pos, -1L)
+            assertTrue(space in 8..14)
+            0
+        }).invoke()
+        for (i in 25..27) assertTrue(consume(q, pts(i)))
+        assertFalse(consume(q, real))
+        assertTrue(consume(q, pts(29)))
+    }
+
+    @Test
+    fun inputClockDoesNotExtrapolateAcrossKnownGapsOrAfterReset() {
+        val inputs = AssInputTimes()
+        val q = MaskReadAhead(inputs = inputs)
+        for (i in 0..26) inputs.offer(pts(i) * 1000)
+        inputs.offer(pts(29) * 1000)
+        for (i in 0..24) consume(q, pts(i))
+        val queued = mutableListOf<Long>()
+        assertNotNull(q.task(pts(24)) { ms, _, _, _ -> queued.add(ms); 8 }).invoke()
+        assertEquals(listOf(pts(25), pts(26)), queued)
+        val job = assertNotNull(q.task(pts(24), ::store))
+        inputs.reset()
+        job()
+        assertNull(q.task(pts(24), ::store))
+        assertFalse(inputs.atTail(pts(24), pts(26)))
+        inputs.offer(pts(25) * 1000)
+        inputs.offer(pts(25) * 1000 + 1000)
+        assertNull(inputs.observed(pts(25)))
+    }
+
+    @Test
     fun staleOrMissingSamplesCannotAuthorizeAnotherDraw() {
         val inputs = AssInputTimes()
         val q = MaskReadAhead(inputs = inputs)
