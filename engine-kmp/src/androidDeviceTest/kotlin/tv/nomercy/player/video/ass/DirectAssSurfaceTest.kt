@@ -73,6 +73,18 @@ class DirectAssSurfaceTest {
             for (i in 24..32) compare(sample(i), i > 24)
             inputs.reset()
             surface.cancelReadAhead()
+
+            // Resume with only a paused decoder output. A different rate
+            // must not enable prediction, even when the script is moving.
+            val origin = pts(24) * 1000L
+            inputs.offer(origin)
+            compare(pts(24), false)
+            assertTrue(surface.pausedPreview(origin, 25f) == null)
+            assertTrue(surface.pausedPreview(origin, Float.NaN) == null)
+            assertNotNull(surface.pausedPreview(origin, 24000f / 1001f)).invoke()
+            for (i in 25..48) compare(pts(i), true)
+            inputs.reset()
+            surface.cancelReadAhead()
         } finally {
             renderer.release()
             control.release()

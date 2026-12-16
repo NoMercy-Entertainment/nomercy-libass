@@ -113,6 +113,21 @@ public class DirectAssSurface(
         return renderer.cachePreview(token, ms, cache)
     }
 
+    /**
+     * Fill from the current paused frame if Media3 knows the stream clock.
+     * Capture under the owner lock and invoke on the preparation worker.
+     * A stale job cannot move the queue past a different displayed frame.
+     */
+    public fun pausedPreview(timeUs: Long, frameRate: Float): (() -> Long?)? {
+        val queue = ahead ?: return null
+        val renderer = owner as? NativeAssRenderer ?: return null
+        val token = id
+        if (frameRate !in 23.975f..23.977f || !renderer.shouldStartAhead(token, timeUs / 1000L)) return null
+        return queue.prime(timeUs) { pts, data, offset, length ->
+            renderer.copyAhead(token, pts) { address -> packMasks(address, data, offset, length) }
+        }
+    }
+
     private var dirty = true
 
     private fun replace(address: Long) {

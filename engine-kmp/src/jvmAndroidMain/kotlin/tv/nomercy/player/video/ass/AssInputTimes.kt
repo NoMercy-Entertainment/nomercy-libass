@@ -28,14 +28,14 @@ public class AssInputTimes {
     // A worker may look past the last compressed sample on an established
     // clock, never across a known gap, missing anchor or reset.
     @Synchronized
-    internal fun atTail(anchor: Long, last: Long): Boolean {
+    internal fun atTail(anchor: Long, last: Long, paused: Boolean = false): Boolean {
         var found = false
         for (i in 0 until length) {
             val value = samples[i]
             if (value == anchor) found = true
             if (value > last) return false
         }
-        return found && last > anchor
+        return found && (last > anchor || (paused && last == anchor))
     }
 
     // Only repair a one-millisecond slip with an actual, unambiguous

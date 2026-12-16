@@ -137,20 +137,34 @@ internal class MaskReadAhead(
         if (disabled || ms != current || current < 0L) return null
         if (inputs == null && count <= history.size) return null
         if (inputs != null && inputs.next(ms) == null) return null
+        return fill(-1L, pack)
+    }
+
+    // Only the paused output of a known 24000/1001 stream can supply
+    // this origin. There may be no successor in MediaCodec yet. Keep
+    // these estimates provisional until actual decoder times arrive.
+    @Synchronized
+    fun prime(timeUs: Long, pack: (Long, ByteBuffer, Int, Int) -> Int): (() -> Long?)? {
+        if (disabled || inputs == null || timeUs < 0 || current != timeUs / 1000L) return null
+        return fill(timeUs, pack)
+    }
+
+    private fun fill(originUs: Long, pack: (Long, ByteBuffer, Int, Int) -> Int): () -> Long? {
         val token = epoch
         return {
             // At most one cycle per worker invocation, even if a consumer
             // keeps pace. A seek or source change revokes outstanding jobs.
             for (i in history.indices) {
-                if (!writeOne(token, pack)) break
+                if (!writeOne(token, originUs, pack)) break
             }
             null
         }
     }
 
     @Synchronized
-    private fun reserve(token: Long): Slot? {
+    private fun reserve(token: Long, originUs: Long): Slot? {
         if (disabled || epoch != token) return null
+        if (originUs >= 0L && current != originUs / 1000L) return null
         if (inputs != null) {
             for (slot in ready) {
                 if (!slot.provisional) continue
@@ -169,8 +183,16 @@ internal class MaskReadAhead(
         val last = ready.lastOrNull()?.ms ?: current
         val submitted = inputs?.next(last)
         val next = submitted ?: run {
-            if (count <= history.size || inputs?.atTail(current, last) == false) return null
-            val prediction = history[(cursor + ready.size) % history.size] + 1001L
+            val prediction = if (originUs >= 0L) {
+                if (inputs?.atTail(current, last, paused = true) != true) return null
+                // Keep sub-millisecond phase. Avoid multiplying a full
+                // timestamp, and never step over a known input gap.
+                val delta = originUs % 1000L * 24L + (ready.size + 1) * 1_001_000L
+                current + (delta + 12L) / 24_000L
+            } else {
+                if (count <= history.size || inputs?.atTail(current, last) == false) return null
+                history[(cursor + ready.size) % history.size] + 1001L
+            }
             if (prediction - last !in 41L..43L) return null
             prediction
         }
@@ -188,10 +210,10 @@ internal class MaskReadAhead(
         return if (slot.space >= minSpace) slot else null
     }
 
-    private fun writeOne(token: Long, pack: (Long, ByteBuffer, Int, Int) -> Int): Boolean {
+    private fun writeOne(token: Long, originUs: Long, pack: (Long, ByteBuffer, Int, Int) -> Int): Boolean {
         if (writer.hasQueuedThreads() || !writer.tryLock()) return false
         try {
-            val slot = reserve(token) ?: return false
+            val slot = reserve(token, originUs) ?: return false
             val bytes = store ?: try {
                 ByteBuffer.allocateDirect(capacity).also { store = it }
             } catch (_: OutOfMemoryError) {

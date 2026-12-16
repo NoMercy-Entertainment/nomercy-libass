@@ -31,6 +31,71 @@ class MaskReadAheadTest {
             true
         }
 
+    @Test
+    fun pausedOriginKeepsItsFractionalPhaseWithoutInventingDecoderSamples() {
+        for (phase in listOf(0L, 167L, 500L, 999L)) {
+            val inputs = AssInputTimes()
+            val q = MaskReadAhead(500, inputs)
+            val us = 50051000L + phase
+            assertFalse(consume(q, us / 1000L))
+            inputs.offer(us)
+            assertNull(q.task(50051L, ::store))
+            assertNotNull(q.prime(us, ::store)).invoke()
+            assertNull(inputs.next(50051L))
+            for (i in 1..24) {
+                val expected = (us + (i * 1_001_000L + 12L) / 24L) / 1000L
+                assertTrue(consume(q, expected), "phase=$phase i=$i")
+            }
+            assertFalse(consume(q, 51094L))
+        }
+    }
+
+    @Test
+    fun pauseCannotCrossAKnownGapOrAnAbsentOrigin() {
+        for (anchor in listOf(true, false)) {
+            val inputs = AssInputTimes()
+            val q = MaskReadAhead(500, inputs)
+            val us = 50051500L
+            if (anchor) {
+                inputs.offer(us)
+                inputs.offer(us + 125125L)
+            }
+            assertFalse(consume(q, 50051L))
+            assertNotNull(q.prime(us) { _, _, _, _ -> error("unconfirmed origin or known gap") }).invoke()
+            assertFalse(consume(q, 50093L))
+        }
+    }
+
+    @Test
+    fun stalePausedWorkCannotFillAfterAnotherDrawOrResetToTheSameTime() {
+        for (reset in listOf(true, false)) {
+            val inputs = AssInputTimes()
+            val q = MaskReadAhead(500, inputs)
+            inputs.offer(50051500L)
+            assertFalse(consume(q, 50051L))
+            val work = assertNotNull(q.prime(50051500L) { _, _, _, _ -> error("stale work") })
+            if (reset) q.reset()
+            assertFalse(consume(q, if (reset) 50051L else 50093L))
+            work()
+        }
+    }
+
+    @Test
+    fun lateInputOverridesAPausedPredictionAndWrongBytesNeverReachTheConsumer() {
+        for (refill in listOf(true, false)) {
+            val inputs = AssInputTimes()
+            val q = MaskReadAhead(500, inputs)
+            inputs.offer(50051500L)
+            assertFalse(consume(q, 50051L))
+            val work = assertNotNull(q.prime(50051500L, ::store))
+            work()
+            inputs.offer(50092000L)
+            if (refill) work()
+            assertEquals(refill, consume(q, 50092L))
+            assertTrue(consume(q, 50134L))
+        }
+    }
+
     private fun prime(q: MaskReadAhead) {
         for (i in 0..24) {
             assertFalse(consume(q, pts(i)))
