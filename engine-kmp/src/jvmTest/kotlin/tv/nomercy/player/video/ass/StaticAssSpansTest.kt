@@ -102,6 +102,39 @@ class StaticAssSpansTest {
     }
 
     @Test
+    fun shortIntegerWindowsDistinguishFilmRatesFromWholeFrames() {
+        fun predict(times: List<Long>, target: Long): List<Long> {
+            val cache = DirectMaskBudget(1920, 1080, true, true)
+            for (t in times) cache.observe(t, true)
+            return assertNotNull(cache.samples(times.last(), target)).toList()
+        }
+        val frames = (0..12).map { it * 1000L / 24 }
+        val film = (0..12).map { it * 1001L / 24 }
+        assertEquals(frames.last(), film.last())
+        assertEquals(listOf(1041L, 1083L, 1125L, 1166L), predict(frames, 1010))
+        assertEquals(listOf(1042L, 1084L, 1126L, 1167L), predict(film, 1010))
+        // Do not preview the frame immediately before an event.
+        assertEquals(1084L, predict(film, 1084).first())
+        assertEquals(1126L, predict(film, 1085).first())
+    }
+
+    @Test
+    fun filmPhaseSurvivesRingWrapAndDuplicateDrawsAtAnOffset() {
+        val cache = DirectMaskBudget(1920, 1080, true, true)
+        val times = listOf(116409L, 116451L, 116492L, 116534L, 116576L, 116618L, 116659L,
+            116701L, 116743L, 116784L, 116826L, 116868L, 116909L)
+        cache.observe(times.first() - 42, true)
+        for (t in times) repeat(2) { cache.observe(t, true) }
+        assertEquals(listOf(119495L, 119537L, 119579L, 119621L),
+            assertNotNull(cache.samples(times.last(), 119470)).toList())
+        cache.observe(116000, true)
+        assertNull(cache.samples(116000, 118000))
+        for (i in 1..12) cache.observe(116000L + i * 45, true)
+        assertEquals(listOf(117080L, 117125L, 117170L, 117215L),
+            assertNotNull(cache.samples(116540, 117050)).toList())
+    }
+
+    @Test
     fun predictionsRequireAStableCadenceAndExpireOnDeparture() {
         val cache = DirectMaskBudget(1920, 1080, true, true)
         fun advance(t: Long) {
@@ -112,7 +145,7 @@ class StaticAssSpansTest {
         assertNull(cache.samples(458, 1050))
         advance(500)
         val pts = assertNotNull(cache.samples(500, 1010))
-        assertEquals(listOf(1042L, 1083L, 1125L, 1167L), pts.toList())
+        assertEquals(listOf(1042L, 1084L, 1126L, 1167L), pts.toList())
         assertNull(cache.samples(499, 1010))
         cache.retain(1167)
         advance(800)

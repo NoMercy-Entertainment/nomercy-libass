@@ -66,11 +66,45 @@ internal class DirectMaskBudget(
             val actual = recent[(first + i) % recent.size] - origin
             if (kotlin.math.abs(actual * intervals - i * span) > intervals) return null
         }
+        // The GL path truncates media PTS to whole milliseconds. Over just
+        // twelve intervals both 24 and 24000/1001 fps can span exactly 500 ms.
+        // Match every time bin before extrapolating beyond that window.
+        val predicted = regularSamples(first, next - origin)
+        if (predicted != null) return predicted
+        // An unusual or ambiguous rate keeps the original measured interval.
         val step = ((next - ms) * intervals + span - 1) / span
         return LongArray(4) { ms + ((step + it) * span + intervals / 2) / intervals }
     }
 
+    private fun regularSamples(first: Int, delay: Long): LongArray? {
+        val origin = recent[first]
+        var result: LongArray? = null
+        for (rate in RATES) {
+            // A negative entry represents the NTSC fractional frame rate.
+            val fps = kotlin.math.abs(rate)
+            val period = if (rate < 0) 1001L else 1000L
+            // Phase is relative to the first timestamp in units of 1/fps ms.
+            // Every truncated timestamp gives a half-open interval for it.
+            var low = 0L
+            var high = fps.toLong()
+            for (i in 1 until recent.size) {
+                val elapsed = recent[(first + i) % recent.size] - origin
+                val phase = elapsed * fps - i * period
+                low = maxOf(low, phase)
+                high = minOf(high, phase + fps)
+                if (low >= high) break
+            }
+            if (low >= high) continue
+            if (result != null) return null
+            val phase = (low + high) / 2
+            val step = (delay * fps - phase + period - 1) / period
+            result = LongArray(4) { origin + (phase + (step + it) * period) / fps }
+        }
+        return result
+    }
+
     companion object {
+        private val RATES = intArrayOf(24, -24, 25, 30, -30, 48, -48, 50, 60, -60, 72)
         const val PEAK_MIB = 32
     }
 }
