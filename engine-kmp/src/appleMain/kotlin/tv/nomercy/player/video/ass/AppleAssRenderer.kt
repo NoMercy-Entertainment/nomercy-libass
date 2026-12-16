@@ -78,6 +78,7 @@ internal class AppleAssRenderer(
     private var hostStorage: Boolean = false
     private var fontScale: Double = 1.0
     private val fallback = FallbackFamily()
+    private var fontsDirty = false
     private var released: Boolean = false
 
     override fun addFont(name: String, data: ByteArray) {
@@ -86,7 +87,7 @@ internal class AppleAssRenderer(
             ass_add_font(library, name.cstr.ptr, data.refTo(0), data.size)
         }
         fallback.add(name)
-        disposeRenderer()
+        fontsDirty = true
     }
 
     // Drops every font the library holds. A queue advancing to a title with
@@ -95,10 +96,12 @@ internal class AppleAssRenderer(
     // rather than the one the disc carried.
     override fun clearFonts() {
         if (released) return
+        // ass_clear_fonts requires every track and renderer to be released first.
+        disposeRenderer()
+        fontsDirty = false
         ass_clear_fonts(library)
         nm_fallback(library)
         fallback.clear()
-        disposeRenderer()
     }
 
     override fun loadTrack(assContent: String) = loadTrackBytes(assContent.encodeToByteArray())
@@ -115,6 +118,7 @@ internal class AppleAssRenderer(
             return
         }
         fallback.select(header)
+        fontsDirty = renderer != null
         trackBytes = content
         // Primed from the script, because one title ships tracks authored in
         // different spaces — No Game No Life's alternative track is 1280x720
@@ -168,6 +172,7 @@ internal class AppleAssRenderer(
 
     override fun render(timeMillis: Long): AssFrame? {
         if (released) return null
+        val fontsChanged = fontsDirty
         val target: CPointer<ASS_Renderer> = activeRenderer() ?: return null
         val loaded: CPointer<ASS_Track> = activeTrack() ?: return null
 
@@ -176,7 +181,7 @@ internal class AppleAssRenderer(
             val head: CPointer<ASS_Image>? = ass_render_frame(target, loaded, timeMillis, changed.ptr)
             AssFrame(
                 images = if (head == null) emptyList() else walk(head),
-                changed = changed.value != 0,
+                changed = fontsChanged || changed.value != 0,
             )
         }
     }
@@ -214,20 +219,27 @@ internal class AppleAssRenderer(
         ass_set_frame_size(target, width, height)
     }
 
-    // The renderer is rebuilt when a font arrives, so the scale is kept here and
-    // applied to every new one rather than set once on the first.
     private fun applyFontScale(target: CPointer<ASS_Renderer>) {
         ass_set_selective_style_override_enabled(target, OVERRIDE_SELECTIVE_FONT_SCALE)
         ass_set_font_scale(target, fontScale)
     }
 
+    // Refresh the selector once for all fonts that arrived between pictures.
+    // ass_set_fonts clears the glyph and bitmap caches while keeping the parsed
+    // track, its embedded fonts, the geometry and the viewer's scale intact.
+    private fun refreshFonts(target: CPointer<ASS_Renderer>) {
+        ass_set_fonts(target, null, fallback.family("Roboto"), FONT_PROVIDER_NONE, null, 1)
+        fontsDirty = false
+    }
+
     private fun activeRenderer(): CPointer<ASS_Renderer>? {
-        renderer?.let { return it }
+        renderer?.let {
+            if (fontsDirty) refreshFonts(it)
+            return it
+        }
 
         val created: CPointer<ASS_Renderer> = ass_renderer_init(library) ?: return null
-        // Not optional. Without a font provider libass renders nothing, and
-        // every other call still succeeds.
-        ass_set_fonts(created, null, fallback.family("Roboto"), FONT_PROVIDER_NONE, null, 1)
+        refreshFonts(created)
 
         // Before anything is drawn. libass defaults to 128MB of bitmap cache,
         // and the Apple target that matters most here is a television box with
@@ -238,7 +250,6 @@ internal class AppleAssRenderer(
         applyFontScale(created)
         applySize(created)
         renderer = created
-        disposeTrack()
         return created
     }
 

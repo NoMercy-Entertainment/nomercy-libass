@@ -39,7 +39,7 @@ public class LibassEngine(
 ) : TrackRenderer {
     private val listeners = mutableSetOf<(RendererError) -> Unit>()
     private val assets = Assets(fetch, cache, ::report)
-    private var currentBytes: ByteArray? = null
+    private var installed = false
     public var loadedFonts: List<String> = emptyList()
         private set
 
@@ -54,7 +54,6 @@ public class LibassEngine(
         native.addFont(name, data)
         loadedFonts = loadedFonts + file
         fontCount = loadedFonts.size
-        currentBytes?.let(::install)
         invalidate()
     }
     private var token = 0L
@@ -96,7 +95,7 @@ public class LibassEngine(
         fontCount = 0
         status = RendererState.Idle
         loadedFonts = emptyList()
-        currentBytes = null
+        installed = false
         if (blank) {
             native.clearFonts()
             native.loadTrack("")
@@ -123,7 +122,7 @@ public class LibassEngine(
 
     override suspend fun loadTrack(track: TrackInput): LoadResult {
         checkOpen()
-        val replacing = currentBytes != null
+        val replacing = installed
         reset(blank = replacing)
         val current = token
         status = RendererState.Loading
@@ -132,7 +131,7 @@ public class LibassEngine(
                 if (current != token) throw RendererError(Failure.TRACK_SUPERSEDED)
                 if (!looksLikeAssScript(bytes.assHeader())) throw RendererError(Failure.TRACK_INVALID)
                 if (!replacing) native.clearFonts()
-                currentBytes = bytes
+                installed = true
                 install(bytes)
                 if (!native.hasTrack()) throw RendererError(Failure.TRACK_INVALID)
                 model = Boundaries(bytes.assLines())
@@ -149,7 +148,7 @@ public class LibassEngine(
             loadedFonts = assets.files
             return LoadResult(token, model?.events ?: 0, fonts.size)
         } catch (cancelled: CancellationException) {
-            if (token == current) reset(blank = currentBytes != null)
+            if (token == current) reset(blank = installed)
             report(RendererError(Failure.TRACK_ABORTED, cancelled))
             throw cancelled
         } catch (failure: Throwable) {
@@ -161,7 +160,7 @@ public class LibassEngine(
                 else -> RendererError(Failure.TRACK_INVALID, failure)
             }
             if (token == current) {
-                if (currentBytes != null) reset(blank = true)
+                if (installed) reset(blank = true)
                 status = RendererState.Failed
             }
             report(error)
