@@ -6,6 +6,26 @@ private. Use a new directory for each run. Python 3, FFmpeg and ffprobe are
 required for the reference video. Install numpy and fonttools in your Python
 environment.
 
+## Check the playback timeline
+
+The counter starts at video time zero. With the same frame numbers and a
+first video PTS of +83 ms, a zero-based ASS counter leads by two frames at
+23.976 fps. Check the actual rendition supplied to the TV after packaging.
+For a segmented stream use its video playlist or the init segment joined
+with the first media segment.
+
+```sh
+python conformance/tools/frame-counter/ep-rounding.py SERVED_VIDEO fixture.ass
+```
+
+Use the full video for the event count check. A partial segment can only
+confirm the time origin. The episode recipe now passes `--zero-based` to
+the encoder and timestamp comparison. It subtracts the first decoded
+picture's time from both streams and checks each output PTS against the
+source timeline. Direct encoder calls keep the original timestamps by
+default. Regenerate or repackage offset test media before collecting
+timing evidence. Leave the authored ASS timings unchanged.
+
 ## Silent reference video
 
 Run from the repository root. The optional duration limits the video. Omit

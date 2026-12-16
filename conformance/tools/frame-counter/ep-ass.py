@@ -53,6 +53,7 @@ ap.add_argument('--digit-font', choices=('Arial', 'Arimo'), default='Arial')
 a = ap.parse_args()
 
 pts, tb = packet_pts(a.video)
+require_zero_start(pts, tb)
 raw = open(a.real, 'rb').read()
 text = raw.decode('utf-8')
 if '\r' in text:

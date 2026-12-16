@@ -1,8 +1,13 @@
 """Run with python -m unittest discover -s conformance/tools/frame-counter."""
 import runpy
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from epcommon import require_zero_start
 
 HERE = Path(__file__).parent
 read = runpy.run_path(str(HERE / 'read-offsets.py'))
@@ -14,6 +19,37 @@ def cells(index):
 
 
 class EpisodeCounterTest(unittest.TestCase):
+    def test_video_origin_must_match_the_ass_clock(self):
+        require_zero_start([0, 1001, 2002], (1, 24000))
+        for pts in ([], [1992, 2993], [-1992, -991]):
+            with self.assertRaises(SystemExit):
+                require_zero_start(pts, (1, 24000))
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'needs FFmpeg')
+    def test_offset_fixture_is_rejected_even_when_relative_times_match(self):
+        def command(script, *args):
+            return subprocess.run([sys.executable, HERE / script, *args], capture_output=True, text=True)
+
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            source, video = path / 'source.ass', path / 'pattern.mp4'
+            source.write_bytes(b'[Events]\nDialogue: 0,test\n')
+            shifted, track = path / 'shifted.mp4', path / 'pattern.ass'
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:r=24000/1001',
+                            '-frames:v', '6', '-c:v', 'mpeg4', '-video_track_timescale', '24000', video], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-itsoffset', '0.083', '-i', video,
+                            '-c', 'copy', '-use_editlist', '1', shifted], check=True)
+            self.assertEqual(command('ep-ass.py', source, video, track).returncode, 0)
+            self.assertEqual(command('ep-rounding.py', video, track).returncode, 0)
+            self.assertEqual(command('ep-pts-compare.py', video, shifted, '--zero-based').returncode, 0)
+            self.assertNotEqual(command('ep-pts-compare.py', video, shifted).returncode, 0)
+            for result in (command('ep-ass.py', source, shifted, path / 'bad.ass'),
+                           command('ep-rounding.py', shifted, track),
+                           command('ep-pts-compare.py', shifted, shifted, '--zero-based')):
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('+0.083000 s', result.stderr)
+            self.assertFalse((path / 'bad.ass').exists())
+
     def test_overlapping_sign_cannot_invent_a_large_offset(self):
         for frame in (0, 2885, 34079, 65535):
             direct, inverse = cells(frame), cells(frame ^ 65535)

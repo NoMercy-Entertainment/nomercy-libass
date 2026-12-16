@@ -15,26 +15,39 @@ CROP_RIGHT = '748,130,512,32'
 OVERLAY_LAYER = 1000
 
 
-def packet_pts(path):
-    """Sorted video packet pts of a file or playlist, and its time base (num, den)."""
-    def probe(entries):
-        r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', entries,
-                            '-of', 'csv=p=0', path], capture_output=True, text=True)
-        if r.returncode:
-            sys.exit('ffprobe failed: ' + r.stderr[-400:])
-        return r.stdout.split()
-
-    num, den = [int(v) for v in probe('stream=time_base')[0].split('/')]
-    return sorted(int(v.strip(',')) for v in probe('packet=pts') if v.strip(',')), (num, den)
-
-
-def frame_pts(path):
-    """Sorted pts of the frames the decoder outputs (a packet may produce none), and the time base."""
-    r = subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pts', '-of', 'csv=p=0', path],
-                       capture_output=True, text=True)
+def probe(path, entries, *options):
+    r = subprocess.run(['ffprobe', '-v', 'error', *options, '-select_streams', 'v:0', '-show_entries', entries,
+                        '-of', 'csv=p=0', path], capture_output=True, text=True)
     if r.returncode:
         sys.exit('ffprobe failed: ' + r.stderr[-400:])
-    return sorted(int(v.strip(',')) for v in r.stdout.split() if v.strip(','))
+    return r.stdout.split()
+
+
+def video_time_base(path):
+    num, den = probe(path, 'stream=time_base')[0].split('/')
+    return int(num), int(den)
+
+
+def packet_pts(path):
+    """Sorted video packet pts of a file or playlist, and its time base (num, den)."""
+    pts = probe(path, 'packet=pts')
+    return sorted(int(v.strip(',')) for v in pts if v.strip(',')), video_time_base(path)
+
+
+def frame_pts(path, *, first_only=False):
+    """Sorted PTS of decoded pictures. Some packets produce no output."""
+    interval = ['-read_intervals', '%+2'] if first_only else []
+    pts = probe(path, 'frame=pts', *interval)
+    return sorted(int(v.strip(',')) for v in pts if v.strip(','))
+
+
+def require_zero_start(pts, tb):
+    """The stamped ASS clock begins at frame zero. Check the actual served media."""
+    if not pts:
+        sys.exit('no video frames')
+    if pts[0] != 0:
+        start = pts[0] * tb[0] / tb[1]
+        sys.exit(f'first video PTS {start:+.6f} s, expected zero. Use the zero-based fixture and check the served stream.')
 
 
 def start_cs(pts, tb):

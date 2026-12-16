@@ -10,6 +10,7 @@ from fractions import Fraction
 from epcommon import *
 
 pts, tb = packet_pts(sys.argv[1])
+require_zero_start(pts, tb)
 starts = []
 for line in open(sys.argv[2], encoding='utf-8'):
     m = re.match(r'Dialogue: %d,(\d+):(\d\d):(\d\d)\.(\d\d),' % (OVERLAY_LAYER + 3), line)

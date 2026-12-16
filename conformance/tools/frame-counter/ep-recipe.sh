@@ -20,8 +20,8 @@ else
     V=src/video_1920x1080_SDR/video_1920x1080_SDR.m3u8
     tracks=(src/subtitles/*.eng.full.ass)
     ASS="${tracks[0]}"
-    python "$S/ep-encode.py" --src "$V" --audio src/audio_eng_opus/audio_eng_opus.m3u8 --chapters src/chapters.vtt --font src/fonts/arial.ttf --out fixture.mp4 --seconds "$SECS"
-    python "$S/ep-pts-compare.py" fixture.mp4 "$V"
+    python "$S/ep-encode.py" --src "$V" --audio src/audio_eng_opus/audio_eng_opus.m3u8 --chapters src/chapters.vtt --font src/fonts/arial.ttf --out fixture.mp4 --seconds "$SECS" --zero-based
+    python "$S/ep-pts-compare.py" fixture.mp4 "$V" --zero-based
     FONTS=src/fonts
     DIGITS=Arial
     READER=()
