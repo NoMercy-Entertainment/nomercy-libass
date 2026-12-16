@@ -43,14 +43,8 @@ for m in re.finditer(r'(\d+:\d+:[\d.]+) --> (\d+:\d+:[\d.]+)\n(.+)', open(a.chap
 with open(os.path.join(work, 'chapters.ffmeta'), 'w', encoding='utf-8', newline='\n') as f:
     f.write('\n'.join(meta) + '\n')
 
-parts = ['drawbox=x=%d:y=%d:w=%d:h=%d:color=black:t=fill' % (LEFT_X, STRIP_Y, STRIP_W, SQ)]
-for k in range(NBITS):
-    parts.append("drawbox=x=%d:y=%d:w=%d:h=%d:color=white:t=fill:enable='bitand(n,%d)'"
-                 % (LEFT_X + k * SQ, STRIP_Y, SQ, SQ, 1 << (NBITS - 1 - k)))
-parts.append("drawtext=fontfile=font.ttf:text='%%{eif\\:n\\:d\\:5}':x=%d:y=%d:fontsize=%d:fontcolor=white:box=1:boxcolor=black:boxborderw=6"
-             % (LEFT_X, DIGIT_Y, FONT_SIZE))
 with open(os.path.join(work, 'index.vf'), 'w', newline='\n') as f:
-    f.write(',\n'.join(parts) + '\n')
+    f.write(stamp_filter() + '\n')
 
 cmd = ['ffmpeg', '-hide_banner', '-y', '-copyts', '-i', os.path.abspath(a.src), '-i', os.path.abspath(a.audio),
        '-i', 'chapters.ffmeta', '-filter_script:v', 'index.vf', '-map', '0:v:0', '-map', '1:a:0', '-map_chapters', '2',

@@ -20,7 +20,7 @@ with open(conf, 'w') as f:
             % (os.path.join(work, 'fonts').replace(chr(92), '/'), os.path.join(work, 'cache').replace(chr(92), '/')))
 env = dict(os.environ, FONTCONFIG_FILE=conf)
 r = subprocess.run(['ffmpeg', '-hide_banner', '-v', 'info', '-y', '-copyts', '-i', video,
-                    '-vf', 'subtitles=filename=sub.ass:fontsdir=fonts,format=yuv420p',
+                    '-vf', 'setpts=PTS-STARTPTS,subtitles=filename=sub.ass:fontsdir=fonts,format=yuv420p',
                     '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '10', '-an', '-fps_mode', 'passthrough', out],
                    cwd=work, env=env, capture_output=True, text=True)
 if r.returncode:

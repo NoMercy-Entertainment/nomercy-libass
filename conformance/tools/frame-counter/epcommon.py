@@ -41,3 +41,13 @@ def start_cs(pts, tb):
     """Floor of (exact pts minus 1 ms) in centiseconds: ffmpeg reads 30.03 s as 30029 ms."""
     num, den = tb
     return max(0, (pts * num * 1000000 - 1000 * den) // (den * 10000))
+
+
+def stamp_filter():
+    parts = ['drawbox=x=%d:y=%d:w=%d:h=%d:color=black:t=fill' % (LEFT_X, STRIP_Y, STRIP_W, SQ)]
+    for k in range(NBITS):
+        parts.append("drawbox=x=%d:y=%d:w=%d:h=%d:color=white:t=fill:enable='bitand(n,%d)'"
+                     % (LEFT_X + k * SQ, STRIP_Y, SQ, SQ, 1 << (NBITS - 1 - k)))
+    parts.append("drawtext=fontfile=font.ttf:text='%%{eif\\:n\\:d\\:5}':x=%d:y=%d:fontsize=%d:fontcolor=white:box=1:boxcolor=black:boxborderw=6"
+                 % (LEFT_X, DIGIT_Y, FONT_SIZE))
+    return ','.join(parts)

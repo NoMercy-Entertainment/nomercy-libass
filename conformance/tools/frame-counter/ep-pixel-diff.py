@@ -6,6 +6,7 @@ which would spread differences). Pixels inside the two number boxes are left out
 
 Usage: ep-pixel-diff.py VIDEO.mp4 REAL.ass NEW.ass FONTS_DIR WORKDIR
 """
+from itertools import zip_longest
 import os
 import shutil
 import subprocess
@@ -31,25 +32,36 @@ env = dict(os.environ, FONTCONFIG_FILE=conf)
 
 def frames(name):
     p = subprocess.Popen(['ffmpeg', '-hide_banner', '-v', 'error', '-copyts', '-i', video, '-vf',
-                          'subtitles=filename=%s:fontsdir=fonts,format=gray' % name, '-fps_mode', 'passthrough',
+                          'setpts=PTS-STARTPTS,subtitles=filename=%s:fontsdir=fonts,format=gray' % name, '-fps_mode', 'passthrough',
                           '-f', 'rawvideo', '-'], cwd=work, env=env, stdout=subprocess.PIPE, bufsize=W * H * 4)
-    while True:
-        b = p.stdout.read(W * H)
-        if len(b) < W * H:
-            return
-        yield np.frombuffer(b, np.uint8).reshape(H, W)
+    with p, p.stdout:
+        while True:
+            b = p.stdout.read(W * H)
+            if not b:
+                break
+            if len(b) != W * H:
+                sys.exit('incomplete decoded frame: ' + name)
+            yield np.frombuffer(b, np.uint8).reshape(H, W)
+        if p.wait():
+            sys.exit('ffmpeg failed: ' + name)
 
 
 mask = np.ones((H, W), bool)
 for x0, y0, x1, y1 in (LEFT, RIGHT):
     mask[y0:y1, x0:x1] = False
 counts, inside = [], []
-for fa, fb in zip(frames('real.ass'), frames('new.ass')):
+for fa, fb in zip_longest(frames('real.ass'), frames('new.ass')):
+    if fa is None or fb is None:
+        sys.exit('different decoded frame counts')
     d = fa != fb
     counts.append(int((d & mask).sum()))
     inside.append(int((d & ~mask).sum()))
+if not counts or len(counts) != len(packet_pts(video)[0]):
+    sys.exit('incomplete frame comparison')
 c = np.array(counts)
 print('frames compared %d, outside the boxes: frames with a difference %d' % (len(c), int((c > 0).sum())))
 print('differing pixels per frame outside the boxes p50/p99/max: %d / %d / %d (of %d pixels)'
       % (np.percentile(c, 50), np.percentile(c, 99), c.max(), int(mask.sum())))
 print('inside the boxes (expected to differ) frames with a difference %d of %d' % (int((np.array(inside) > 0).sum()), len(c)))
+if c.any() or not all(inside):
+    sys.exit('unexpected differences outside the counters or missing counter')

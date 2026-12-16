@@ -8,7 +8,7 @@ and each frame where the burned-in video number is wrong or unreadable must be a
 real events alone change the strip (burn-in of the real ASS compared with the clean video).
 
 Usage: ep-read.py BURNIN.mp4 PAIRS.txt --clean FIXTURE.mp4 [--orig BURNIN_REAL_ONLY.mp4] [--expect-offset N]
-Exit 0 when every frame has overlay == position + N and every bad video number is explained.
+Exit 0 when every frame has overlay == max(0, position + N) and every bad video number is explained.
 """
 import argparse
 import os
@@ -42,19 +42,28 @@ def strips(path):
     vf = 'crop=%d:%d:%d:%d,format=gray' % (STRIP_W, SQ, LEFT_X, STRIP_Y)
     r = subprocess.run(['ffmpeg', '-hide_banner', '-v', 'error', '-i', path, '-vf', vf, '-fps_mode', 'passthrough',
                         '-f', 'rawvideo', '-'], capture_output=True)
+    if r.returncode:
+        sys.exit('strip decode failed: ' + r.stderr.decode(errors='replace')[-400:])
     return np.frombuffer(r.stdout, np.uint8).reshape(-1, SQ * STRIP_W)
 
 
 out, rows = reader(a.video, CROP_LEFT, CROP_RIGHT, a.pairs)
 print(out)
 total = len(rows)
-ov_ok = sum(1 for x in rows if x[3] != '-' and int(x[3]) == int(x[0]) + a.expect_offset)
+expected = len(packet_pts(a.clean)[0])
+if total != expected or total <= abs(a.expect_offset):
+    sys.exit('incomplete or too short: %d rows, %d expected' % (total, expected))
+# A delayed stamp cannot go below zero. Keep the boundary in the raw
+# measurements and validate it separately from the unclamped offset.
+ov_ok = sum(x[3] != '-' and int(x[3]) == max(0, k + a.expect_offset) for k, x in enumerate(rows))
 vid_ok = [x[2] != '-' and int(x[2]) == int(x[0]) for x in rows]
 diffs = [int(x[4]) for x in rows if x[4] != '-']
 print('PROOF reader frames with diff %d: %d / %d, min/max diff %d / %d'
       % (a.expect_offset, sum(1 for d in diffs if d == a.expect_offset), total, min(diffs), max(diffs)))
-print('PROOF overlay number == file position + %d: %d / %d' % (a.expect_offset, ov_ok, total))
+print('PROOF overlay == max(0, position + %d): %d / %d' % (a.expect_offset, ov_ok, total))
 cout, crows = reader(a.clean, CROP_LEFT, CROP_LEFT, a.pairs + '.clean')
+if len(crows) != expected:
+    sys.exit('incomplete clean reference')
 c_ok = sum(1 for x in crows if x[2] != '-' and int(x[2]) == int(x[0]))
 print('PROOF clean fixture video number == file position: %d / %d' % (c_ok, len(crows)))
 bad = [k for k, ok in enumerate(vid_ok) if not ok]
@@ -62,7 +71,9 @@ print('burned-in video number wrong or unreadable on %d / %d frames' % (len(bad)
 explained = None
 if a.orig and bad:
     clean, orig = strips(a.clean), strips(a.orig)
-    n = min(len(clean), len(orig))
+    if len(clean) != total or len(orig) != total:
+        sys.exit('missing original or clean frames')
+    n = total
     covered = {k for k in range(n) if int(np.abs(clean[k].astype(int) - orig[k].astype(int)).max()) > 40}
     explained = sum(1 for k in bad if k in covered)
     print('of those, frames where the real events alone change the strip: %d / %d (real events change the strip on %d frames)'
