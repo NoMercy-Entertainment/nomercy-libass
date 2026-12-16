@@ -18,9 +18,11 @@ internal class StaticAssSpans private constructor(
     private val animated: BooleanArray,
 ) {
     fun sameStill(previous: Long, now: Long): Boolean {
-        val result = boundaries.binarySearch(previous)
+        // Avoid first-use initialization of Kotlin's array helpers in the
+        // draw loop. On Android this took longer than a 24 fps frame.
+        val result = java.util.Arrays.binarySearch(boundaries, previous)
         val index = if (result < 0) -result - 2 else result
-        return index >= 0 && index < boundaries.lastIndex && !animated[index] &&
+        return index >= 0 && index < boundaries.size - 1 && !animated[index] &&
             now >= boundaries[index] && now < boundaries[index + 1]
     }
 
