@@ -84,6 +84,51 @@ class DirectAssSurfaceTest {
     }
 
     @Test
+    fun largeOverlapsRaiseTheBudgetOnlyForLaterFramesAndLeavePixelsUnchanged() {
+        assumeTrue(DirectAssSurface.available)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 2500, 8)
+        try {
+            val width = 1920
+            val height = 1080
+            renderer.frameSize(width, height)
+            renderer.storageSize(width, height)
+            renderer.loadTrack(skeletonAss() + buildString {
+                repeat(8) { i ->
+                    appendLine("Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,," +
+                        """{\an7\clip(0,0,1920,1080)\bord0\shad0\move(0,$i,240,$i)\p1}m 0 0 l 800 0 800 300 0 300""")
+                }
+            })
+            val surface = DirectAssSurface(width, height, spareTexture = true, allowMotionCache = true)
+            val actual = IntArray(width * height)
+            fun picture(ms: Long): IntArray {
+                assertTrue(surface.prepare(renderer, ms))
+                surface.upload { y, count, buffer ->
+                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(actual, y * width, count * width)
+                }
+                return actual
+            }
+            val expected = picture(2027).copyOf()
+            assertTrue(renderer.appliedMiB == 15)
+            picture(2069)
+            assertTrue(renderer.appliedMiB == 32)
+            val before = picture(1000).copyOf()
+            assertTrue(renderer.appliedMiB == 15)
+            assertFalse(expected.contentEquals(before))
+            for (i in 1L..12L) assertTrue(before.contentEquals(picture(1000 + i * 40)))
+            assertTrue(assertNotNull(surface.cachePreview(1480)).invoke() == 2000L)
+            assertTrue(renderer.appliedMiB == 32)
+            assertTrue(before.contentEquals(picture(1999)))
+            assertTrue(expected.contentEquals(picture(2027)))
+            assertTrue(before.contentEquals(picture(3500)))
+            assertTrue(renderer.appliedMiB == 15)
+            assertTrue(picture(5000).all { it == 0 })
+        } finally {
+            renderer.release()
+        }
+    }
+
+    @Test
     fun exactColoursOverlapsSeeksAndClear() = compareWithReference(639, 359,
         skeletonAss().replace("Hello from libass",
             """{\c&H1188FF&\3c&H12EF34&\bord4\alpha&H3A&\move(20,280,1700,920)}Colour""") +

@@ -148,6 +148,93 @@ class FontArrivalTest {
         }
     }
 
+    private fun moving() = skeletonAss() + buildString {
+        repeat(8) {
+            appendLine("""Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,,{\clip(0,0,400,400)\move(0,0,100,100)\p1}m 0 0 l 70 0 70 70 0 70""")
+        }
+    }
+
+    @Test
+    fun motionPreviewWarmsOnlyMasksAndTheActualDrawUsesTheActualPts() {
+        val lib = binding() ?: return
+        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val cache = DirectMaskBudget(1920, 1080, true, true)
+        val id = Any()
+        val actual = mutableListOf<Long>()
+        val warm = mutableListOf<Long>()
+        try {
+            native.frameSize(1920, 1080)
+            native.loadTrack(moving())
+            lib.beforeRender = { ms, speculative -> (if (speculative) warm else actual).add(ms) }
+            for (i in 0L..12L) assertTrue(native.drawDirect(id, 1000 + i * 40, cache) {})
+            assertEquals(15, native.appliedMiB)
+            assertNull(native.cachePreview(id, 1480))
+            assertEquals(2000L, assertNotNull(native.cachePreview(id, 1480, cache))())
+            assertEquals(32, native.appliedMiB)
+            assertTrue(warm.isNotEmpty())
+            assertEquals(listOf(2000L, 2040L, 2080L, 2120L).take(warm.size), warm)
+            assertTrue(native.drawDirect(id, 1900, cache) { error("Preview became visible") })
+            var pictures = 0
+            assertTrue(native.drawDirect(id, 2027, cache) { pictures++ })
+            assertEquals(1, pictures)
+            assertEquals(listOf(1000L, 2027L), actual)
+            assertTrue(native.drawDirect(id, 2160, cache) {})
+            assertEquals(15, native.appliedMiB)
+            native.render(2180)
+            assertEquals(8, native.appliedMiB)
+        } finally {
+            native.release()
+        }
+    }
+
+    @Test
+    fun queuedMotionPreviewDoesNotStartAfterAdvancingEvenWithinTheStill() {
+        val lib = binding() ?: return
+        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val cache = DirectMaskBudget(1920, 1080, true, true)
+        val id = Any()
+        try {
+            native.frameSize(1920, 1080)
+            native.loadTrack(moving())
+            for (i in 0L..12L) assertTrue(native.drawDirect(id, 1000 + i * 40, cache) {})
+            val preview = assertNotNull(native.cachePreview(id, 1480, cache))
+            assertTrue(native.drawDirect(id, 1800, cache) {})
+            lib.beforeRender = { _, speculative -> assertTrue(!speculative) }
+            assertNull(preview())
+            assertEquals(15, native.appliedMiB)
+        } finally {
+            native.release()
+        }
+    }
+
+    @Test
+    fun arrivingFontsStopAdditionalSpeculativeRenders() {
+        val lib = binding() ?: return
+        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val cache = DirectMaskBudget(1920, 1080, true, true)
+        val id = Any()
+        try {
+            native.frameSize(1920, 1080)
+            native.loadTrack(moving())
+            for (i in 0L..12L) assertTrue(native.drawDirect(id, 1000 + i * 40, cache) {})
+            val preview = assertNotNull(native.cachePreview(id, 1480, cache))
+            val font = face("Serif")
+            var calls = 0
+            lib.beforeRender = { _, speculative ->
+                if (speculative) {
+                    calls++
+                    native.addFont("DejaVu Serif", font)
+                }
+            }
+            preview()
+            assertEquals(1, calls)
+            assertTrue(native.drawDirect(id, 1600, cache) {})
+            assertEquals(15, native.appliedMiB)
+        } finally {
+            native.release()
+        }
+    }
+
     @Test
     fun fontArrivalsRepaintThePausedCueWithoutParsingAgain() = runTest {
         val lib = binding() ?: return@runTest

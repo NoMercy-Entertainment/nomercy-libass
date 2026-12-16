@@ -106,22 +106,25 @@ static void blend(uint32_t *out, const uint8_t *in, int length, const uint32_t *
     }
 }
 
-JNIEXPORT jboolean JNICALL
-Java_tv_nomercy_player_video_ass_DirectAssSurface_compose(
+// Return the clipped sum of mask areas, saturated at one frame. A negative
+// result is an invalid buffer. The accumulation cannot exceed two frames.
+JNIEXPORT jint JNICALL
+Java_tv_nomercy_player_video_ass_DirectAssSurface_composeMasks(
     JNIEnv *env, jobject self, jlong address, jobject buffer, jobject occupied,
     jint width, jint height) {
     (void) self;
     if (width < 1 || width > 1920 || height < 1 || height > 1080 ||
         (*env)->GetDirectBufferCapacity(env, buffer) < width * height * 4 ||
-        (*env)->GetDirectBufferCapacity(env, occupied) < height) return JNI_FALSE;
+        (*env)->GetDirectBufferCapacity(env, occupied) < height) return -1;
     uint32_t *pixels = (*env)->GetDirectBufferAddress(env, buffer);
     uint8_t *rows = (*env)->GetDirectBufferAddress(env, occupied);
-    if (!pixels || !rows) return JNI_FALSE;
+    if (!pixels || !rows) return -1;
 
     for (int y = 0; y < height; ++y) {
         if (rows[y]) memset(pixels + y * width, 0, width * sizeof *pixels);
         rows[y] = 0;
     }
+    int area = 0;
     uint32_t table[256], color = 255;
     for (const Image *p = (const Image *)(uintptr_t)address; p; p = p->next) {
         if (!p->bitmap || p->w <= 0 || p->h <= 0 || p->stride < p->w ||
@@ -134,6 +137,8 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_compose(
         if (w > width - x) w = width - x;
         if (h > height - y) h = height - y;
         if ((size_t)(p->h - 1) > (SIZE_MAX - p->w) / p->stride) continue;
+        area += w * h;
+        if (area > width * height) area = width * height;
         if (color != p->color) palette(table, color = p->color);
         for (int row = y; row < y + h; ++row) {
             const uint8_t *src = p->bitmap + (size_t)(row - p->dst_y) * p->stride;
@@ -141,5 +146,5 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_compose(
             rows[row] = 1;
         }
     }
-    return JNI_TRUE;
+    return area;
 }

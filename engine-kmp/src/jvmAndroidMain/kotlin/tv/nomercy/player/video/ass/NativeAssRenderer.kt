@@ -237,6 +237,7 @@ internal class NativeAssRenderer(
             val target: Pointer = activeRenderer() ?: return null
             val loaded: Pointer = activeTrack() ?: return null
 
+            setBudget(target, bitmapCacheMegabytes)
             val spans = staticSpans
             val previous = lastStill
             if (previous != null && spans?.sameStill(lastTime, timeMillis) == true) return previous
@@ -265,10 +266,29 @@ internal class NativeAssRenderer(
     // and geometry changes also invalidate this token.
     private var directOwner: Any? = null
 
+    @Volatile
+    internal var appliedMiB = bitmapCacheMegabytes
+        private set
+
+    private fun setBudget(target: Pointer, limit: Int) {
+        if (limit == appliedMiB) return
+        lib.ass_set_cache_limits(target, glyphMax, limit)
+        appliedMiB = limit
+    }
+
     // Only the native comparison state advances during a preview. The CPU
     // buffer, uploaded texture and lastTime still describe the displayed cue.
     private var comparisonAhead = false
-    private class Preview(val owner: Any, val spans: StaticAssSpans, val ms: Long, val next: Long)
+    private class Preview(
+        val owner: Any,
+        val spans: StaticAssSpans,
+        val ms: Long,
+        val next: Long,
+        val cache: DirectMaskBudget?,
+        val samples: LongArray?,
+    ) {
+        @Volatile var cancelled = false
+    }
     private val previewGate = Any()
     private var warming: Preview? = null
 
@@ -276,13 +296,18 @@ internal class NativeAssRenderer(
         directOwner === id && staticSpans === index && !comparisonAhead && !fontsDirty &&
             index.sameStill(lastTime, ms) && synchronized(arrivals) { arrivals.isEmpty() }
 
-    internal fun cachePreview(id: Any, ms: Long): (() -> Long?)? {
+    internal fun cachePreview(id: Any, ms: Long, cache: DirectMaskBudget? = null): (() -> Long?)? {
         if (!lock.tryLock()) return null
         try {
             val index = staticSpans ?: return null
-            val next = index.upcomingStill(ms) ?: return null
+            val still = index.upcomingStill(ms)
+            val next = still ?: index.upcomingMotion(ms) ?: return null
             if (!ready(id, index, ms)) return null
-            val job = Preview(id, index, ms, next)
+            val samples = if (still != null) null else {
+                if (bitmapCacheMegabytes != 8 || width != 1920 || height != 1080) return null
+                cache?.samples(ms, next) ?: return null
+            }
+            val job = Preview(id, index, ms, next, cache, samples)
             return { warm(job) }
         } finally {
             lock.unlock()
@@ -294,15 +319,37 @@ internal class NativeAssRenderer(
         // hold the gate during rasterization or while waiting for a draw.
         synchronized(previewGate) {
             if (!lock.tryLock()) return null
-            if (!ready(job.owner, job.spans, job.ms)) {
+            if (!ready(job.owner, job.spans, job.ms) ||
+                (job.samples != null && job.cache?.last != job.ms)
+            ) {
                 lock.unlock()
                 return null
             }
             warming = job
         }
         try {
+            val target = checkNotNull(renderer)
+            val loaded = checkNotNull(track)
             comparisonAhead = true
-            lib.ass_render_frame(checkNotNull(renderer), checkNotNull(track), job.next, null)
+            val samples = job.samples
+            if (samples == null) {
+                lib.ass_render_frame(target, loaded, job.next, null)
+            } else {
+                val began = System.nanoTime()
+                checkNotNull(job.cache).retain(samples[samples.lastIndex])
+                setBudget(target, DirectMaskBudget.PEAK_MIB)
+                var warmed = 0
+                for (pts in samples) {
+                    // One native call cannot be interrupted. Never start the
+                    // next one when a real draw is waiting or a font arrived.
+                    if (job.cancelled || System.nanoTime() - began >= 200_000_000L ||
+                        synchronized(arrivals) { arrivals.isNotEmpty() }
+                    ) break
+                    lib.ass_render_frame(target, loaded, pts, null)
+                    warmed++
+                }
+                if (warmed == 0) return null
+            }
             job.next
         } finally {
             synchronized(previewGate) {
@@ -312,7 +359,12 @@ internal class NativeAssRenderer(
         }
     }
 
-    internal fun drawDirect(id: Any, ms: Long, replace: (Long) -> Unit): Boolean {
+    internal fun drawDirect(
+        id: Any,
+        ms: Long,
+        cache: DirectMaskBudget? = null,
+        replace: (Long) -> Unit,
+    ): Boolean {
         if (!lock.tryLock()) {
             val job = synchronized(previewGate) { warming }
             if (job != null) {
@@ -322,6 +374,7 @@ internal class NativeAssRenderer(
                 ) return true
                 // A seek or a font arrival must draw the real PTS. Wait only
                 // for this preview, never for a track load or unrelated I/O.
+                job.cancelled = true
                 synchronized(job) { }
             }
             if (!lock.tryLock()) {
@@ -332,6 +385,7 @@ internal class NativeAssRenderer(
         try {
             if (!released) receiveFonts(direct = true)
             val same = !fontsDirty && id === directOwner
+            cache?.observe(ms, same)
             if (same && staticSpans?.sameStill(lastTime, ms) == true) return true
             directOwner = null
             lastStill = null
@@ -343,6 +397,7 @@ internal class NativeAssRenderer(
                 return true
             }
             val changed = IntArray(1)
+            setBudget(target, cache?.limit(bitmapCacheMegabytes, ms) ?: bitmapCacheMegabytes)
             val head = lib.ass_render_frame(target, loaded, ms, changed)
             if (!same || comparisonAhead || changed[0] != 0) replace(Pointer.nativeValue(head))
             comparisonAhead = false
@@ -393,6 +448,7 @@ internal class NativeAssRenderer(
         // has to track the megabytes or the count evicts first and every
         // eviction sends FreeType back over a glyph it already had.
         lib.ass_set_cache_limits(created, glyphMax, bitmapCacheMegabytes)
+        appliedMiB = bitmapCacheMegabytes
         applyFontScale(created)
         applySize(created)
         renderer = created

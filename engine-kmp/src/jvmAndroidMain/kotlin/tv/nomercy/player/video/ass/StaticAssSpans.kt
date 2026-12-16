@@ -17,6 +17,7 @@ internal class StaticAssSpans private constructor(
     private val boundaries: LongArray,
     private val animated: BooleanArray,
     private val clipStarts: BooleanArray,
+    private val movingDrawings: Map<Long, Int>,
 ) {
     private fun indexAt(previous: Long): Int {
         // Avoid first-use initialization of Kotlin's array helpers in the
@@ -34,6 +35,21 @@ internal class StaticAssSpans private constructor(
         return if (next - ms in 250L..500L) next else null
     }
 
+    // A dense group can be followed immediately by a more expensive one.
+    // Only borrow time from the last still before motion. Do not warm a
+    // different scene across an intervening silence or ordinary dialogue.
+    fun upcomingMotion(ms: Long): Long? {
+        if (movingDrawings.isEmpty()) return null
+        val i = indexAt(ms)
+        if (i < 0 || animated[i] || i + 1 >= boundaries.size) return null
+        val next = boundaries[i + 1]
+        if (next - ms !in 500L..750L) return null
+        val score = movingDrawings[next] ?: return null
+        if (i + 2 >= boundaries.size) return next
+        val second = boundaries[i + 2]
+        return if (second - ms <= 3000L && (movingDrawings[second] ?: 0) > score) second else next
+    }
+
     fun sameStill(previous: Long, now: Long): Boolean {
         val index = indexAt(previous)
         return index >= 0 && index < boundaries.size - 1 && !animated[index] &&
@@ -49,6 +65,8 @@ internal class StaticAssSpans private constructor(
         private const val FORMAT = "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         private val time = Regex("""[0-9]:[0-5][0-9]:[0-5][0-9]\.[0-9]{2}""")
         private val timedTag = Regex("""\\(?:k|t|move|fad)""", RegexOption.IGNORE_CASE)
+
+        private val drawing = Regex("""\\p[1-9]""")
 
         private fun millis(s: String): Long? {
             if (!time.matches(s)) return null
@@ -68,6 +86,7 @@ internal class StaticAssSpans private constructor(
             var events = false
             var formatSeen = false
             val clips = HashSet<Long>()
+            val moves = HashMap<Long, Int>()
             content.inputStream().bufferedReader(Charsets.UTF_8).useLines { lines ->
                 for (line in lines) {
                     if ('\u0000' in line || '\uFFFD' in line) return null
@@ -98,19 +117,27 @@ internal class StaticAssSpans private constructor(
                     val text = fields[9]
                     val dynamic = if (fields[8].isNotBlank() || timedTag.containsMatchIn(text)) 1 else 0
                     if ("\\iclip(" in text || "\\clip(" in text) clips.add(start)
+                    // A hint for speculative work only. Never mark animated
+                    // lines static, change their times or rewrite their text.
+                    if (end - start >= 1000 && fields[8].isBlank() &&
+                        "\\move(" in text && drawing.containsMatchIn(text)
+                    ) moves[start] = (moves[start] ?: 0) + 1
                     changes[start] = (changes[start] ?: 0) + dynamic
                     changes[end] = (changes[end] ?: 0) - dynamic
                     if (changes.size > MAX_BOUNDARIES) return null
                 }
             }
             if (clips.isEmpty()) return null
+            val dense = HashMap<Long, Int>()
             var active = 0
             val keys = changes.keys.toLongArray()
             val animated = BooleanArray(keys.size) { i ->
                 active += changes.getValue(keys[i])
+                // Rank simultaneous starts by total active animated layers.
+                if ((moves[keys[i]] ?: 0) >= 8) dense[keys[i]] = active
                 active != 0
             }
-            return StaticAssSpans(keys, animated, BooleanArray(keys.size) { keys[it] in clips })
+            return StaticAssSpans(keys, animated, BooleanArray(keys.size) { keys[it] in clips }, dense)
         }
     }
 }

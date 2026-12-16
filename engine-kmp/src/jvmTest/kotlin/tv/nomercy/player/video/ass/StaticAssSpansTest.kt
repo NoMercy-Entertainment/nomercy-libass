@@ -62,6 +62,72 @@ class StaticAssSpansTest {
     }
 
     @Test
+    fun onlyAStillBeforeSustainedMovingDrawingsCanSupplyPreviewTime() {
+        fun moving(start: String, end: String, count: Int) = buildString {
+            repeat(count) {
+                appendLine("Dialogue: 1,0:00:$start,0:00:$end,Default,,0,0,0,," +
+                    """{\move(0,0,20,20)\p1}m 0 0 l 70 0 70 70 0 70""")
+            }
+        }
+        fun index(text: String) = assertNotNull(StaticAssSpans.index("$script\n$text".encodeToByteArray()))
+        val single = moving("02.00", "03.00", 8)
+        val spans = index(single)
+        assertEquals(2000L, spans.upcomingMotion(1250))
+        assertEquals(2000L, spans.upcomingMotion(1500))
+        for (ms in listOf(0L, 1249L, 1501L, 2000L, 2600L, 3200L)) assertNull(spans.upcomingMotion(ms))
+        assertNull(index(moving("02.00", "03.00", 7)).upcomingMotion(1400))
+        assertNull(index(moving("02.00", "02.50", 80)).upcomingMotion(1400))
+        assertNull(index(single.replace(",,{", ",fx,{")).upcomingMotion(1400))
+        assertEquals(3000L, index(single + moving("03.00", "04.00", 12)).upcomingMotion(1400))
+        assertEquals(2000L, index(single + moving("03.50", "04.50", 12)).upcomingMotion(1400))
+    }
+
+    @Test
+    fun thePeakNeedsAFreeTextureMemoryHeadroomAndLargeMasks() {
+        for (enabled in listOf(true, false)) for (spare in listOf(true, false)) {
+            val cache = DirectMaskBudget(1920, 1080, spare, enabled)
+            val small = if (spare) 15 else 8
+            assertEquals(small, cache.limit(8, 0))
+            cache.composed(1920 * 720 - 1)
+            assertEquals(small, cache.limit(8, 10))
+            cache.composed(1920 * 720)
+            assertEquals(if (enabled && spare) 32 else small, cache.limit(8, 20))
+            assertEquals(16, cache.limit(16, 20))
+            cache.composed(0)
+            assertEquals(small, cache.limit(8, 30))
+        }
+        val small = DirectMaskBudget(1280, 720, true, true)
+        small.composed(1280 * 720)
+        assertEquals(11, small.limit(8, 42))
+    }
+
+    @Test
+    fun predictionsRequireAStableCadenceAndExpireOnDeparture() {
+        val cache = DirectMaskBudget(1920, 1080, true, true)
+        fun advance(t: Long) {
+            cache.observe(t, true)
+            cache.observe(t, true)
+        }
+        for (i in 0..11) advance(i * 1001L / 24)
+        assertNull(cache.samples(458, 1050))
+        advance(500)
+        val pts = assertNotNull(cache.samples(500, 1010))
+        assertEquals(listOf(1042L, 1083L, 1125L, 1167L), pts.toList())
+        assertNull(cache.samples(499, 1010))
+        cache.retain(1167)
+        advance(800)
+        assertEquals(32, cache.limit(8, 800))
+        advance(1168)
+        assertEquals(15, cache.limit(8, 1168))
+        cache.retain(2300)
+        advance(300)
+        assertEquals(15, cache.limit(8, 300))
+        assertNull(cache.samples(300, 1000))
+        for (i in 1..13) advance(300 + i * 40L + (i % 2) * 5)
+        assertNull(cache.samples(825, 1400))
+    }
+
+    @Test
     fun overlappingAnimationsKeepRendering() {
         for (tag in listOf("move", "t", "fad", "fade", "k", "K", "ko", "kf", "kt")) {
             val text = "{\\$tag(1,2,3,4)}A"

@@ -8,12 +8,20 @@ import java.nio.ByteBuffer
  * One reusable, premultiplied RGBA buffer for an SDR texture. Only the
  * serialized TV path may use this. No mask pointer escapes the renderer lock.
  */
-public class DirectAssSurface(private val width: Int, private val height: Int) {
+public class DirectAssSurface(
+    private val width: Int,
+    private val height: Int,
+    spareTexture: Boolean,
+    allowMotionCache: Boolean,
+) {
+    public constructor(width: Int, height: Int) : this(width, height, false, false)
+
     init {
         check(available)
         require(width in 1..1920 && height in 1..1080)
     }
 
+    private val cache = DirectMaskBudget(width, height, spareTexture, allowMotionCache)
     private var id = Any()
     private var owner: AssRenderer? = null
     private val rgba = ByteBuffer.allocateDirect(width * height * 4)
@@ -24,7 +32,7 @@ public class DirectAssSurface(private val width: Int, private val height: Int) {
     public var visible: Boolean = false
         private set
 
-    private external fun compose(address: Long, pixels: ByteBuffer, rows: ByteBuffer, width: Int, height: Int): Boolean
+    private external fun composeMasks(address: Long, pixels: ByteBuffer, rows: ByteBuffer, width: Int, height: Int): Int
 
     /** False means the track is being replaced. Retry this PTS on the actual draw. */
     public fun prepare(renderer: AssRenderer?, ms: Long): Boolean {
@@ -37,7 +45,7 @@ public class DirectAssSurface(private val width: Int, private val height: Int) {
             return true
         }
         require(renderer is NativeAssRenderer)
-        if (renderer.drawDirect(id, ms, ::replace)) return true
+        if (renderer.drawDirect(id, ms, cache, ::replace)) return true
         // A preview can race a font or subtitle replacement. Never cache the
         // miss or fall through to the previous cue on a second miss at draw time.
         id = Any()
@@ -51,12 +59,14 @@ public class DirectAssSurface(private val width: Int, private val height: Int) {
      * superseded. No surface, image pointer or pixel buffer is captured.
      */
     public fun cachePreview(ms: Long): (() -> Long?)? =
-        (owner as? NativeAssRenderer)?.cachePreview(id, ms)
+        (owner as? NativeAssRenderer)?.cachePreview(id, ms, cache)
 
     private var dirty = true
 
     private fun replace(address: Long) {
-        check(compose(address, rgba, rows, width, height))
+        val area = composeMasks(address, rgba, rows, width, height)
+        check(area >= 0)
+        cache.composed(area)
         visible = (0 until height).any { rows.get(it).toInt() != 0 }
         dirty = true
     }
