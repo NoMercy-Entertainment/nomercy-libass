@@ -103,7 +103,25 @@ internal class MaskReadAhead(private val capacity: Int = 8 * 1024 * 1024) {
         regular[cursor] = match
         current = ms
         cursor = (cursor + 1) % history.size
+        if (count == history.size - 1 && consistentFirstCycle()) regular.fill(true)
         count = if (match) history.size + 1 else minOf(history.size, count + 1)
+    }
+
+    // A seek can start at any fractional millisecond. For a single
+    // 24000/1001 clock all rounding errors must fit inside one millisecond.
+    // Check once per restart, before trusting a prediction in cycle two.
+    private fun consistentFirstCycle(): Boolean {
+        val origin = history[cursor]
+        var min = 0L
+        var max = 0L
+        for (i in 1 until history.size) {
+            val delta = history[(cursor + i) % history.size] - origin
+            val error = delta * history.size - i * 1001L
+            min = minOf(min, error)
+            max = maxOf(max, error)
+            if (max - min >= history.size) return false
+        }
+        return true
     }
 
     @Synchronized

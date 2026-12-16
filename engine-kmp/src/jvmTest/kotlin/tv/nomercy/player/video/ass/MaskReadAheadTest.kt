@@ -96,6 +96,46 @@ class MaskReadAheadTest {
     }
 
     @Test
+    fun firstPredictionCycleKeepsTheObservedNokiaPhaseAfterResume() {
+        // The capture starts partway through a frame. Its 38th timestamp
+        // is 51634 ms instead of 51635. Frame 62 must still use 52636.
+        val q = MaskReadAhead(500)
+        val misses = mutableListOf<Long>()
+        for (i in 0..95) {
+            val ms = if (i == 37) 51634L else 50091L + (19L + i * 1001L) / 24
+            if (!consume(q, ms) && i > 24) misses.add(ms)
+            q.task(ms, ::store)?.invoke()
+        }
+        assertEquals(listOf(51634L), misses)
+    }
+
+    @Test
+    fun anIrregularTrainingCycleDoesNotOverrideLaterClockCorrections() {
+        val q = MaskReadAhead(500)
+        val misses = mutableListOf<Long>()
+        for (i in 0..95) {
+            val ms = if (i == 12) 50591L else 50091L + (19L + i * 1001L) / 24
+            if (!consume(q, ms) && i > 24) misses.add(ms)
+            q.task(ms, ::store)?.invoke()
+        }
+        assertEquals(listOf(51593L), misses)
+    }
+
+    @Test
+    fun firstCycleToleratesAnIsolatedSlipForEveryStartingPhase() {
+        for (phase in 0..23) {
+            for (error in listOf(-1L, 1L)) {
+                val q = MaskReadAhead(500)
+                for (i in 0..95) {
+                    val ms = (phase + i * 1001L) / 24 + if (i == 37) error else 0
+                    assertEquals(i > 24 && i != 37, consume(q, ms), "phase=$phase error=$error i=$i")
+                    q.task(ms, ::store)?.invoke()
+                }
+            }
+        }
+    }
+
+    @Test
     fun isolatedClockSlipDoesNotRepeatOneSecondLater() {
         for (error in listOf(-1L, 1L)) {
             val q = MaskReadAhead(500)
