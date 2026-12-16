@@ -241,7 +241,8 @@ internal class NativeAssRenderer(
             val previous = lastStill
             if (previous != null && spans?.sameStill(lastTime, timeMillis) == true) return previous
             lastStill = null
-            val afterDirect = directOwner != null
+            val afterDirect = directOwner != null || comparisonAhead
+            comparisonAhead = false
             directOwner = null
             val changed = IntArray(1)
             val head: Pointer? = lib.ass_render_frame(target, loaded, timeMillis, changed)
@@ -264,10 +265,69 @@ internal class NativeAssRenderer(
     // and geometry changes also invalidate this token.
     private var directOwner: Any? = null
 
+    // Only the native comparison state advances during a preview. The CPU
+    // buffer, uploaded texture and lastTime still describe the displayed cue.
+    private var comparisonAhead = false
+    private class Preview(val owner: Any, val spans: StaticAssSpans, val ms: Long, val next: Long)
+    private val previewGate = Any()
+    private var warming: Preview? = null
+
+    private fun ready(id: Any, index: StaticAssSpans, ms: Long): Boolean =
+        directOwner === id && staticSpans === index && !comparisonAhead && !fontsDirty &&
+            index.sameStill(lastTime, ms) && synchronized(arrivals) { arrivals.isEmpty() }
+
+    internal fun cachePreview(id: Any, ms: Long): (() -> Long?)? {
+        if (!lock.tryLock()) return null
+        try {
+            val index = staticSpans ?: return null
+            val next = index.upcomingStill(ms) ?: return null
+            if (!ready(id, index, ms)) return null
+            val job = Preview(id, index, ms, next)
+            return { warm(job) }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun warm(job: Preview): Long? = synchronized(job) {
+        // Publish the job atomically with acquiring the native lock. Never
+        // hold the gate during rasterization or while waiting for a draw.
+        synchronized(previewGate) {
+            if (!lock.tryLock()) return null
+            if (!ready(job.owner, job.spans, job.ms)) {
+                lock.unlock()
+                return null
+            }
+            warming = job
+        }
+        try {
+            comparisonAhead = true
+            lib.ass_render_frame(checkNotNull(renderer), checkNotNull(track), job.next, null)
+            job.next
+        } finally {
+            synchronized(previewGate) {
+                warming = null
+                lock.unlock()
+            }
+        }
+    }
+
     internal fun drawDirect(id: Any, ms: Long, replace: (Long) -> Unit): Boolean {
         if (!lock.tryLock()) {
-            dropped.incrementAndGet()
-            return false
+            val job = synchronized(previewGate) { warming }
+            if (job != null) {
+                // Keep displaying the valid still while the worker is busy.
+                if (id === job.owner && job.spans.sameStill(job.ms, ms) &&
+                    synchronized(arrivals) { arrivals.isEmpty() }
+                ) return true
+                // A seek or a font arrival must draw the real PTS. Wait only
+                // for this preview, never for a track load or unrelated I/O.
+                synchronized(job) { }
+            }
+            if (!lock.tryLock()) {
+                dropped.incrementAndGet()
+                return false
+            }
         }
         try {
             if (!released) receiveFonts(direct = true)
@@ -284,7 +344,8 @@ internal class NativeAssRenderer(
             }
             val changed = IntArray(1)
             val head = lib.ass_render_frame(target, loaded, ms, changed)
-            if (!same || changed[0] != 0) replace(Pointer.nativeValue(head))
+            if (!same || comparisonAhead || changed[0] != 0) replace(Pointer.nativeValue(head))
+            comparisonAhead = false
             lastTime = ms
             directOwner = id
             return true
@@ -360,6 +421,7 @@ internal class NativeAssRenderer(
     }
 
     private fun disposeTrack() {
+        comparisonAhead = false
         lastStill = null
         directOwner = null
         imageReader.clear()

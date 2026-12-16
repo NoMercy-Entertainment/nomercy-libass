@@ -16,12 +16,26 @@ import java.util.TreeMap
 internal class StaticAssSpans private constructor(
     private val boundaries: LongArray,
     private val animated: BooleanArray,
+    private val clipStarts: BooleanArray,
 ) {
-    fun sameStill(previous: Long, now: Long): Boolean {
+    private fun indexAt(previous: Long): Int {
         // Avoid first-use initialization of Kotlin's array helpers in the
         // draw loop. On Android this took longer than a 24 fps frame.
         val result = java.util.Arrays.binarySearch(boundaries, previous)
-        val index = if (result < 0) -result - 2 else result
+        return if (result < 0) -result - 2 else result
+    }
+
+    // Only spend idle time on a new clipped still. Leave a quarter second
+    // of slack for the preview worker to return to its regular queue.
+    fun upcomingStill(ms: Long): Long? {
+        val i = indexAt(ms)
+        if (i < 0 || i + 2 >= boundaries.size || animated[i] || animated[i + 1] || !clipStarts[i + 1]) return null
+        val next = boundaries[i + 1]
+        return if (next - ms in 250L..500L) next else null
+    }
+
+    fun sameStill(previous: Long, now: Long): Boolean {
+        val index = indexAt(previous)
         return index >= 0 && index < boundaries.size - 1 && !animated[index] &&
             now >= boundaries[index] && now < boundaries[index + 1]
     }
@@ -53,7 +67,7 @@ internal class StaticAssSpans private constructor(
             val changes = TreeMap<Long, Int>()
             var events = false
             var formatSeen = false
-            var foundClip = false
+            val clips = HashSet<Long>()
             content.inputStream().bufferedReader(Charsets.UTF_8).useLines { lines ->
                 for (line in lines) {
                     if ('\u0000' in line || '\uFFFD' in line) return null
@@ -83,20 +97,20 @@ internal class StaticAssSpans private constructor(
                     // (including kt), transforms, motion and both forms of fade.
                     val text = fields[9]
                     val dynamic = if (fields[8].isNotBlank() || timedTag.containsMatchIn(text)) 1 else 0
-                    if ("\\iclip(" in text || "\\clip(" in text) foundClip = true
+                    if ("\\iclip(" in text || "\\clip(" in text) clips.add(start)
                     changes[start] = (changes[start] ?: 0) + dynamic
                     changes[end] = (changes[end] ?: 0) - dynamic
                     if (changes.size > MAX_BOUNDARIES) return null
                 }
             }
-            if (!foundClip || changes.isEmpty()) return null
+            if (clips.isEmpty()) return null
             var active = 0
             val keys = changes.keys.toLongArray()
             val animated = BooleanArray(keys.size) { i ->
                 active += changes.getValue(keys[i])
                 active != 0
             }
-            return StaticAssSpans(keys, animated)
+            return StaticAssSpans(keys, animated, BooleanArray(keys.size) { keys[it] in clips })
         }
     }
 }

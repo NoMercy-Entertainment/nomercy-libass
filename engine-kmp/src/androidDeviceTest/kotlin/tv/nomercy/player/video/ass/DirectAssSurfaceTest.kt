@@ -48,6 +48,42 @@ class DirectAssSurfaceTest {
     }
 
     @Test
+    fun cachePreviewLeavesTheOldTextureAloneUntilTheExactBoundary() {
+        assumeTrue(DirectAssSurface.available)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val renderer = assertNotNull(AssRenderers.create(AssPlatformContext(context)))
+        try {
+            val width = 640
+            val height = 360
+            renderer.frameSize(width, height)
+            renderer.storageSize(width, height)
+            renderer.loadTrack(skeletonAss() +
+                """Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,,{\clip(0,0,400,400)\an7\pos(10,10)\p1}m 0 0 l 70 0 70 70 0 70""")
+            val surface = DirectAssSurface(width, height)
+            val actual = IntArray(width * height)
+            fun picture(ms: Long): IntArray {
+                assertTrue(surface.prepare(renderer, ms))
+                surface.upload { y, count, buffer ->
+                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(actual, y * width, count * width)
+                }
+                return actual.copyOf()
+            }
+            val before = picture(1500)
+            val after = picture(2000)
+            assertFalse(before.contentEquals(after))
+            assertTrue(before.contentEquals(picture(1500)))
+            assertTrue(assertNotNull(surface.cachePreview(1500)).invoke() == 2000L)
+            assertTrue(surface.prepare(renderer, 1999))
+            surface.upload { _, _, _ -> error("Premature upload") }
+            assertTrue(after.contentEquals(picture(2000)))
+            assertTrue(before.contentEquals(picture(1999)))
+            assertTrue(picture(5000).all { it == 0 })
+        } finally {
+            renderer.release()
+        }
+    }
+
+    @Test
     fun exactColoursOverlapsSeeksAndClear() = compareWithReference(639, 359,
         skeletonAss().replace("Hello from libass",
             """{\c&H1188FF&\3c&H12EF34&\bord4\alpha&H3A&\move(20,280,1700,920)}Colour""") +

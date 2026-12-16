@@ -2,6 +2,7 @@ package tv.nomercy.player.video.ass
 
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.test.runTest
@@ -11,6 +12,7 @@ import tv.nomercy.libass.TrackSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FontArrivalTest {
@@ -18,6 +20,12 @@ class FontArrivalTest {
         val history = mutableListOf<String>()
         val fonts = mutableListOf<String>()
         var captureOnly = false
+        var beforeRender: ((Long, Boolean) -> Unit)? = null
+
+        override fun ass_render_frame(renderer: Pointer, track: Pointer, now: Long, detectChange: IntArray?): Pointer? {
+            beforeRender?.invoke(now, detectChange == null)
+            return lib.ass_render_frame(renderer, track, now, detectChange)
+        }
 
         override fun ass_add_font(library: Pointer, name: String, data: ByteArray, dataSize: Int) {
             fonts.add(name)
@@ -57,6 +65,88 @@ class FontArrivalTest {
 
     private fun face(name: String): ByteArray =
         assertNotNull(javaClass.getResourceAsStream("TestFace$name.ttf")).use { it.readBytes() }
+
+    private val clipped = skeletonAss() +
+        """Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,,{\clip(0,0,400,400)\an7\pos(10,10)\p1}m 0 0 l 70 0 70 70 0 70"""
+
+    @Test
+    fun warmingDoesNotBlockTheCurrentStillOrSwallowTheFirstNewPicture() {
+        val lib = binding() ?: return
+        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val worker = Executors.newSingleThreadExecutor()
+        val entered = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val id = Any()
+        try {
+            native.frameSize(640, 360)
+            native.loadTrack(clipped)
+            assertTrue(native.drawDirect(id, 1500) {})
+            val preview = assertNotNull(native.cachePreview(id, 1500))
+            lib.beforeRender = { ms, speculative ->
+                if (speculative) {
+                    assertEquals(2000L, ms)
+                    entered.countDown()
+                    assertTrue(resume.await(5, TimeUnit.SECONDS))
+                }
+            }
+            val result = worker.submit<Long?> { preview() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(native.drawDirect(id, 1999) { error("Still replaced early") })
+            resume.countDown()
+            assertEquals(2000L, result.get(5, TimeUnit.SECONDS))
+            assertNull(preview())
+            assertNull(native.cachePreview(id, 1600))
+            assertTrue(native.drawDirect(id, 1999) { error("Still replaced early") })
+            var pictures = 0
+            assertTrue(native.drawDirect(id, 2000) { pictures++ })
+            assertTrue(native.drawDirect(id, 2100) { error("Duplicate upload") })
+            assertTrue(native.drawDirect(id, 1999) { pictures++ })
+            assertEquals(2, pictures)
+            assertEquals(0L, native.droppedRenders())
+        } finally {
+            resume.countDown()
+            worker.shutdownNow()
+            native.release()
+            assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun staleWorkCannotCrossSeeksTracksFontsGeometryOwnersOrRelease() {
+        val lib = binding() ?: return
+        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val id = Any()
+        fun job(): () -> Long? {
+            assertTrue(native.drawDirect(id, 1500) {})
+            return assertNotNull(native.cachePreview(id, 1500))
+        }
+        try {
+            native.frameSize(640, 360)
+            native.loadTrack(clipped)
+            lib.beforeRender = { _, speculative -> assertTrue(!speculative) }
+            val seek = job()
+            native.drawDirect(id, 3000) {}
+            assertNull(seek())
+            val track = job()
+            native.loadTrack(clipped)
+            native.drawDirect(id, 1500) {}
+            assertNull(track())
+            val resized = job()
+            native.frameSize(320, 180)
+            assertNull(resized())
+            val owner = job()
+            native.drawDirect(Any(), 1500) {}
+            assertNull(owner())
+            val font = job()
+            native.addFont("DejaVu Serif", face("Serif"))
+            assertNull(font())
+            val release = job()
+            native.release()
+            assertNull(release())
+        } finally {
+            native.release()
+        }
+    }
 
     @Test
     fun fontArrivalsRepaintThePausedCueWithoutParsingAgain() = runTest {

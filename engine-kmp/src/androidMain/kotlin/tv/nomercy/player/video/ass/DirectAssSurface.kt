@@ -45,6 +45,14 @@ public class DirectAssSurface(private val width: Int, private val height: Int) {
         return false
     }
 
+    /**
+     * Capture optional work under the surface lock. Invoke on the preview
+     * worker AFTER releasing that lock. Returns the warmed PTS or null if
+     * superseded. No surface, image pointer or pixel buffer is captured.
+     */
+    public fun cachePreview(ms: Long): (() -> Long?)? =
+        (owner as? NativeAssRenderer)?.cachePreview(id, ms)
+
     private var dirty = true
 
     private fun replace(address: Long) {

@@ -46,6 +46,22 @@ class StaticAssSpansTest {
     }
 
     @Test
+    fun onlyWarmClipsBetweenTwoProvenStillsWithEnoughLead() {
+        fun index(text: String) = assertNotNull(StaticAssSpans.index(text.encodeToByteArray()))
+        val clip = """{\clip(0,0,20,20)}B"""
+        val spans = index(track(clip))
+        assertEquals(2000L, spans.upcomingStill(1500))
+        assertEquals(2000L, spans.upcomingStill(1750))
+        for (ms in listOf(0L, 1499L, 1751L, 2000L, 2600L, 3600L, 4000L)) {
+            assertNull(spans.upcomingStill(ms))
+        }
+        assertNull(index(track("B")).upcomingStill(1500))
+        assertNull(index(track(clip, "Scroll up;0;10;20")).upcomingStill(1500))
+        assertNull(index(track("""{\move(0,0,20,20)}$clip""")).upcomingStill(1500))
+        assertNull(index(track(clip).replace("""\an7""", """\fad(200,100)\an7""")).upcomingStill(1500))
+    }
+
+    @Test
     fun overlappingAnimationsKeepRendering() {
         for (tag in listOf("move", "t", "fad", "fade", "k", "K", "ko", "kf", "kt")) {
             val text = "{\\$tag(1,2,3,4)}A"
