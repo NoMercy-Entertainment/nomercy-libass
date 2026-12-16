@@ -20,6 +20,10 @@ def verify(target: str) -> None:
         path = out / component / "meson-info/intro-buildoptions.json"
         options = {row["name"]: row["value"] for row in json.loads(path.read_bytes())}
         expect = required if component == "libass" else {"default_library": "static"}
+        if component == "libass" and target == "android-arm64-v8a":
+            contracts = [flag for flag in options.get("c_args", []) if flag.startswith("-ffp-contract=")]
+            if not contracts or contracts[-1] != "-ffp-contract=off":
+                raise ValueError(f"{target}/libass needs -ffp-contract=off for desktop mask parity")
         if component == "freetype":
             expect["hvf"] = "disabled"
         for name, value in expect.items():
