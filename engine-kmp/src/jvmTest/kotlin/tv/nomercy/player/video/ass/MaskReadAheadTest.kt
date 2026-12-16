@@ -39,6 +39,76 @@ class MaskReadAheadTest {
     }
 
     @Test
+    fun decoderTimesStartImmediatelyInPresentationOrderAndKeepSubMillisecondTruncation() {
+        val inputs = AssInputTimes()
+        val q = MaskReadAhead(inputs = inputs)
+        val times = listOf(50050L, 50091L, 50133L, 50175L, 50216L)
+        for (i in listOf(0, 3, 1, 2, 1, 4)) inputs.offer(times[i] * 1000L + 999L)
+        assertFalse(consume(q, times.first(), valid = false))
+        val jobs = mutableListOf<Long>()
+        assertNotNull(q.task(times.first()) { ms, bytes, start, space ->
+            jobs.add(ms)
+            store(ms, bytes, start, space)
+        }).invoke()
+        assertEquals(times.drop(1), jobs)
+        for (ms in times.drop(1)) assertTrue(consume(q, ms))
+        assertNull(q.task(times.last(), ::store))
+    }
+
+    @Test
+    fun submittedTimesNeverRoundToTheExtrapolatedClockEvenAfterOneFullCycle() {
+        val inputs = AssInputTimes()
+        val q = MaskReadAhead(280, inputs)
+        // The TV decoder submitted 62.353 s when the learned clock said 62.354 s.
+        val times = (0..96).map { if (it == 48) 62353L else 60352L + it * 1001L / 24 }
+        for (ms in times.take(16)) inputs.offer(ms * 1000)
+        for ((i, ms) in times.withIndex()) {
+            times.getOrNull(i + 16)?.let { inputs.offer(it * 1000) }
+            assertEquals(i > 0, consume(q, ms), "miss at $ms")
+            q.task(ms, ::store)?.invoke()
+        }
+        assertNull(q.task(times.last(), ::store))
+    }
+
+    @Test
+    fun staleOrMissingSamplesCannotAuthorizeAnotherDraw() {
+        val inputs = AssInputTimes()
+        val q = MaskReadAhead(inputs = inputs)
+        inputs.offer(0)
+        inputs.offer(83000)
+        assertFalse(consume(q, 0))
+        assertNull(q.task(0, ::store))
+        inputs.offer(41000)
+        val stale = assertNotNull(q.task(0, ::store))
+        inputs.reset()
+        stale()
+        assertFalse(consume(q, 41))
+        inputs.offer(41000)
+        inputs.offer(83000)
+        assertNotNull(q.task(41, ::store)).invoke()
+        assertFalse(consume(q, 82))
+        assertNull(q.task(82, ::store))
+        inputs.offer(82000)
+        assertNull(q.task(82, ::store))
+        inputs.reset()
+        inputs.offer(-1L)
+        inputs.offer(41000)
+        assertNull(inputs.next(0L))
+    }
+
+    @Test
+    fun inputWindowEvictsOldTimesAndStopsAtGapsOrRateChanges() {
+        val inputs = AssInputTimes()
+        for (i in 0..127) inputs.offer(pts(i) * 1000L)
+        assertNull(inputs.next(pts(1)))
+        assertEquals(pts(127), inputs.next(pts(126)))
+        inputs.offer((pts(127) + 33) * 1000L)
+        assertNull(inputs.next(pts(127)))
+        inputs.offer((pts(127) + 42) * 1000L)
+        assertNull(inputs.next(pts(127)))
+    }
+
+    @Test
     fun variableSizesWrapSafelyWhileEarlierFramesAreStillBeingRead() {
         val q = MaskReadAhead(65)
         prime(q)

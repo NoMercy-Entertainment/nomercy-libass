@@ -9,10 +9,14 @@ import kotlin.concurrent.withLock
  * A single producer writes owned mask bytes, never ASS_Image pointers. The
  * reader can use any completed frame while libass is busy with a later one.
  * On a miss it waits for at most the single write in progress and retries.
- * The first experiment only predicts 24000/1001 video. Other rates and
- * discontinuities continue to render the exact requested time on demand.
+ * With decoder input timestamps, also start during the first cycle after
+ * resume. Without them only predict 24000/1001 video. All misses still
+ * render the exact requested time on demand.
  */
-internal class MaskReadAhead(private val capacity: Int = 8 * 1024 * 1024) {
+internal class MaskReadAhead(
+    private val capacity: Int = 8 * 1024 * 1024,
+    private val inputs: AssInputTimes? = null,
+) {
     private class Slot(val ms: Long, val start: Int, val space: Int) {
         var length = 0
     }
@@ -87,6 +91,10 @@ internal class MaskReadAhead(private val capacity: Int = 8 * 1024 * 1024) {
     }
 
     private fun record(ms: Long) {
+        if (inputs != null) {
+            current = ms
+            return
+        }
         if (ms == current) return
         val elapsed = ms - history[cursor]
         // A 41 ms step next to a single off-grid timestamp can shrink
@@ -126,7 +134,9 @@ internal class MaskReadAhead(private val capacity: Int = 8 * 1024 * 1024) {
 
     @Synchronized
     fun task(ms: Long, pack: (Long, ByteBuffer, Int, Int) -> Int): (() -> Long?)? {
-        if (disabled || ms != current || count <= history.size) return null
+        if (disabled || ms != current || current < 0L) return null
+        if (inputs == null && count <= history.size) return null
+        if (inputs != null && inputs.next(ready.lastOrNull()?.ms ?: current) == null) return null
         val token = epoch
         return {
             // At most one cycle per worker invocation, even if a consumer
@@ -140,9 +150,16 @@ internal class MaskReadAhead(private val capacity: Int = 8 * 1024 * 1024) {
 
     @Synchronized
     private fun reserve(token: Long): Slot? {
-        if (disabled || epoch != token || ready.size >= history.size || count <= history.size) return null
-        val next = history[(cursor + ready.size) % history.size] + 1001L
-        if (next - (ready.lastOrNull()?.ms ?: current) !in 41L..43L) return null
+        if (disabled || epoch != token || ready.size >= history.size) return null
+        val last = ready.lastOrNull()?.ms ?: current
+        val next = if (inputs != null) {
+            inputs.next(last) ?: return null
+        } else {
+            if (count <= history.size) return null
+            val prediction = history[(cursor + ready.size) % history.size] + 1001L
+            if (prediction - last !in 41L..43L) return null
+            prediction
+        }
         val head = ready.firstOrNull()?.start ?: 0
         val tail = ready.lastOrNull()?.let { it.start + it.length } ?: 0
         // Every slot, including an empty frame, owns at least one byte.

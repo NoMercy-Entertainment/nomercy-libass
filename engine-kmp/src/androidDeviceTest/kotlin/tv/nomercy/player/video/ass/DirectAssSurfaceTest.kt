@@ -29,7 +29,7 @@ class DirectAssSurfaceTest {
             val candidates = listOf(renderer, control)
             val actual = IntArray(1920 * 1080)
             val expected = IntArray(actual.size)
-            val surface = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead() }
+            var surface = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead() }
             val reference = DirectAssSurface(1920, 1080, true, true)
             for (r in candidates) {
                 r.storageSize(1920, 1080)
@@ -63,6 +63,16 @@ class DirectAssSurfaceTest {
             for (r in candidates) r.loadTrack(skeletonAss().substringBefore("Dialogue:"))
             compare(pts(59), false)
             assertFalse(actual.any { it != 0 })
+
+            for (r in candidates) r.loadTrack(script)
+            val inputs = AssInputTimes()
+            surface.cancelReadAhead()
+            surface = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead(inputs) }
+            fun sample(i: Int) = if (i == 30) pts(i) - 1L else pts(i)
+            for (i in 32 downTo 24) inputs.offer(sample(i) * 1000L + 999L)
+            for (i in 24..32) compare(sample(i), i > 24)
+            inputs.reset()
+            surface.cancelReadAhead()
         } finally {
             renderer.release()
             control.release()

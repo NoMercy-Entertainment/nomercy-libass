@@ -31,6 +31,11 @@ public class DirectAssSurface(
         if (cache.adaptive && ahead == null) ahead = MaskReadAhead()
     }
 
+    /** Prefer submitted media times to extrapolation, including the first cycle. */
+    public fun enableReadAhead(inputs: AssInputTimes) {
+        if (cache.adaptive && ahead == null) ahead = MaskReadAhead(inputs = inputs)
+    }
+
     /** Stop requesting future frames when the overlay releases its texture. */
     public fun cancelReadAhead() {
         ahead?.reset()
