@@ -5,6 +5,8 @@ The original file is kept byte for byte: the new events go in after its last Dia
 Per frame: a black panel, the white squares and the digits on layer 1001 to 1003 (the file's
 own layers stop at 100), drawn top-right with the style pSigns that the file already has.
 Start = floor of (exact pts minus 1 ms) in centiseconds; each event ends where the next starts.
+The pts is counted from the first frame (pts minus the first pts): the real subtitles are timed on
+that 0-based timeline, and players drop the encoder's start delay (0.083 s on this file) too.
 
 Usage: ep-ass.py REAL.ass VIDEO.mp4 OUT.ass [--shift N]   (shift N frames = planted defect)
 """
@@ -30,7 +32,9 @@ def bits(i):
 
 def events(i, s, e):
     t = '%s,%s,%s,,0,0,0,,' % (ts(s), ts(e), STYLE)
-    panel = rect(RIGHT_X, STRIP_Y, STRIP_W, SQ)
+    # Black behind the squares and behind the digits (Arial line at fs 144: 5 x 80 px wide, about
+    # 165 px tall), so the counter reads on any picture, like the video stamp's drawtext box.
+    panel = rect(RIGHT_X, STRIP_Y, STRIP_W, SQ) + ' ' + rect(RIGHT_X - 8, DIGIT_Y - 8, 416, 180)
     white = ' '.join(rect(RIGHT_X + k * SQ, STRIP_Y, SQ, SQ) for k, b in enumerate(bits(i)) if b)
     ev = ['Dialogue: %d,%s{\\an7\\pos(0,0)\\1c&H000000&\\bord0\\shad0\\p1}%s{\\p0}' % (OVERLAY_LAYER + 1, t, panel)]
     if white:
@@ -58,8 +62,8 @@ n = len(pts)
 new = []
 for i in range(n):
     j = i + a.shift
-    s = start_cs(pts[i], tb)
-    e = start_cs(pts[i + 1], tb) if i + 1 < n else s + 4
+    s = start_cs(pts[i] - pts[0], tb)
+    e = start_cs(pts[i + 1] - pts[0], tb) if i + 1 < n else s + 4
     new += events(max(0, j), s, e)
 body = text[:cut] + '\n'.join(new) + '\n' + text[cut:]
 with open(a.out, 'w', encoding='utf-8', newline='\n') as f:
