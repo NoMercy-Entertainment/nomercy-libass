@@ -27,6 +27,10 @@ internal class MaskReadAhead(
 
     private val ready = ArrayDeque<Slot>()
     private val history = LongArray(24)
+    // Pausing provides idle time for at most two cycles. Normal playback
+    // stays one cycle ahead, allowing a larger initial queue to drain
+    // without immediately competing with the decoder. Same byte budget.
+    private val pauseLimit = history.size * 2
     private val regular = BooleanArray(history.size)
     private var cursor = 0
     private var count = 0
@@ -152,10 +156,10 @@ internal class MaskReadAhead(
     private fun fill(originUs: Long, pack: (Long, ByteBuffer, Int, Int) -> Int): () -> Long? {
         val token = epoch
         return {
-            // At most one cycle per worker invocation, even if a consumer
-            // keeps pace. A seek or source change revokes outstanding jobs.
-            for (i in history.indices) {
-                if (!writeOne(token, originUs, pack)) break
+            val paused = originUs >= 0L
+            val limit = if (paused) pauseLimit else history.size
+            for (i in 0 until limit) {
+                if (!writeOne(token, originUs, paused && i == 0, pack)) break
             }
             null
         }
@@ -179,7 +183,8 @@ internal class MaskReadAhead(
                 }
             }
         }
-        if (ready.size >= history.size) return null
+        val limit = if (originUs >= 0L) pauseLimit else history.size
+        if (ready.size >= limit) return null
         val last = ready.lastOrNull()?.ms ?: current
         val submitted = inputs?.next(last)
         val next = submitted ?: run {
@@ -210,8 +215,19 @@ internal class MaskReadAhead(
         return if (slot.space >= minSpace) slot else null
     }
 
-    private fun writeOne(token: Long, originUs: Long, pack: (Long, ByteBuffer, Int, Int) -> Int): Boolean {
-        if (writer.hasQueuedThreads() || !writer.tryLock()) return false
+    private fun writeOne(
+        token: Long,
+        originUs: Long,
+        waitForWriter: Boolean,
+        pack: (Long, ByteBuffer, Int, Int) -> Int,
+    ): Boolean {
+        // Only the deferred worker may wait for an in-flight producer.
+        // No surface or queue monitor is held here. Revalidate on entry.
+        if (waitForWriter) {
+            writer.lock()
+        } else if (writer.hasQueuedThreads() || !writer.tryLock()) {
+            return false
+        }
         try {
             val slot = reserve(token, originUs) ?: return false
             val bytes = store ?: try {

@@ -35,19 +35,61 @@ class MaskReadAheadTest {
     fun pausedOriginKeepsItsFractionalPhaseWithoutInventingDecoderSamples() {
         for (phase in listOf(0L, 167L, 500L, 999L)) {
             val inputs = AssInputTimes()
-            val q = MaskReadAhead(500, inputs)
+            val q = MaskReadAhead(800, inputs)
             val us = 50051000L + phase
             assertFalse(consume(q, us / 1000L))
             inputs.offer(us)
             assertNull(q.task(50051L, ::store))
             assertNotNull(q.prime(us, ::store)).invoke()
             assertNull(inputs.next(50051L))
-            for (i in 1..24) {
+            for (i in 1..48) {
                 val expected = (us + (i * 1_001_000L + 12L) / 24L) / 1000L
                 assertTrue(consume(q, expected), "phase=$phase i=$i")
             }
-            assertFalse(consume(q, 51094L))
+            val beyond = (us + (49L * 1_001_000L + 12L) / 24L) / 1000L
+            assertFalse(consume(q, beyond))
         }
+    }
+
+    @Test
+    fun pauseCanContinuePastAnActiveWriterAndDelayRefillUntilTheSecondCycle() {
+        val inputs = AssInputTimes()
+        for (i in 0..50) inputs.offer(pts(i) * 1000L)
+        val q = MaskReadAhead(800, inputs)
+        assertFalse(consume(q, pts(0)))
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val worker = thread {
+            q.task(pts(0)) { ms, data, pos, space ->
+                if (ms == pts(1)) {
+                    started.countDown()
+                    finish.await(5, TimeUnit.SECONDS)
+                }
+                store(ms, data, pos, space)
+            }?.invoke()
+        }
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            val job = assertNotNull(q.prime(0L, ::store))
+            val deferred = thread { job() }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (deferred.isAlive && deferred.state != Thread.State.WAITING && System.nanoTime() < deadline) {
+                Thread.sleep(1)
+            }
+            finish.countDown()
+            deferred.join(5000)
+            assertFalse(deferred.isAlive)
+        } finally {
+            finish.countDown()
+            worker.join(5000)
+        }
+        assertFalse(worker.isAlive)
+        for (i in 1..24) {
+            assertTrue(consume(q, pts(i)))
+            q.task(pts(i)) { _, _, _, _ -> error("early refill during playback") }?.invoke()
+        }
+        for (i in 25..48) assertTrue(consume(q, pts(i)))
+        assertFalse(consume(q, pts(49)))
     }
 
     @Test
