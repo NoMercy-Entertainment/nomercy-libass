@@ -200,6 +200,81 @@ it('commits staged frames synchronously and drops the lead on pauses and seeks',
   await engine.close();
 });
 
+// Like libass, the worker compares with its last render, even when that
+// render was a prediction which never reached the compositor.
+async function stagedCut(initial: boolean) {
+  const { engine, paint, presenter } = await presentation();
+  const worker = workers[0]!;
+  let previous: boolean | undefined;
+  const calls: { at: number; force: boolean }[] = [];
+  vi.spyOn(worker, 'postMessage').mockImplementation(({ id, command }) => {
+    if (command.kind !== 'render') {
+      worker.onmessage?.({ data: { id } });
+      return;
+    }
+    const visible = Math.round(command.time) < 280 ? initial : !initial;
+    const changed = command.force || previous !== visible;
+    previous = visible;
+    calls.push({ at: command.time, force: command.force });
+    const images = visible ? [{ pixels: new Uint8Array([255]), width: 1, height: 1, x: 0, y: 0, colour: 0 }] : [];
+    worker.onmessage?.({ data: changed ? { id, images } : { id } });
+  });
+  let shown = false;
+  paint.mockImplementation(frame => {
+    if (frame.kind === 'frame') shown = true;
+    if (frame.kind === 'empty') shown = false;
+  });
+  const draw = (mediaTimeMs: number, rate = 1) => presenter.present({ ...time, mediaTimeMs, rate });
+  await draw(200);
+  await draw(240);
+  expect(shown).toBe(initial);
+  expect(calls.at(-1)?.at).toBe(280);
+  return { engine, presenter, draw, calls, visible: () => shown };
+}
+
+it.each([[320, 1], [280, 0], [300, 2], [600, 1]] as const)(
+  'clears an expired overlay after discarding a prepared cut at %i ms and rate %i',
+  async (at, rate) => {
+    const { engine, draw, visible } = await stagedCut(true);
+    await draw(at, rate);
+    expect(visible()).toBe(false);
+    await engine.close();
+  },
+);
+
+it.each(['seek', 'reset'] as const)('repaints the worker result after a presenter %s', async operation => {
+  const { engine, presenter, draw, visible } = await stagedCut(true);
+  presenter[operation]();
+  await draw(280);
+  expect(visible()).toBe(false);
+  await engine.close();
+});
+
+it('restores a prepared subtitle when a pause interrupts the first visible frame', async () => {
+  const { engine, draw, visible } = await stagedCut(false);
+  await draw(280, 0);
+  expect(visible()).toBe(true);
+  await engine.close();
+});
+
+it('does not show a predicted cue across a nearby variable-frame-rate boundary', async () => {
+  const { engine, draw, visible } = await stagedCut(false);
+  await draw(277);
+  expect(visible()).toBe(false);
+  await draw(280);
+  expect(visible()).toBe(true);
+  await engine.close();
+});
+
+it('keeps the normal pipeline when the prediction resolves to the same libass millisecond', async () => {
+  const { engine, draw, visible, calls } = await stagedCut(false);
+  const pending = draw(280.001);
+  expect(visible()).toBe(true);
+  await pending;
+  expect(calls.map(c => c.force)).toEqual([true, false, false, false]);
+  await engine.close();
+});
+
 it('does not present a stale frame after the surface changes', async () => {
   const { engine, paint, presenter } = await presentation();
   await presenter.present(time);

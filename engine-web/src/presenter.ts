@@ -34,6 +34,9 @@ export class FramePresenter {
   private steps: number[] = [];
   private previous: PresentationTime | undefined;
   private prepared: { at: number; frame: RenderedFrame } | undefined;
+  // libass compares against its last render, which can still be queued.
+  // Keep this set across pauses, seeks and resets until a mask reaches paint.
+  private unpaintedOverlay = false;
   private serial = 0;
   private boundary: number | null = null;
   private pending: VideoFrame | undefined;
@@ -205,6 +208,7 @@ export class FramePresenter {
     }
     this.boundary = frame.nextChangeAtMs;
     this.paint(frame, video);
+    this.unpaintedOverlay = false;
   }
 
   // Native video and a transparent canvas can be latched independently even
@@ -253,7 +257,7 @@ export class FramePresenter {
         last.frame.kind !== 'held' && this.current(last.frame);
       let frame: RenderedFrame = repeat
         ? { ...last.frame, kind: 'unchanged' }
-        : await this.engine.render(renderTime);
+        : await this.render(renderTime);
       const superseded = () => serial !== this.serial || source.seeking || source.currentSrc !== url;
       if (superseded()) return frame;
       // Installing a font can invalidate the first render after a seek.
@@ -261,7 +265,7 @@ export class FramePresenter {
       // sample once, without crossing a track change or reviving a seek.
       if (!time.rate && source.paused && this.pending && !this.current(frame) &&
           this.engine.stats().token === frame.token) {
-        frame = await this.engine.render(renderTime);
+        frame = await this.render(renderTime);
         if (superseded()) return frame;
       }
       if (!this.current(frame)) {
@@ -541,6 +545,12 @@ export class FramePresenter {
     return this.presentOverlay(time);
   }
 
+  private render(time: PresentationTime, overlay = false): Promise<RenderedFrame> {
+    const repaint = this.unpaintedOverlay;
+    if (overlay) this.unpaintedOverlay = true;
+    return repaint ? this.engine.render(time, true) : this.engine.render(time);
+  }
+
   private async presentOverlay({ mediaTimeMs: at, rate, discontinuity }: PresentationTime): Promise<RenderedFrame> {
     const time = { mediaTimeMs: at, rate, discontinuity };
     const step = at - (this.previous?.mediaTimeMs ?? at);
@@ -556,16 +566,18 @@ export class FramePresenter {
     const interval = sorted[Math.floor(sorted.length / 2)] ?? 0;
     const queued = this.prepared;
     this.prepared = undefined;
-    const valid = queued && this.current(queued.frame) && Math.abs(queued.at - at) < interval / 2;
+    // A nearby VFR sample may still be on the other side of a cue boundary.
+    // The worker passes integer milliseconds to ass_render_frame.
+    const valid = queued && this.current(queued.frame) && Math.round(queued.at) === Math.round(at);
     if (queued && valid) this.commit(queued.frame, at);
     const lead = queued && !valid ? 0 : this.presentationLeadFrames * interval;
     if (lead && !queued) {
       // The first measured interval has no prepared mask for this frame.
-      const current = await this.engine.render(time);
+      const current = await this.render(time, true);
       if (serial !== this.serial || !this.current(current)) return current;
       this.commit(current, at);
     }
-    const frame = await this.engine.render({ ...time, mediaTimeMs: at + lead });
+    const frame = await this.render({ ...time, mediaTimeMs: at + lead }, true);
     if (serial !== this.serial || !this.current(frame)) return frame;
     if (!lead || frame.kind === 'held') this.commit(frame, at);
     else this.prepared = { at: at + lead, frame };

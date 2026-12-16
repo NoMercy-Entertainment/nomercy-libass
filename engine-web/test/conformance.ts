@@ -1,4 +1,5 @@
 import { checkFallbackSize } from './fallback-size.ts';
+import { checkOverlayTransitions } from './overlay-transitions.ts';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -9,7 +10,7 @@ const root = resolve('dist');
 const types = new Map([['.js', 'text/javascript'], ['.wasm', 'application/wasm']]);
 const server = createServer(async (req, res) => {
   const frame = /^\/([a-z0-9]+-\d+\.argb\.z)$/u.exec(req.url ?? '');
-  const path = frame ? resolve('../engine-kmp/build/conformance', frame[1]) : resolve(root, '.' + req.url);
+  const path = frame ? resolve('../engine-kmp/build/conformance', frame[1]!) : resolve(root, '.' + req.url);
   if (req.url === '/favicon.ico') { res.writeHead(204); return res.end(); }
   if (path === root) return res.end('Ready');
   try {
@@ -32,6 +33,7 @@ try {
   page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text()); });
   await page.goto('http://127.0.0.1:' + address.port);
   await checkFallbackSize(page);
+  await checkOverlayTransitions(page);
   if (process.env.GPU) {
     await page.evaluate(async () => {
       const entry = '/index.js';
@@ -157,7 +159,7 @@ try {
               const row = (size.height - 1 - y) * size.width * 4;
               for (let x = 0; x < size.width * 4; x += 4) {
                 for (let c = 0; c < 4; c++)
-                  delta = Math.max(delta, Math.abs(rgba[row + x + c] - expected[offset + x + ((c + 1) % 4)]));
+                  delta = Math.max(delta, Math.abs(rgba[row + x + c]! - expected[offset + x + ((c + 1) % 4)]!));
               }
             }
             maximum = Math.max(delta, maximum);

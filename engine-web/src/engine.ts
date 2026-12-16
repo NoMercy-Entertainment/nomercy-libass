@@ -201,7 +201,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     }
   }
 
-  async function render(time: PresentationTime): Promise<RenderedFrame> {
+  async function render(time: PresentationTime, repaint: boolean): Promise<RenderedFrame> {
     const at = time.mediaTimeMs;
     const nextChangeAtMs = nextBoundary(boundaries, at);
     const base = { token, generation, nextChangeAtMs };
@@ -210,7 +210,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     const size = surface && frameSize(surface);
     if (!size || !surface || Math.min(size.width, size.height) < limits.minSurfacePx)
       return { ...base, kind: 'held', reason: 'surface-too-small' };
-    const force = dirty || previous?.discontinuity !== time.discontinuity;
+    const force = repaint || dirty || previous?.discontinuity !== time.discontinuity;
     if (!force && previous && fps && time.rate > 0 && at >= previous.mediaTimeMs &&
       at - previous.mediaTimeMs < 1000 * time.rate / fps &&
       nextBoundary(boundaries, previous.mediaTimeMs) === nextChangeAtMs)
@@ -235,10 +235,10 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 
   const renderer: TrackRenderer = {
     loadTrack,
-    render(time) {
+    render(time, repaint = false) {
       const requested = { token, generation, nextChangeAtMs: null, kind: 'unchanged' as const };
       const next = () => token === requested.token && generation === requested.generation
-        ? render(time) : Promise.resolve(requested);
+        ? render(time, repaint) : Promise.resolve(requested);
       const result = active ? active.then(next, next) : next();
       active = result;
       const done = () => { if (active === result) active = undefined; };
