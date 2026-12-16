@@ -90,6 +90,21 @@ class DirectAssSurfaceTest {
             """Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,,{\c&HFA1234&\alpha&H64&\pos(600,500)}Overlap""")
 
     @Test
+    fun solidBlocksOverwriteOnlyAtFullCoverageAndOpacity() {
+        val script = skeletonAss() + buildString {
+            // Previous colour under each test rectangle. A near-opaque
+            // source must still preserve the exact destination contribution.
+            appendLine("""Dialogue: 1,0:00:01.00,0:00:05.00,Skeleton,,0,0,0,,{\an7\pos(0,0)\bord0\shad0\c&HFFFFFF&\p1}m 0 0 l 1920 0 1920 1080 0 1080""")
+            for ((i, alpha) in listOf("00", "01", "80", "FE", "FF").withIndex()) {
+                val y = i * 200
+                appendLine("Dialogue: 2,0:00:01.00,0:00:05.00,Skeleton,,0,0,0,," +
+                    """{\an7\pos(13,$y)\bord0\shad0\c&HED4008&\alpha&H$alpha&\p1}m 0 0 l 1805 0 1773 177 0 172""")
+            }
+        }
+        compareWithReference(325, 181, script)
+    }
+
+    @Test
     fun blendedChannelsMatchAtAlphaExtremesAndAcrossShortRows() {
         val script = skeletonAss().replace("Hello from libass", "Background") + buildString {
             for ((i, alpha) in listOf("00", "01", "7F", "80", "FE", "FF").withIndex()) {

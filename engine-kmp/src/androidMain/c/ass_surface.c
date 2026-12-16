@@ -42,8 +42,7 @@ static inline uint8x8_t product(uint8x8_t x, uint8x8_t y) {
     return vshrn_n_u16(vsraq_n_u16(biased, p, 8), 8);
 }
 
-static inline void blend8(uint32_t *out, uint8x8_t mask, uint32_t color) {
-    uint8x8_t alpha = product(mask, vdup_n_u8(255 - (color & 255)));
+static inline void blend8(uint32_t *out, uint8x8_t alpha, uint32_t color) {
     uint8x8_t inv = vmvn_u8(alpha);
     uint8x8x4_t dst = vld4_u8((const uint8_t *)out);
     for (int c = 0; c < 3; ++c) {
@@ -56,26 +55,45 @@ static inline void blend8(uint32_t *out, uint8x8_t mask, uint32_t color) {
 #endif
 
 static void blend(uint32_t *out, const uint8_t *in, int length, const uint32_t *table, uint32_t color) {
-#if !defined(__ARM_NEON)
+    int x = 0;
+#if defined(__ARM_NEON)
+    // With no ASS transparency the bitmap already contains the final alpha.
+    // Overwrite fully covered groups without reading the previous pixels.
+    if (!(color & 255)) {
+        for (; x <= length - 8; x += 8) {
+            uint8x8_t mask = vld1_u8(in + x);
+            uint64_t coverage = vget_lane_u64(vreinterpret_u64_u8(mask), 0);
+            if (!coverage) continue;
+            if (coverage == UINT64_MAX) {
+                uint32x4_t solid = vdupq_n_u32(table[255]);
+                vst1q_u32(out + x, solid);
+                vst1q_u32(out + x + 4, solid);
+            } else {
+                blend8(out + x, mask, color);
+            }
+        }
+    } else {
+        uint8x8_t opacity = vdup_n_u8(255 - (color & 255));
+        for (; x <= length - 8; x += 8) {
+            uint8x8_t mask = vld1_u8(in + x);
+            if (vget_lane_u64(vreinterpret_u64_u8(mask), 0)) blend8(out + x, product(mask, opacity), color);
+        }
+    }
+#else
     (void) color;
 #endif
-    for (int x = 0; x < length;) {
-        // A libass bitmap can be very sparse. The last row has no padding.
+    // A libass bitmap can be very sparse. The last row has no padding.
+    while (x < length) {
+#if !defined(__ARM_NEON)
         if (length - x >= 8) {
-#if defined(__ARM_NEON)
-            uint8x8_t mask = vld1_u8(in + x);
-            if (vget_lane_u64(vreinterpret_u64_u8(mask), 0)) blend8(out + x, mask, color);
-            x += 8;
-            continue;
-#else
             uint64_t coverage;
             memcpy(&coverage, in + x, sizeof coverage);
             if (!coverage) {
                 x += 8;
                 continue;
             }
-#endif
         }
+#endif
         int end = length - x < 8 ? length : x + 8;
         for (; x < end; ++x) {
             uint32_t src = table[in[x]];
