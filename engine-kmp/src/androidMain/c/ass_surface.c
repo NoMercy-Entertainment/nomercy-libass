@@ -2,6 +2,9 @@
 #include <jni.h>
 #include <stdint.h>
 #include <string.h>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 // Public ASS_Image prefix in libass 0.17.5. We never own a node, retain a
 // pointer or link a second copy of libass. Kotlin holds the lock for this call.
@@ -30,16 +33,48 @@ static void palette(uint32_t *table, uint32_t color) {
     }
 }
 
-static void blend(uint32_t *out, const uint8_t *in, int length, const uint32_t *table) {
+#if defined(__ARM_NEON)
+// Floor(x * y / 255) for all byte pairs, including 255 * 255. Rounding
+// either multiply changes the premultiplied colours on overlapping glyphs.
+static inline uint8x8_t product(uint8x8_t x, uint8x8_t y) {
+    uint16x8_t p = vmull_u8(x, y);
+    uint16x8_t biased = vaddq_u16(p, vdupq_n_u16(1));
+    return vshrn_n_u16(vsraq_n_u16(biased, p, 8), 8);
+}
+
+static inline void blend8(uint32_t *out, uint8x8_t mask, uint32_t color) {
+    uint8x8_t alpha = product(mask, vdup_n_u8(255 - (color & 255)));
+    uint8x8_t inv = vmvn_u8(alpha);
+    uint8x8x4_t dst = vld4_u8((const uint8_t *)out);
+    for (int c = 0; c < 3; ++c) {
+        uint8x8_t src = product(vdup_n_u8(color >> (24 - 8 * c)), alpha);
+        dst.val[c] = vadd_u8(src, product(dst.val[c], inv));
+    }
+    dst.val[3] = vadd_u8(alpha, product(dst.val[3], inv));
+    vst4_u8((uint8_t *)out, dst);
+}
+#endif
+
+static void blend(uint32_t *out, const uint8_t *in, int length, const uint32_t *table, uint32_t color) {
+#if !defined(__ARM_NEON)
+    (void) color;
+#endif
     for (int x = 0; x < length;) {
         // A libass bitmap can be very sparse. The last row has no padding.
         if (length - x >= 8) {
+#if defined(__ARM_NEON)
+            uint8x8_t mask = vld1_u8(in + x);
+            if (vget_lane_u64(vreinterpret_u64_u8(mask), 0)) blend8(out + x, mask, color);
+            x += 8;
+            continue;
+#else
             uint64_t coverage;
             memcpy(&coverage, in + x, sizeof coverage);
             if (!coverage) {
                 x += 8;
                 continue;
             }
+#endif
         }
         int end = length - x < 8 ? length : x + 8;
         for (; x < end; ++x) {
@@ -84,7 +119,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_compose(
         if (color != p->color) palette(table, color = p->color);
         for (int row = y; row < y + h; ++row) {
             const uint8_t *src = p->bitmap + (size_t)(row - p->dst_y) * p->stride;
-            blend(pixels + row * width + x, src + (x - p->dst_x), w, table);
+            blend(pixels + row * width + x, src + (x - p->dst_x), w, table, color);
             rows[row] = 1;
         }
     }

@@ -48,18 +48,31 @@ class DirectAssSurfaceTest {
     }
 
     @Test
-    fun exactColoursOverlapsSeeksAndClear() {
+    fun exactColoursOverlapsSeeksAndClear() = compareWithReference(639, 359,
+        skeletonAss().replace("Hello from libass",
+            """{\c&H1188FF&\3c&H12EF34&\bord4\alpha&H3A&\move(20,280,1700,920)}Colour""") +
+            """Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,,{\c&HFA1234&\alpha&H64&\pos(600,500)}Overlap""")
+
+    @Test
+    fun blendedChannelsMatchAtAlphaExtremesAndAcrossShortRows() {
+        val script = skeletonAss().replace("Hello from libass", "Background") + buildString {
+            for ((i, alpha) in listOf("00", "01", "7F", "80", "FE", "FF").withIndex()) {
+                val x = 450 + i * 19
+                appendLine("Dialogue: 1,0:00:01.00,0:00:05.00,Skeleton,,0,0,0,," +
+                    """{\bord0\shad0\an7\pos($x,380)\1c&H81F73D&\alpha&H$alpha&\p1}m 0 0 l 825 1 800 254 20 258""")
+            }
+        }
+        for (width in 320..327) compareWithReference(width, 181, script)
+    }
+
+    private fun compareWithReference(width: Int, height: Int, script: String) {
         assumeTrue(DirectAssSurface.available)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val renderer = assertNotNull(AssRenderers.create(AssPlatformContext(context)))
         try {
-            val width = 639
-            val height = 359
             renderer.frameSize(width, height)
             renderer.storageSize(width, height)
-            renderer.loadTrack(skeletonAss().replace("Hello from libass",
-                """{\c&H1188FF&\3c&H12EF34&\bord4\alpha&H3A&\move(20,280,1700,920)}Colour""") +
-                """Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,,{\c&HFA1234&\alpha&H64&\pos(600,500)}Overlap""")
+            renderer.loadTrack(script)
             val first = DirectAssSurface(width, height)
             val second = DirectAssSurface(width, height)
             val actual = IntArray(width * height) { -1 }
