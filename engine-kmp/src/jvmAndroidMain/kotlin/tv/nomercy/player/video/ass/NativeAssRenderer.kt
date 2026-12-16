@@ -411,13 +411,15 @@ internal class NativeAssRenderer(
         ms: Long,
         cache: DirectMaskBudget? = null,
         replaceGroups: ((LongArray) -> Unit)? = null,
+        queue: MaskReadAhead? = null,
+        repaint: Boolean = false,
         replace: (Long) -> Unit,
     ): Boolean {
         if (!lock.tryLock()) {
             val job = synchronized(previewGate) { warming }
             if (job != null) {
                 // Keep displaying the valid still while the worker is busy.
-                if (id === job.owner && job.spans.sameStill(job.ms, ms) &&
+                if (!repaint && id === job.owner && job.spans.sameStill(job.ms, ms) &&
                     synchronized(arrivals) { arrivals.isEmpty() }
                 ) return true
                 // A seek or a font arrival must draw the real PTS. Wait only
@@ -432,7 +434,11 @@ internal class NativeAssRenderer(
         }
         try {
             if (!released) receiveFonts(direct = true)
-            val same = !fontsDirty && id === directOwner
+            val sameOwner = !fontsDirty && id === directOwner
+            if (!sameOwner) queue?.discardPending()
+            // The producer may be comparing against a much later image.
+            // Recompose after replay even when the owner is unchanged.
+            val same = sameOwner && !repaint
             cache?.observe(ms, same)
             lastGrouped = false
             val plan = drawingGroups

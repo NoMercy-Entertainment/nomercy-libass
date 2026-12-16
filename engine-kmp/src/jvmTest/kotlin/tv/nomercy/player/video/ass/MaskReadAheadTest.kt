@@ -49,6 +49,37 @@ class MaskReadAheadTest {
     }
 
     @Test
+    fun aNearlyFullQueueWaitsForRoomBeforeRenderingAnotherLargeFrame() {
+        val q = MaskReadAhead(64)
+        prime(q)
+        val attempts = mutableListOf<Long>()
+        fun fill(i: Int) {
+            assertNotNull(q.task(pts(i)) { ms, _, _, space ->
+                attempts.add(ms)
+                if (space >= 30) 30 else 0
+            }).invoke()
+        }
+        fill(24)
+        assertEquals(listOf(pts(25), pts(26)), attempts)
+        assertTrue(q.read(pts(25), true) { _, _, size -> size == 30 })
+        fill(25)
+        assertEquals(listOf(pts(25), pts(26), pts(27)), attempts)
+    }
+
+    @Test
+    fun anOwnerChangeAfterACorrectedTimestampRevokesTheRemainingSlots() {
+        val q = MaskReadAhead(500)
+        prime(q)
+        val work = assertNotNull(q.task(pts(24), ::store))
+        work()
+        assertFalse(consume(q, pts(25) - 1))
+        q.discardPending()
+        work()
+        assertFalse(consume(q, pts(26)))
+        assertNull(q.task(pts(26), ::store))
+    }
+
+    @Test
     fun exhaustedSpaceOrOneMillisecondErrorNeverSelectsAnotherImage() {
         val q = MaskReadAhead(7)
         prime(q)
@@ -58,9 +89,38 @@ class MaskReadAheadTest {
         prime(normal)
         assertNotNull(normal.task(pts(24), ::store)).invoke()
         assertFalse(consume(normal, pts(25) - 1))
-        assertFalse(consume(normal, pts(26)))
+        // The rejected image must not evict other exact images.
+        assertTrue(consume(normal, pts(26)))
         assertFalse(consume(normal, pts(2)))
         assertNull(normal.task(pts(2), ::store))
+    }
+
+    @Test
+    fun isolatedClockSlipDoesNotRepeatOneSecondLater() {
+        for (error in listOf(-1L, 1L)) {
+            val q = MaskReadAhead(500)
+            prime(q)
+            for (i in 24..94) {
+                val time = pts(i) + if (i == 61) error else 0
+                if (i > 24) assertEquals(i != 61, consume(q, time), "at $i")
+                q.task(time, ::store)?.invoke()
+            }
+        }
+    }
+
+    @Test
+    fun aSeekAndAnInvalidReaderDiscardAllLaterMasks() {
+        for (badRead in listOf(true, false)) {
+            val q = MaskReadAhead(500)
+            prime(q)
+            assertNotNull(q.task(pts(24), ::store)).invoke()
+            if (badRead) {
+                assertFalse(q.read(pts(25), true) { _, _, _ -> false })
+            } else {
+                assertFalse(consume(q, pts(2)))
+            }
+            assertFalse(consume(q, pts(26)))
+        }
     }
 
     @Test

@@ -78,14 +78,11 @@ public class DirectAssSurface(
                 markDirty()
                 return true
             }
-            if (replayed) {
-                // libass compares to the producer's latest image, not our
-                // CPU pixels. Never reuse that comparison or a previous still.
-                id = Any()
-                replayed = false
-            }
         }
-        if (renderer.drawDirect(id, ms, cache, ::replaceGroups, ::replace)) return true
+        val repaint = replayed
+        replayed = false
+        if (renderer.drawDirect(id, ms, cache, ::replaceGroups, queue, repaint, ::replace)) return true
+        queue?.reset()
         // A preview can race a font or subtitle replacement. Never cache the
         // miss or fall through to the previous cue on a second miss at draw time.
         id = Any()

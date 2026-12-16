@@ -182,6 +182,14 @@ static uint8_t *region(JNIEnv *env, jobject buffer, jint offset, jint size) {
     return bytes ? bytes + offset : NULL;
 }
 
+// Skip transparent margins without touching stride padding. libass only
+// guarantees the visible bytes of the final row, and clipping can unalign it.
+static inline int empty8(const uint8_t *src) {
+    uint64_t word;
+    memcpy(&word, src, sizeof word);
+    return word == 0;
+}
+
 JNIEXPORT jint JNICALL
 Java_tv_nomercy_player_video_ass_DirectAssSurface_packMasks(
     JNIEnv *env, jobject self, jlong address, jobject buffer, jint offset, jint size) {
@@ -201,7 +209,9 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_packMasks(
         for (int j = y; j < y + h; j++) {
             const uint8_t *src = p->bitmap + (size_t)(j - p->dst_y) * p->stride + (x - p->dst_x);
             int l = 0, r = w;
+            while (r - l >= 8 && empty8(src + l)) l += 8;
             while (l < r && !src[l]) l++;
+            while (r - l >= 8 && empty8(src + r - 8)) r -= 8;
             while (r > l && !src[r - 1]) r--;
             RowHeader row = { (uint16_t)(x + l), (uint16_t)(r - l) };
             if (cap - pos < sizeof row + row.width) return 0;

@@ -19,6 +19,7 @@ internal class MaskReadAhead(private val capacity: Int = 8 * 1024 * 1024) {
 
     private val ready = ArrayDeque<Slot>()
     private val history = LongArray(24)
+    private val regular = BooleanArray(history.size)
     private var cursor = 0
     private var count = 0
     private var current = -1L
@@ -59,8 +60,18 @@ internal class MaskReadAhead(private val capacity: Int = 8 * 1024 * 1024) {
                 val hit = valid && take(ms, use)
                 if (!hit) {
                     epoch++
-                    ready.clear()
-                    if (!valid) reset()
+                    val predicted = ready.firstOrNull()?.ms
+                    if (!valid) {
+                        reset()
+                    } else if (predicted != null && ms - current in 40L..43L &&
+                        (ms == predicted - 1L || ms == predicted + 1L)
+                    ) {
+                        // Reject these bytes and draw the requested time normally.
+                        // Subsequent slots still have their own exact timestamps.
+                        ready.removeFirst()
+                    } else {
+                        ready.clear()
+                    }
                 }
                 record(ms)
                 hit
@@ -68,11 +79,28 @@ internal class MaskReadAhead(private val capacity: Int = 8 * 1024 * 1024) {
         }
     }
 
+    // A track, font or geometry change may win the native lock after read()
+    // has returned a miss. Never transfer older slots to the new owner.
+    @Synchronized
+    fun discardPending() {
+        if (ready.isNotEmpty()) reset()
+    }
+
     private fun record(ms: Long) {
         if (ms == current) return
-        if (ms - current !in 41L..43L) count = 0
-        val match = count >= history.size && ms - history[cursor] == 1001L
-        history[cursor] = ms
+        val elapsed = ms - history[cursor]
+        // A 41 ms step next to a single off-grid timestamp can shrink
+        // to 40 ms. Only accept that step on an established 1001 ms cycle.
+        if (ms - current !in 41L..43L &&
+            !(ms - current == 40L && count >= history.size && elapsed in 1000L..1002L)
+        ) count = 0
+        val match = count >= history.size && elapsed == 1001L
+        // A single truncated timestamp one millisecond off the established
+        // phase should not cause a second miss 24 frames later. Only smooth
+        // predictions, and only once. A persistent phase change must relearn.
+        val slip = count >= history.size && regular[cursor] && elapsed in 1000L..1002L && !match
+        history[cursor] = if (slip) history[cursor] + 1001L else ms
+        regular[cursor] = match
         current = ms
         cursor = (cursor + 1) % history.size
         count = if (match) history.size + 1 else minOf(history.size, count + 1)
@@ -129,7 +157,10 @@ internal class MaskReadAhead(private val capacity: Int = 8 * 1024 * 1024) {
                 }
                 slot.length = length
                 ready.addLast(slot)
-                minSpace = 1
+                // Nearby masks are usually of similar size. Avoid a full
+                // libass render for a tiny free suffix on every frame.
+                // An empty queue always offers the entire buffer again.
+                minSpace = length
                 return true
             }
         } finally {

@@ -54,7 +54,7 @@ class DirectAssSurfaceTest {
             assertFalse(actual.any { it != 0 })
             for (i in 0..29) compare(pts(i), i > 24)
             compare(pts(30) - 1, false)
-            compare(pts(31), false)
+            compare(pts(31), true)
             compare(pts(32), true)
             val face = assertNotNull(javaClass.getResourceAsStream("/tv/nomercy/player/video/ass/TestFaceSerif.ttf"))
                 .use { it.readBytes() }
