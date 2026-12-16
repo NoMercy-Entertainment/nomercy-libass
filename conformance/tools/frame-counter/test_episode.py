@@ -22,6 +22,17 @@ class EpisodeCounterTest(unittest.TestCase):
                 self.assertEqual(read['consensus'](direct, broken, inverse), frame)
                 self.assertEqual(read['consensus'](direct, direct, broken), frame)
 
+    def test_blank_display_is_not_a_valid_zero_or_white_frame(self):
+        for frame in (0, 65535):
+            direct, inverse = cells(frame), cells(frame ^ 65535)
+            self.assertIsNone(read['consensus'](direct, direct, direct))
+            self.assertEqual(read['consensus'](direct, direct, inverse), frame)
+
+    def test_coverage_separates_dropped_codes_from_correct_pairs(self):
+        rows = [(i, 0, v, v, 0) for i, v in enumerate([None, 42, 42, 43, None, 46, 8, 9])]
+        self.assertEqual(read['coverage'](rows), (5, 1, 1, 2))
+        self.assertEqual(read['coverage']([]), (0, 0, 0, 0))
+
     def test_no_agreement_stays_unreadable(self):
         for primary in ([128] * 16, cells(12)):
             self.assertIsNone(read['consensus'](primary, cells(11), cells(13 ^ 65535)))

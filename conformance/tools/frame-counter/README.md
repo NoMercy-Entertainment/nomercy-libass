@@ -69,7 +69,11 @@ both stamps during playback. The moving sign can obscure the large video
 stamp. The new pattern adds two independent copies above the digits,
 one inverted. With `--pattern`, at least two of the three video codes must
 agree. The reader reports recoveries and leaves ambiguous frames unreadable.
-Only pixels from the same frame are used. Omit `--pattern` for older videos.
+A blank frame with three black or three white strips cannot count as a
+match. A real frame zero has a white inverse strip. Compare the number of
+distinct codes and the gaps with the offset. A forward jump can come from
+a seek, a dropped frame or the recorder. Only pixels from the same frame
+are used. Omit `--pattern` for older videos.
 For a full-frame 1920×1080 recording of the new pattern use
 
 ```sh

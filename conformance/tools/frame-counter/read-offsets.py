@@ -43,11 +43,23 @@ def consensus(primary, copy, inverse):
     """Two independent reads of the same video index must agree."""
     a, b = decode(primary), decode(copy)
     c = decode(inverse)
+    # A blank display before the first video frame looks like two zeros.
+    # An actual zero has a white inverse strip. The same applies to white.
+    if a == b == c and a in (0, (1 << NBITS) - 1):
+        return None
     if c is not None:
         c ^= (1 << NBITS) - 1
     if a is not None and (a == b or a == c):
         return a
     return b if b is not None and b == c else None
+
+
+def coverage(rows):
+    """Count gaps in the observed codes. A forward seek also creates a gap."""
+    stamps = [r[2] for r in rows if r[2] is not None]
+    steps = [b - a for a, b in zip(stamps, stamps[1:])]
+    return (len(set(stamps)), sum(d == 0 for d in steps), sum(d < 0 for d in steps),
+            sum(d - 1 for d in steps if d > 1))
 
 
 def pts_times(path):
@@ -113,6 +125,8 @@ def main():
         n, len(diffs), sum(1 for r in rows if r[2] is None), sum(1 for r in rows if r[3] is None)))
     if a.pattern:
         print('video stamps recovered from both backup strips: %d' % recovered)
+        print('distinct video codes: %d, repeats: %d, backward jumps: %d, '
+              'codes skipped in forward gaps (includes seeks): %d' % coverage(rows))
     if not diffs:
         print('no readable frames')
         return 1
