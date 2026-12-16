@@ -333,8 +333,16 @@ export class FramePresenter {
     // A clipped seek can return the requested clock as the first callback.
     // Use the original PTS only at a discontinuity, pause or first resume.
     const previous = this.paired?.time ?? this.previous;
-    if (video && (!time.rate || !previous?.rate || previous.discontinuity !== time.discontinuity)) {
-      const pts = mediaSourceSample(video, time.mediaTimeMs);
+    // With encrypted video Firefox can report a decoded batch several
+    // hundred ms ahead, then return to the playing sample on the next
+    // callback. Allow a scheduled display lead and coarse media clocks.
+    // Correct only when the buffered fragment covers the playing time.
+    const clock = video?.mediaKeys && !video.paused && time.rate > 0 && time.display
+      ? video.currentTime * 1000 : undefined;
+    const lead = time.display ? Math.max(0, time.display.expectedDisplayTime - time.display.presentationTime) : 0;
+    const future = clock !== undefined && time.mediaTimeMs - clock > (125 + lead) * Math.max(1, time.rate);
+    if (video && (future || !time.rate || !previous?.rate || previous.discontinuity !== time.discontinuity)) {
+      const pts = mediaSourceSample(video, future ? clock : time.mediaTimeMs);
       if (pts !== undefined) time = { ...time, mediaTimeMs: pts };
     }
     if (!this.running) return this.start(time, video);

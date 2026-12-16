@@ -681,6 +681,35 @@ it('indexes reordered timestamps and never reads a protected picture', async () 
   presenter.reset();
 });
 
+it('uses the buffered sample when protected video reports a future batch during playback', async () => {
+  const { presenter, renderer } = untaggedVideo();
+  const video = Object.assign(fragmentedVideo(), { mediaKeys: {} as MediaKeys, paused: false, currentTime: 9.477 });
+  const forbidden = vi.fn();
+  vi.stubGlobal('VideoFrame', forbidden);
+  const clock = FramePresenter.mediaSource(video);
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(226 * 1001, words(0, 20))]));
+  const display = { presentationTime: 5616, expectedDisplayTime: 5616, presentedFrames: 120 };
+  const time = { mediaTimeMs: 236 * 1001 / 24, rate: 1, discontinuity: 1, display };
+  await presenter.present(time, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(227 * 1001 / 24);
+  // A normal callback can legitimately precede the clock by a refresh.
+  video.currentTime = 9.50;
+  await presenter.present({ ...time, mediaTimeMs: 228 * 1001 / 24 }, video);
+  expect(renderer.render.mock.calls.at(-2)![0].mediaTimeMs).toBeCloseTo(228 * 1001 / 24);
+  // A pause or a range without timing metadata still uses the callback.
+  await presenter.present({ ...time, rate: 0 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(time.mediaTimeMs);
+  await presenter.present({ ...time, display: { ...display, expectedDisplayTime: 6016 } }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(time.mediaTimeMs);
+  presenter.reset();
+  clock.remove(9, 11);
+  await presenter.present(time, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(time.mediaTimeMs);
+  expect(forbidden).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
 it('never carries an old fragment across a gap, eviction, replacement or detached source', async () => {
   const { presenter, renderer } = untaggedVideo();
   const video = fragmentedVideo();
