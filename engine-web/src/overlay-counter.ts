@@ -11,6 +11,7 @@ interface Sample {
   count: number;
   dropped: number;
   leadMs: number;
+  clockOffsetMs: number;
   wait: boolean;
 }
 
@@ -52,13 +53,35 @@ export class OverlayCounter {
     const leadMs = Math.max(0, display.expectedDisplayTime - display.presentationTime);
     // A scheduled callback can arrive before either the counter or the
     // playback clock advances. Its next tick still belongs to this frame.
-    const wait = leadMs > 0 && observed === count - 1 && at > video.currentTime * 1000;
-    this.previous = { video, url, keys, at, next, count, dropped, leadMs, wait };
+    const clockOffsetMs = video.currentTime * 1000 - at;
+    const wait = leadMs > 0 && observed === count - 1 && clockOffsetMs < 0;
+    this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait };
     if (!adjacent) return;
     if (wait) return this.previous;
+    // During decoder startup the playback clock can run ahead even when
+    // both submissions have the same lead. Wait for a real callback until
+    // the clock agrees with two submissions within one refresh window.
     const consistent = last.leadMs === 0 ? leadMs === 0
-      : leadMs > 0 && leadMs <= 20 && leadMs < next - at && Math.abs(last.leadMs - leadMs) <= 1;
+      : leadMs > 0 && leadMs <= 20 && leadMs < next - at && Math.abs(last.leadMs - leadMs) <= 1 &&
+        last.clockOffsetMs <= last.leadMs && clockOffsetMs <= leadMs &&
+        Math.abs(clockOffsetMs - last.clockOffsetMs) <= leadMs;
     if (consistent && !last.wait && observed === last.count + 1) return this.previous;
+  }
+
+  // Firefox can schedule a second picture before the first has been
+  // reported. Both the counter and the media clock must identify the
+  // intervening sample, and the callback must name its exact successor.
+  intervening(video: HTMLVideoElement, clock: number, reported: number): { at: number; count: number; dropped: number } | undefined {
+    const last = this.previous;
+    if (!last || video !== last.video || video.currentSrc !== last.url || video.mediaKeys !== last.keys ||
+        video.seeking || video.paused || video.playbackRate !== 1 || video.readyState < 3 ||
+        clock < last.next || reported <= last.next) return;
+    const quality = video.getVideoPlaybackQuality?.();
+    if (quality?.totalVideoFrames !== last.count + 1 || quality.droppedVideoFrames !== last.dropped ||
+        mediaSourceSample(video, clock) !== last.next) return;
+    const following = mediaSourceSample(video, last.next, true);
+    if (following !== undefined && Math.abs(reported - following) <= 0.001)
+      return { at: last.next, count: quality.totalVideoFrames, dropped: last.dropped };
   }
 
   // During an encrypted decoder batch the callback can name a distant

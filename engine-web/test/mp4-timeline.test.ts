@@ -1056,6 +1056,92 @@ it('waits for the scheduled refresh window after the protected count advances ea
   expect(forbidden).not.toHaveBeenCalled();
 });
 
+it.each([
+  [5.092, 10.884], [10.884, 17.175], [22.067, 20.059], [20.059, 17.15], [6, -4.91],
+])('waits for the actual callback after scheduled clock offsets of %s and %s ms', async (first, second) => {
+  const { video, quality, presenter, callbacks, paint, tick } = encryptedPlayback();
+  const report = async (ms: number, offset: number, count: number) => {
+    video.currentTime = (ms + offset) / 1000;
+    quality.totalVideoFrames = count;
+    const display = { presentationTime: 100, expectedDisplayTime: 106.9, presentedFrames: count };
+    await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1, display }, video);
+  };
+  await report(40, first, 1);
+  await report(80, second, 2);
+  expect(callbacks.size).toBe(0);
+  paint.mockClear();
+  quality.totalVideoFrames++;
+  video.currentTime = 0.121;
+  tick();
+  expect(paint).not.toHaveBeenCalled();
+  await report(120, 0, 3);
+  expect(paint).toHaveBeenCalledOnce();
+  await report(160, 1, 4);
+  expect(callbacks.size).toBe(1);
+  presenter.reset();
+});
+
+it('keeps the confirmed protected picture when a scheduled callback skips a sample just before pause', async () => {
+  const { clock, video, presenter, paint, renderer, quality, forbidden } = encryptedPlayback();
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(260 * 1001, words(0, 20))]));
+  video.currentTime = 10.986298;
+  quality.totalVideoFrames = 144;
+  const display = { presentationTime: 8668.9, expectedDisplayTime: 8668.9, presentedFrames: 192 };
+  await presenter.present({ mediaTimeMs: 10969.291, rate: 1, discontinuity: 1, display }, video);
+  video.currentTime = 11.026716;
+  quality.totalVideoFrames++;
+  const ahead = { presentationTime: 8715.2, expectedDisplayTime: 8722.12, presentedFrames: 194 };
+  const time = { mediaTimeMs: 11052.708, discontinuity: 1 };
+  renderer.render.mockClear();
+  await presenter.present({ ...time, rate: 1, display: ahead }, video);
+  expect(renderer.render.mock.calls[0]![0].mediaTimeMs).toBe(11011);
+  expect(paint).toHaveBeenCalledTimes(2);
+  video.paused = true;
+  await presenter.present({ ...time, rate: 0 }, video);
+  await presenter.present({ ...time, rate: 0 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(11011);
+  presenter.seek();
+  await presenter.present({ ...time, discontinuity: 2, rate: 0 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(11052.708);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it.each(['source', 'keys', 'count', 'drops', 'position'])(
+  'discards the corrected pause sample after a change in %s', async change => {
+    const { presenter, show, video, quality, renderer } = encryptedPlayback();
+    await show(40, 1);
+    video.currentTime = 0.095;
+    quality.totalVideoFrames = 2;
+    const time = { mediaTimeMs: 120, discontinuity: 1 };
+    const display = { presentationTime: 100, expectedDisplayTime: 107, presentedFrames: 3 };
+    await presenter.present({ ...time, rate: 1, display }, video);
+    video.paused = true;
+    await presenter.present({ ...time, rate: 0 }, video);
+    expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(80);
+    if (change === 'source') Object.assign(video, { currentSrc: 'blob:other' });
+    if (change === 'keys') Object.assign(video, { mediaKeys: {} as MediaKeys });
+    if (change === 'count') quality.totalVideoFrames++;
+    if (change === 'drops') quality.droppedVideoFrames++;
+    if (change === 'position') video.currentTime = 0.121;
+    await presenter.present({ ...time, rate: 0 }, video);
+    expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(120);
+    presenter.reset();
+  },
+);
+
+it('preserves a real scheduled jump when the protected counter advanced twice', async () => {
+  const { presenter, show, video, quality, renderer } = encryptedPlayback();
+  await show(40, 1);
+  video.currentTime = 0.095;
+  quality.totalVideoFrames = 3;
+  const display = { presentationTime: 100, expectedDisplayTime: 107, presentedFrames: 3 };
+  renderer.render.mockClear();
+  await presenter.present({ mediaTimeMs: 120, rate: 1, discontinuity: 1, display }, video);
+  expect(renderer.render.mock.calls[0]![0].mediaTimeMs).toBe(120);
+  presenter.reset();
+});
+
 it('does not follow an unstable or far-future protected presentation window', async () => {
   const { presenter, show, callbacks } = encryptedPlayback();
   await show(0, 0, 7);

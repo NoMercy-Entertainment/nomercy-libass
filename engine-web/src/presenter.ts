@@ -8,6 +8,9 @@ import { OverlayCounter } from './overlay-counter.js';
 // Keep this hint out of the cross-platform rendering clock.
 type Display = Pick<VideoFrameCallbackMetadata, 'presentationTime' | 'expectedDisplayTime' | 'presentedFrames'>;
 type VideoTime = PresentationTime & { display?: Display | undefined };
+type BufferedTime = VideoTime & {
+  correction?: { source: HTMLVideoElement; url: string; keys: MediaKeys; reported: number; count: number; dropped: number };
+};
 
 // WebKit's GStreamer backend exposes an explicit "unspecified" transfer
 // on its 8-bit RGB output. Unlike Firefox's untagged RGB frames, these
@@ -38,7 +41,7 @@ export class FramePresenter {
   static mediaSource = mediaSourceClock;
 
   private steps: number[] = [];
-  private previous: PresentationTime | undefined;
+  private previous: BufferedTime | undefined;
   private readonly counter = new OverlayCounter();
   private prepared: { at: number; frame: RenderedFrame; painted?: boolean } | undefined;
   // libass compares against its last render, which can still be queued.
@@ -361,7 +364,8 @@ export class FramePresenter {
 
   // Pin the picture at notification time, even while the worker is busy.
   // One waiting frame absorbs a short overrun without building up latency.
-  present(time: VideoTime, video?: HTMLVideoElement): Promise<RenderedFrame> {
+  present(input: VideoTime, video?: HTMLVideoElement): Promise<RenderedFrame> {
+    let time: BufferedTime = input;
     this.counter.cancel();
     if (video?.seeking || (this.paired && video && video.readyState < 2)) {
       return Promise.resolve({ ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null });
@@ -383,6 +387,26 @@ export class FramePresenter {
       ? video.currentTime * 1000 : undefined;
     const lead = time.display ? Math.max(0, time.display.expectedDisplayTime - time.display.presentationTime) : 0;
     const future = clock !== undefined && time.mediaTimeMs - clock > (125 + lead) * Math.max(1, time.rate);
+    if (video?.mediaKeys && clock !== undefined && !future && lead > 0 && time.rate === 1 &&
+        time.mediaTimeMs - clock > lead && previous?.discontinuity === time.discontinuity) {
+      const confirmed = this.counter.intervening(video, clock, time.mediaTimeMs);
+      if (confirmed !== undefined) {
+        const correction = { source: video, url: video.currentSrc, keys: video.mediaKeys,
+          reported: time.mediaTimeMs, count: confirmed.count, dropped: confirmed.dropped };
+        time = { ...time, correction, mediaTimeMs: confirmed.at };
+      }
+    }
+    // The player can replay the last callback on pause and on font changes.
+    // Reuse a correction only while the same indexed sample remains visible.
+    const correction = this.previous?.correction;
+    if (video && redraw && clock !== undefined && correction?.source === video &&
+        correction.url === video.currentSrc && correction.keys === video.mediaKeys &&
+        correction.reported === time.mediaTimeMs && this.previous &&
+        mediaSourceSample(video, clock) === this.previous.mediaTimeMs) {
+      const quality = video.getVideoPlaybackQuality?.();
+      if (quality?.totalVideoFrames === correction.count && quality.droppedVideoFrames === correction.dropped)
+        time = { ...time, correction, mediaTimeMs: this.previous.mediaTimeMs };
+    }
     if (video && (future || !time.rate || !previous?.rate || previous.discontinuity !== time.discontinuity)) {
       const pts = mediaSourceSample(video, future ? clock : time.mediaTimeMs);
       if (pts !== undefined) {
@@ -429,7 +453,7 @@ export class FramePresenter {
     });
   }
 
-  private start(time: VideoTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
+  private start(time: BufferedTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
     const job = this.draw(time, video, snapshot);
     this.running = job;
     const finish = () => {
@@ -443,7 +467,7 @@ export class FramePresenter {
     return job;
   }
 
-  private async draw(time: VideoTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
+  private async draw(time: BufferedTime, video?: HTMLVideoElement, snapshot?: Snapshot): Promise<RenderedFrame> {
     const last = this.paired;
     const display = time.display;
     const displayDue = display && display.expectedDisplayTime > 0 && display.presentationTime > 0
@@ -635,7 +659,7 @@ export class FramePresenter {
   }
 
   private async presentOverlay(
-    { mediaTimeMs: at, rate, discontinuity, display }: VideoTime, video?: HTMLVideoElement,
+    { mediaTimeMs: at, rate, discontinuity, display, correction }: BufferedTime, video?: HTMLVideoElement,
   ): Promise<RenderedFrame> {
     const time = { mediaTimeMs: at, rate, discontinuity };
     const step = at - (this.previous?.mediaTimeMs ?? at);
@@ -646,7 +670,7 @@ export class FramePresenter {
       if (this.steps.length > 5) this.steps.shift();
     }
     const serial = ++this.serial;
-    this.previous = time;
+    this.previous = correction ? { ...time, correction } : time;
     const signal = this.counter.observe(rate === 1 && this.presentationLeadFrames ? video : undefined, at, display);
     if (signal?.wait && display) {
       const wait = this.counter.wait(display.expectedDisplayTime);
