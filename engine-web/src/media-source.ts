@@ -23,7 +23,7 @@ export interface MediaSourceClock {
 
 const maxSamples = 65536;
 const maxSpans = 256;
-const clocks = new WeakMap<HTMLVideoElement, (ms: number) => number | undefined>();
+const clocks = new WeakMap<HTMLVideoElement, (ms: number, next?: boolean) => number | undefined>();
 
 function videoTrack(moov: DataView): Track | undefined {
   const defaults = child(moov, 'mvex');
@@ -88,12 +88,17 @@ export function mediaSourceClock(video: HTMLVideoElement): MediaSourceClock {
   let track: Track | undefined;
   let spans: Span[] = [];
   let url: string | undefined;
-  const sample = (ms: number) => {
+  const sample = (ms: number, next = false) => {
     if (!url || video.currentSrc !== url) return;
     for (const { pts, end } of spans) {
       if (ms + 0.001 >= end) continue;
-      const at = pts[sampleIndex(pts, ms)];
-      if (at !== undefined && at >= 0) return at;
+      const index = sampleIndex(pts, ms);
+      const at = pts[index];
+      if (at === undefined || at < 0) continue;
+      if (!next) return at;
+      // Never extrapolate across an append boundary or a clipped sample.
+      if (Math.abs(at - ms) <= 0.001) return pts[index + 1];
+      return;
     }
   };
   const dispose = () => {
@@ -149,6 +154,6 @@ export function mediaSourceClock(video: HTMLVideoElement): MediaSourceClock {
   };
 }
 
-export function mediaSourceSample(video: HTMLVideoElement, ms: number): number | undefined {
-  return clocks.get(video)?.(ms);
+export function mediaSourceSample(video: HTMLVideoElement, ms: number, next = false): number | undefined {
+  return clocks.get(video)?.(ms, next);
 }

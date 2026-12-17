@@ -2,6 +2,7 @@ import type { PresentationTime, RenderedFrame, TrackRenderer } from './contract.
 import { advanceVideoTime, decodedTrackTime, nextVideoSample, subtitleOffsetMs, videoSampleTime } from './mp4-timeline.js';
 
 import { mediaSourceClock, mediaSourceSample } from './media-source.js';
+import { OverlayCounter } from './overlay-counter.js';
 
 // A browser may submit an RGB frame before its intended display time.
 // Keep this hint out of the cross-platform rendering clock.
@@ -38,7 +39,8 @@ export class FramePresenter {
 
   private steps: number[] = [];
   private previous: PresentationTime | undefined;
-  private prepared: { at: number; frame: RenderedFrame } | undefined;
+  private readonly counter = new OverlayCounter();
+  private prepared: { at: number; frame: RenderedFrame; painted?: boolean } | undefined;
   // libass compares against its last render, which can still be queued.
   // Keep this set across pauses, seeks and resets until a mask reaches paint.
   private unpaintedOverlay = false;
@@ -160,6 +162,7 @@ export class FramePresenter {
   }
 
   private resetPrediction(): void {
+    this.counter.reset();
     this.steps = [];
     this.previous = this.prepared = undefined;
     this.boundary = null;
@@ -327,6 +330,7 @@ export class FramePresenter {
   // Pin the picture at notification time, even while the worker is busy.
   // One waiting frame absorbs a short overrun without building up latency.
   present(time: VideoTime, video?: HTMLVideoElement): Promise<RenderedFrame> {
+    this.counter.cancel();
     if (video?.seeking || (this.paired && video && video.readyState < 2)) {
       return Promise.resolve({ ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null });
     }
@@ -337,7 +341,13 @@ export class FramePresenter {
     // hundred ms ahead, then return to the playing sample on the next
     // callback. Allow a scheduled display lead and coarse media clocks.
     // Correct only when the buffered fragment covers the playing time.
-    const clock = video?.mediaKeys && !video.paused && time.rate > 0 && time.display
+    // The player can reuse the last raw callback for a pause or font
+    // redraw, even if it named the end of a decoded batch. Keep the
+    // buffered playback clock only on the same side of the seek.
+    const redraw = video?.mediaKeys && video.paused && !time.rate && !time.display &&
+      previous?.discontinuity === time.discontinuity &&
+      Math.abs(previous.mediaTimeMs - video.currentTime * 1000) <= 125;
+    const clock = video?.mediaKeys && (redraw || (!video.paused && time.rate > 0 && time.display))
       ? video.currentTime * 1000 : undefined;
     const lead = time.display ? Math.max(0, time.display.expectedDisplayTime - time.display.presentationTime) : 0;
     const future = clock !== undefined && time.mediaTimeMs - clock > (125 + lead) * Math.max(1, time.rate);
@@ -467,12 +477,19 @@ export class FramePresenter {
       // Firefox may count the new picture a few milliseconds before it
       // becomes readable. Never pin those old pixels for a future sample.
       const clock = video.currentTime * 1000;
+      const buffered = !video.mediaKeys && at === undefined && display && last?.source === video &&
+        last.time.discontinuity === time.discontinuity &&
+        time.mediaTimeMs - clock > 125 + Math.max(0, display.expectedDisplayTime - display.presentationTime)
+        ? mediaSourceSample(video, clock) : undefined;
+      const batch = buffered !== undefined && buffered === last?.time.mediaTimeMs;
       if (time.rate <= 1 && time.mediaTimeMs > clock &&
-          (last?.seeking || (at !== undefined && displayDue !== undefined))) {
+          (batch || last?.seeking || (at !== undefined && displayDue !== undefined))) {
         // After a decoder flush Firefox can announce a picture several
         // samples ahead and immediately follow it with an earlier one.
         // Waiting for that first timestamp would block the valid callback.
-        const next = nextVideoSample(video, clock);
+        // An MSE URL has no file index. After the clipped seek sample,
+        // verify the next PTS in the buffered fragment before skipping.
+        const next = batch ? mediaSourceSample(video, buffered, true) : nextVideoSample(video, clock);
         if (next !== undefined && time.mediaTimeMs > next + 0.001)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       }
@@ -572,7 +589,7 @@ export class FramePresenter {
         return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       time = { ...time, mediaTimeMs: at + subtitleOffsetMs(video) };
     }
-    return this.presentOverlay(time);
+    return this.presentOverlay(time, snapshot ? undefined : video);
   }
 
   private render(time: PresentationTime, overlay = false): Promise<RenderedFrame> {
@@ -581,7 +598,9 @@ export class FramePresenter {
     return repaint ? this.engine.render(time, true) : this.engine.render(time);
   }
 
-  private async presentOverlay({ mediaTimeMs: at, rate, discontinuity }: PresentationTime): Promise<RenderedFrame> {
+  private async presentOverlay(
+    { mediaTimeMs: at, rate, discontinuity, display }: VideoTime, video?: HTMLVideoElement,
+  ): Promise<RenderedFrame> {
     const time = { mediaTimeMs: at, rate, discontinuity };
     const step = at - (this.previous?.mediaTimeMs ?? at);
     if (!rate || this.previous?.discontinuity !== discontinuity || rate !== this.previous?.rate ||
@@ -592,6 +611,17 @@ export class FramePresenter {
     }
     const serial = ++this.serial;
     this.previous = time;
+    const signal = this.counter.observe(rate === 1 && this.presentationLeadFrames ? video : undefined, at, display);
+    if (signal && !signal.due && display) {
+      const wait = this.counter.wait(display.expectedDisplayTime);
+      if (wait) {
+        await wait;
+        if (serial !== this.serial || signal.video.paused || signal.video.seeking ||
+            signal.video.currentSrc !== signal.url || signal.video.mediaKeys !== signal.keys ||
+            signal.video.playbackRate !== 1 || signal.video.readyState < 3)
+          return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+      }
+    }
     const sorted = [...this.steps].sort((a, b) => a - b);
     const interval = sorted[Math.floor(sorted.length / 2)] ?? 0;
     const queued = this.prepared;
@@ -599,7 +629,7 @@ export class FramePresenter {
     // A nearby VFR sample may still be on the other side of a cue boundary.
     // The worker passes integer milliseconds to ass_render_frame.
     const valid = queued && this.current(queued.frame) && Math.round(queued.at) === Math.round(at);
-    if (queued && valid) this.commit(queued.frame, at);
+    if (queued && valid && !queued.painted) this.commit(queued.frame, at);
     const lead = queued && !valid ? 0 : this.presentationLeadFrames * interval;
     if (lead && !queued) {
       // The first measured interval has no prepared mask for this frame.
@@ -610,7 +640,20 @@ export class FramePresenter {
     const frame = await this.render({ ...time, mediaTimeMs: at + lead }, true);
     if (serial !== this.serial || !this.current(frame)) return frame;
     if (!lead || frame.kind === 'held') this.commit(frame, at);
-    else this.prepared = { at: at + lead, frame };
+    else {
+      this.prepared = { at: at + lead, frame };
+      if (signal?.due && Math.round(signal.next) === Math.round(this.prepared.at) && !this.waiting) {
+        this.counter.follow(signal, () => {
+          if (serial !== this.serial || this.prepared?.frame !== frame || !this.current(frame)) return;
+          // If painting fails, leave the frame queued for its normal callback.
+          const pending = this.prepared;
+          try {
+            this.commit(frame, signal.next);
+            pending.painted = true;
+          } catch { /* Retry through the normal rendering path. */ }
+        });
+      }
+    }
     return frame;
   }
 }

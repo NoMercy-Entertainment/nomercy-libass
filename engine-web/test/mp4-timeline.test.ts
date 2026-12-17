@@ -662,6 +662,27 @@ it('restores a clipped MediaSource picture in Firefox on pause and resume', asyn
   presenter.reset();
 });
 
+it('does not stall the first real MSE callback behind a future decoder batch after a seek', async () => {
+  const { presenter, renderer } = untaggedVideo();
+  const video = Object.assign(fragmentedVideo(), { currentTime: 3 });
+  const clock = FramePresenter.mediaSource(video);
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(71 * 1001, words(0, 12))]));
+  const time = { mediaTimeMs: 3000, rate: 1, discontinuity: 8,
+    display: { presentationTime: 4700, expectedDisplayTime: 4700, presentedFrames: 479 } };
+  video.paused = false;
+  await presenter.present(time, video);
+  expect(renderer.render.mock.calls[0]![0].mediaTimeMs).toBeCloseTo(2961.291667);
+  const ahead = { ...time, mediaTimeMs: 3211.541, display: { ...time.display, presentedFrames: 632 } };
+  const skipped = await presenter.present(ahead, video);
+  expect(skipped.kind).toBe('unchanged');
+  expect(renderer.render).toHaveBeenCalledTimes(1);
+  video.currentTime = 3.045;
+  await presenter.present({ ...time, mediaTimeMs: 3044.708 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(3044.708);
+  expect(fetch).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
 it('maps a paused overlay to the displayed MP4 sample without VideoFrame support', async () => {
   const { presenter, renderer } = untaggedVideo();
   vi.stubGlobal('VideoFrame', undefined);
@@ -703,6 +724,171 @@ it('indexes reordered timestamps and never reads a protected picture', async () 
   expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(5070);
   expect(forbidden).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+function encryptedPlayback() {
+  const { presenter, renderer, paint } = untaggedVideo();
+  const forbidden = vi.fn();
+  vi.stubGlobal('VideoFrame', forbidden);
+  const callbacks = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callbacks.set(++id, callback);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (key: number) => callbacks.delete(key));
+  const tick = () => {
+    for (const [key, cb] of [...callbacks]) {
+      callbacks.delete(key);
+      cb(performance.now());
+    }
+  };
+  const quality = { totalVideoFrames: 0, droppedVideoFrames: 0 };
+  const video = Object.assign(fragmentedVideo(), {
+    mediaKeys: {} as MediaKeys, paused: false, readyState: 4, playbackRate: 1,
+    getVideoPlaybackQuality: () => quality,
+  });
+  const clock = FramePresenter.mediaSource(video);
+  clock.append(Uint8Array.from([...initFragment(1000), ...fragment(0, words(0x100, 8, 40, 40, 40, 40, 40, 40, 40, 40))]));
+  const show = async (ms: number, count: number, ahead = 0, discontinuity = 1) => {
+    video.currentTime = ms / 1000;
+    quality.totalVideoFrames = count;
+    const display = { presentationTime: 100, expectedDisplayTime: 100 + ahead, presentedFrames: count };
+    await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity, display }, video);
+  };
+  return { video, presenter, renderer, paint, show, quality, clock, callbacks, tick, forbidden };
+}
+
+it('paints the indexed protected successor once when the counter leads the next callback', async () => {
+  const { presenter, paint, show, quality, callbacks, tick, forbidden, video } = encryptedPlayback();
+  await show(0, 0);
+  await show(40, 1);
+  await show(80, 2);
+  paint.mockClear();
+  tick();
+  expect(paint).not.toHaveBeenCalled();
+  expect(callbacks.size).toBe(1);
+  quality.totalVideoFrames++;
+  video.currentTime = 0.11;
+  tick();
+  expect(paint).toHaveBeenCalledTimes(1);
+  expect(callbacks.size).toBe(0);
+  await show(120, 3);
+  expect(paint).toHaveBeenCalledTimes(1);
+  expect(forbidden).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  presenter.reset();
+  expect(callbacks.size).toBe(0);
+});
+
+it.each(['seek', 'pause', 'reset', 'url', 'key', 'drop', 'count', 'clock', 'rate', 'buffer', 'remove', 'dispose', 'font'])(
+  'discards the pending protected overlay on %s', async reason => {
+    const { presenter, paint, show, quality, callbacks, tick, video, clock, renderer } = encryptedPlayback();
+    await show(0, 0);
+    await show(40, 1);
+    await show(80, 2);
+    expect(callbacks.size).toBe(1);
+    quality.totalVideoFrames++;
+    video.currentTime = 0.11;
+    switch (reason) {
+      case 'seek': presenter.seek(); break;
+      case 'pause': video.paused = true; break;
+      case 'reset': presenter.reset(); break;
+      case 'url': Object.assign(video, { currentSrc: 'blob:two' }); break;
+      case 'key': Object.assign(video, { mediaKeys: {} }); break;
+      case 'drop': quality.droppedVideoFrames++; break;
+      case 'count': quality.totalVideoFrames++; break;
+      case 'clock': video.currentTime = 0.4; break;
+      case 'rate': video.playbackRate = 2; break;
+      case 'buffer': video.readyState = 2; break;
+      case 'remove': clock.remove(0.1, 0.2); break;
+      case 'dispose': clock.dispose(); break;
+      case 'font': renderer.stats = () => ({ token: 1, generation: 2 }); break;
+    }
+    paint.mockClear();
+    tick();
+    expect(paint).not.toHaveBeenCalled();
+    expect(callbacks.size).toBe(0);
+    presenter.reset();
+  },
+);
+
+it('does not follow a scheduled presentation, a late count or a jump', async () => {
+  const { show, callbacks, presenter } = encryptedPlayback();
+  await show(0, 0);
+  await show(40, 1, 7);
+  await show(80, 2);
+  expect(callbacks.size).toBe(0);
+  await show(120, 2);
+  expect(callbacks.size).toBe(0);
+  await show(160, 4, 0, 2);
+  expect(callbacks.size).toBe(0);
+  presenter.reset();
+});
+
+it('waits for the imminent display when a scheduled protected callback precedes both clocks', async () => {
+  vi.useFakeTimers();
+  const { show, presenter, video, paint, callbacks } = encryptedPlayback();
+  await show(0, 0);
+  await show(40, 1);
+  paint.mockClear();
+  video.currentTime = 0.075;
+  const display = { presentationTime: performance.now(), expectedDisplayTime: performance.now() + 7, presentedFrames: 3 };
+  const result = presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 1, display }, video);
+  expect(paint).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(6);
+  expect(paint).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await result;
+  expect(paint).toHaveBeenCalledTimes(1);
+  expect(callbacks.size).toBe(0);
+  presenter.reset();
+});
+
+it('cancels the protected display wait during a seek and retires the timer', async () => {
+  vi.useFakeTimers();
+  const { show, presenter, video, paint } = encryptedPlayback();
+  await show(0, 0);
+  await show(40, 1);
+  paint.mockClear();
+  video.currentTime = 0.075;
+  const display = { presentationTime: performance.now(), expectedDisplayTime: performance.now() + 7, presentedFrames: 3 };
+  const result = presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 1, display }, video);
+  expect(vi.getTimerCount()).toBe(1);
+  presenter.seek();
+  expect(vi.getTimerCount()).toBe(0);
+  await result;
+  expect(paint).not.toHaveBeenCalled();
+});
+
+it('does not predict across an irregular protected frame interval', async () => {
+  const { clock, show, callbacks, presenter } = encryptedPlayback();
+  clock.append(Uint8Array.from(fragment(0, words(0x100, 4, 40, 40, 55, 40))));
+  await show(0, 0);
+  await show(40, 1);
+  await show(80, 2);
+  expect(callbacks.size).toBe(0);
+  presenter.reset();
+});
+
+it('does not reintroduce a rejected encrypted batch timestamp on a paused overlay redraw', async () => {
+  const { presenter, renderer } = untaggedVideo();
+  const video = Object.assign(fragmentedVideo(), { mediaKeys: {} as MediaKeys, paused: false, currentTime: 12.935585 });
+  const clock = FramePresenter.mediaSource(video);
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(300 * 1001, words(0, 30))]));
+  const display = { presentationTime: 7852, expectedDisplayTime: 7852, presentedFrames: 310 };
+  const time = { mediaTimeMs: 319 * 1001 / 24, rate: 1, discontinuity: 11 };
+  await presenter.present({ ...time, display }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(310 * 1001 / 24);
+  video.paused = true;
+  await presenter.present({ ...time, rate: 0 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(310 * 1001 / 24);
+  await presenter.present({ ...time, rate: 0 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(310 * 1001 / 24);
+  presenter.seek();
+  await presenter.present({ ...time, rate: 0, discontinuity: 12 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(319 * 1001 / 24);
   presenter.reset();
 });
 
