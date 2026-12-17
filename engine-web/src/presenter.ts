@@ -83,10 +83,18 @@ export class FramePresenter {
   private queued = 0;
   private replaced = 0;
 
-  // Only a readable picture carrying a precise timestamp can replace a
-  // missed browser callback. RGB decoders need the callback's MP4 index.
+  // RGB packets lack timestamps. Recover a missed callback only when
+  // the decoder count still maps to an indexed sample near the clock.
   canSampleVideo(video: HTMLVideoElement): boolean {
-    return this.paired?.source === video && !this.paired.untimed && !this.callbackClock && !this.overlayOnly;
+    const last = this.paired;
+    if (!last || last.source !== video || last.untimed || this.overlayOnly) return false;
+    if (!this.callbackClock) return true;
+    if (last.count === undefined || !Number.isSafeInteger(last.count) || last.count < 0 ||
+        last.seeking || video.seeking || video.error || video.mediaKeys ||
+        video.playbackRate !== 1 || !this.current(last.frame)) return false;
+    const count = video.getVideoPlaybackQuality?.().totalVideoFrames;
+    return count !== undefined && Number.isSafeInteger(count) && count >= last.count &&
+      advanceVideoTime(video, last.time.mediaTimeMs, count - last.count) !== undefined;
   }
 
   queueStats(): { queued: number; replaced: number } {

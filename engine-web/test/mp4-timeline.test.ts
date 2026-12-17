@@ -238,6 +238,52 @@ function countedVideo(currentTime: number) {
   return { ...untaggedVideo(), video };
 }
 
+it('recovers missing RGB notifications from an indexed counter, including a skipped variable-duration sample', async () => {
+  const { presenter, video, renderer } = countedVideo(0.04);
+  video.playbackRate = 1;
+  const time = { mediaTimeMs: 40, rate: 0, discontinuity: 0 };
+  await presenter.present(time, video);
+  expect(presenter.canSampleVideo(video)).toBe(true);
+  video.currentTime = 0.146;
+  video.frames += 2;
+  expect(presenter.canSampleVideo(video)).toBe(true);
+  await presenter.present({ ...time, rate: 1, mediaTimeMs: 146 }, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 140]);
+  video.frames++;
+  expect(presenter.canSampleVideo(video)).toBe(false);
+  presenter.reset();
+});
+
+it('refuses to recover an RGB callback after a counter reset, seek or source change', async () => {
+  const { presenter, video } = countedVideo(0.04);
+  video.playbackRate = 1;
+  await presenter.present({ mediaTimeMs: 40, rate: 0, discontinuity: 0 }, video);
+  video.frames--;
+  expect(presenter.canSampleVideo(video)).toBe(false);
+  video.frames++;
+  video.playbackRate = 2;
+  expect(presenter.canSampleVideo(video)).toBe(false);
+  video.playbackRate = 1;
+  Object.assign(video, { mediaKeys: {} });
+  expect(presenter.canSampleVideo(video)).toBe(false);
+  Object.assign(video, { mediaKeys: null, currentSrc: 'https://example.test/other.mp4' });
+  expect(presenter.canSampleVideo(video)).toBe(false);
+  Object.assign(video, { currentSrc: 'https://example.test/clip.mp4' });
+  expect(presenter.canSampleVideo(video)).toBe(true);
+  presenter.seek();
+  expect(presenter.canSampleVideo(video)).toBe(false);
+  presenter.reset();
+});
+
+it('requires a readable sample table before using an RGB decoder count', async () => {
+  const { presenter, video } = countedVideo(0.04);
+  video.playbackRate = 1;
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
+  await presenter.present({ mediaTimeMs: 40, rate: 0, discontinuity: 0 }, video);
+  expect(presenter.canSampleVideo(video)).toBe(false);
+  presenter.reset();
+});
+
 it('reanchors the RGB counter after a live seek and ignores an early callback on pause', async () => {
   const { renderer, presenter, video } = countedVideo(0.14);
   const time = { mediaTimeMs: 140, discontinuity: 0, rate: 1 };
