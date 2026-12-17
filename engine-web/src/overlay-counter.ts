@@ -10,12 +10,13 @@ interface Sample {
   next: number;
   count: number;
   dropped: number;
-  due: boolean;
+  leadMs: number;
+  wait: boolean;
 }
 
 // An encrypted picture cannot be paired on our canvas. Some browsers expose
 // the new frame count before delivering its already-due video callback. Only
-// use that signal for an indexed successor to two consecutive due samples.
+// follow it across adjacent buffered samples with consistent scheduling.
 export class OverlayCounter {
   private previous: Sample | undefined;
   private request: number | undefined;
@@ -48,12 +49,30 @@ export class OverlayCounter {
     // A counter tick can arrive one task after its callback. Do not treat
     // that tick as evidence for the following picture.
     const count = adjacent ? Math.max(last.count + 1, observed) : observed;
-    const due = display.expectedDisplayTime <= display.presentationTime;
-    this.previous = { video, url, keys, at, next, count, dropped, due };
-    if (adjacent && last.due && due && observed === last.count + 1) return this.previous;
-    // The opposite race is possible as well. A scheduled callback can
-    // arrive before either the counter or the playback clock advances.
-    if (adjacent && !due && observed === count - 1 && at > video.currentTime * 1000) return this.previous;
+    const leadMs = Math.max(0, display.expectedDisplayTime - display.presentationTime);
+    // A scheduled callback can arrive before either the counter or the
+    // playback clock advances. Its next tick still belongs to this frame.
+    const wait = leadMs > 0 && observed === count - 1 && at > video.currentTime * 1000;
+    this.previous = { video, url, keys, at, next, count, dropped, leadMs, wait };
+    if (!adjacent) return;
+    if (wait) return this.previous;
+    const consistent = last.leadMs === 0 ? leadMs === 0
+      : leadMs > 0 && leadMs <= 20 && leadMs < next - at && Math.abs(last.leadMs - leadMs) <= 1;
+    if (consistent && !last.wait && observed === last.count + 1) return this.previous;
+  }
+
+  // During an encrypted decoder batch the callback can name a distant
+  // future picture while the media clock still falls in the last sample.
+  // Only an already-due submission with one independent counter increment
+  // can confirm the indexed successor. Recheck the range after MSE edits.
+  successor(video: HTMLVideoElement, at: number, clock: number): number | undefined {
+    const last = this.previous;
+    if (!last || last.video !== video || last.url !== video.currentSrc || last.keys !== video.mediaKeys ||
+        video.paused || video.seeking || video.playbackRate !== 1 || video.readyState < 3 ||
+        Math.abs(last.at - at) > 0.001 || clock < (at + last.next) / 2 || clock >= last.next) return;
+    const quality = video.getVideoPlaybackQuality?.();
+    if (quality?.totalVideoFrames === last.count + 1 && quality.droppedVideoFrames === last.dropped &&
+        mediaSourceSample(video, at, true) === last.next) return last.next;
   }
 
   wait(expected: number): Promise<void> | undefined {
@@ -81,8 +100,13 @@ export class OverlayCounter {
           performance.now() > deadline) return;
       const quality = video.getVideoPlaybackQuality();
       if (quality.droppedVideoFrames !== dropped) return;
-      if (quality.totalVideoFrames === count) this.request = requestAnimationFrame(check);
-      else if (quality.totalVideoFrames === count + 1 && Math.abs(video.currentTime * 1000 - next) <= next - at &&
+      const remaining = next - video.currentTime * 1000;
+      // A scheduled submission may count a picture a whole refresh early.
+      // Keep the confirmed mask until the browser's own display window.
+      if (quality.totalVideoFrames === count ||
+          (quality.totalVideoFrames === count + 1 && sample.leadMs > 0 && remaining > sample.leadMs)) {
+        this.request = requestAnimationFrame(check);
+      } else if (quality.totalVideoFrames === count + 1 && Math.abs(remaining) <= next - at &&
           mediaSourceSample(video, at, true) === next) paint();
     };
     this.request = requestAnimationFrame(check);

@@ -91,10 +91,25 @@ def generate(packager, root):
                     "-profile:v", "high", "-level:v", "3.1", "-g", "24", video], check=True)
     if Path(packager).is_file():
         packager = str(Path(packager).resolve())
-    subprocess.run([packager, f"in={video},stream=video,output={out}", "--enable_raw_key_encryption",
+    subprocess.run([packager, f"in={video},stream=video,output={out}", "--enable_raw_key_encryption", "--clear_lead", "0",
                     "--keys", f"label=:key_id={KID}:key={KEY}", "--protection_scheme", "cenc",
                     "--protection_systems", "CommonSystem"], check=True)
     return out
+
+
+def encrypted_samples(fixture):
+    # A usable EME session and an encrypted sample entry are possible even
+    # when the entire four-second pattern falls inside a clear lead.
+    probe = subprocess.check_output([
+        "ffprobe", "-v", "quiet", "-select_streams", "v:0", "-show_packets",
+        "-show_entries", "packet=pts:packet_side_data=side_data_type", "-of", "json", fixture,
+    ])
+    packets = json.loads(probe)["packets"]
+    encrypted = sum(any(info.get("side_data_type") == "Encryption info"
+                        for info in packet.get("side_data_list", [])) for packet in packets)
+    if len(packets) != 96 or encrypted != len(packets):
+        raise ValueError(f"Expected 96 encrypted video packets, found {encrypted}/{len(packets)}")
+    return encrypted
 
 
 def encoded(value):
@@ -156,12 +171,13 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         fixture = generate(args.packager, Path(folder))
+        encrypted = encrypted_samples(fixture)
         if args.browser == "chrome":
             browser = pw.chromium.launch(channel="chrome", executable_path=args.executable)
         else:
             browser = pw.firefox.launch(executable_path=args.executable)
         try:
-            result = dict(engine=args.browser, **run(browser, fixture))
+            result = dict(engine=args.browser, encryptedSamples=encrypted, **run(browser, fixture))
         finally:
             browser.close()
         print(result)

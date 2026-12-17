@@ -899,6 +899,131 @@ it.each(['seek', 'pause', 'reset', 'url', 'key', 'drop', 'count', 'clock', 'rate
   },
 );
 
+it('retries one invalidated paused overlay without waiting for playback to resume', async () => {
+  const { presenter, paint, renderer, video, forbidden } = encryptedPlayback();
+  video.currentTime = 0.095;
+  video.paused = true;
+  const time = { mediaTimeMs: 95, rate: 0, discontinuity: 1 };
+  const request = presenter.present(time, video);
+  renderer.stats = () => ({ token: 1, generation: 2 });
+  const corrected = { token: 1, generation: 2, kind: 'empty', nextChangeAtMs: null };
+  renderer.render.mockResolvedValueOnce(corrected);
+  expect(await request).toBe(corrected);
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 80 }, true);
+  expect(paint).toHaveBeenCalledOnce();
+  expect(paint.mock.calls[0]![0]).toBe(corrected);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it.each(['track', 'seek', 'position', 'source', 'key', 'play', 'invalidate again'])(
+  'bounds or cancels an invalidated paused overlay on %s', async reason => {
+    const { presenter, paint, renderer, video } = encryptedPlayback();
+    video.currentTime = 0.095;
+    video.paused = true;
+    const job = presenter.present({ mediaTimeMs: 95, rate: 0, discontinuity: 1 }, video);
+    renderer.stats = () => ({ token: reason === 'track' ? 2 : 1, generation: 2 });
+    switch (reason) {
+      case 'seek': presenter.seek(); break;
+      case 'position': video.currentTime = 0.12; break;
+      case 'source': Object.assign(video, { currentSrc: 'blob:two' }); break;
+      case 'key': Object.assign(video, { mediaKeys: {} }); break;
+      case 'play': video.paused = false; break;
+    }
+    await job;
+    expect(renderer.render).toHaveBeenCalledTimes(reason === 'invalidate again' ? 2 : 1);
+    expect(paint).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
+it('follows consecutive due Firefox batches when the media clock still names the previous sample', async () => {
+  const { clock, video, presenter, paint, renderer, quality, forbidden } = encryptedPlayback();
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(230 * 1001, words(0, 20))]));
+  const show = async (ms: number, position: number, count: number, submitted: number, lead = 0) => {
+    video.currentTime = position;
+    quality.totalVideoFrames = count;
+    const display = { presentationTime: 100, expectedDisplayTime: 100 + lead, presentedFrames: submitted };
+    await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1, display }, video);
+  };
+  // After sample 234, Firefox named the last picture in each decoded batch
+  // (244 and 245). The display count advanced to 235 and then 236.
+  await show(9718.041, 9.709159, 114, 144);
+  await show(9759.75, 9.749780, 114, 145, 6.94);
+  const first = await renderer.render.mock.results.at(-1)!.value;
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(235 * 1001 / 24);
+  paint.mockClear();
+  await show(10176.833, 9.790338, 116, 155);
+  expect(paint.mock.calls[0]![0]).toBe(first);
+  const second = await renderer.render.mock.results.at(-1)!.value;
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(236 * 1001 / 24);
+  await show(10218.541, 9.830495, 117, 156);
+  expect(paint.mock.calls[1]![0]).toBe(second);
+  await show(9884.875, 9.871511, 118, 157);
+  expect(paint).toHaveBeenCalledTimes(3);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(238 * 1001 / 24);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it.each(['seek', 'discontinuity', 'key', 'drop', 'count', 'clock', 'rate', 'buffer', 'scheduled', 'edited'])(
+  'does not advance an outlying protected batch after %s', async reason => {
+    const { presenter, show, video, quality, renderer, clock } = encryptedPlayback();
+    await show(40, 1);
+    await show(80, 2);
+    video.currentTime = 0.111;
+    quality.totalVideoFrames = 3;
+    let discontinuity = 1;
+    const display = { presentationTime: 100, expectedDisplayTime: 100, presentedFrames: 15 };
+    switch (reason) {
+      case 'seek': presenter.seek(); break;
+      case 'discontinuity': discontinuity++; break;
+      case 'key': Object.assign(video, { mediaKeys: {} }); break;
+      case 'drop': quality.droppedVideoFrames++; break;
+      case 'count': quality.totalVideoFrames++; break;
+      case 'clock': video.currentTime = 0.085; break;
+      case 'rate': video.playbackRate = 2; break;
+      case 'buffer': video.readyState = 2; break;
+      case 'scheduled': display.expectedDisplayTime += 7; break;
+      case 'edited': clock.append(Uint8Array.from(fragment(0, words(0x100, 4, 40, 40, 60, 40)))); break;
+    }
+    await presenter.present({ mediaTimeMs: 480, rate: 1, discontinuity, display }, video);
+    expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(80);
+    presenter.reset();
+  },
+);
+
+it('waits for the scheduled refresh window after the protected count advances early', async () => {
+  const { video, presenter, paint, quality, tick, show, callbacks, forbidden } = encryptedPlayback();
+  await show(40, 1, 7);
+  await show(80, 2, 7);
+  paint.mockClear();
+  expect(callbacks.size).toBe(1);
+  quality.totalVideoFrames++;
+  video.currentTime = 0.106;
+  tick();
+  expect(paint).not.toHaveBeenCalled();
+  video.currentTime = 0.115;
+  tick();
+  expect(paint).toHaveBeenCalledOnce();
+  await show(120, 3, 7);
+  expect(paint).toHaveBeenCalledOnce();
+  presenter.reset();
+  expect(callbacks.size).toBe(0);
+  expect(forbidden).not.toHaveBeenCalled();
+});
+
+it('does not follow an unstable or far-future protected presentation window', async () => {
+  const { presenter, show, callbacks } = encryptedPlayback();
+  await show(0, 0, 7);
+  await show(40, 1, 15);
+  expect(callbacks.size).toBe(0);
+  await show(80, 2, 21);
+  await show(120, 3, 21);
+  expect(callbacks.size).toBe(0);
+  presenter.reset();
+});
+
 it('does not follow a scheduled presentation, a late count or a jump', async () => {
   const { show, callbacks, presenter } = encryptedPlayback();
   await show(0, 0);

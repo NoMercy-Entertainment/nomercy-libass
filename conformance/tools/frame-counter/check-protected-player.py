@@ -1,6 +1,7 @@
 """Run both real players on a generated, fully encrypted ASS counter."""
 import argparse
 import hashlib
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -60,21 +61,22 @@ def main():
         clear, protected, ass = generate(root, args.packager)
         hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (clear, protected, ass)}
         (output / "inputs.json").write_text(json.dumps({"sha256": hashes, "builds": builds}, indent=2) + "\n", encoding="utf-8")
-        for browser in browsers:
-            folder = root / browser
+        for browser, continuous in product(browsers, (False, True)):
+            label = f"{browser}-continuous" if continuous else browser
+            folder = root / label
             result = subprocess.run([
                 "node", TOOLS / "check-player-seeks.mjs", folder, "--browser", browser,
                 "--clip", clear, "--clearkey-clip", protected, "--ass", ass,
-                "--player-root", args.player_root.resolve(),
+                "--player-root", args.player_root.resolve(), *(["--continuous"] if continuous else []),
             ], env={**os.environ, "PYTHON": sys.executable, "PYTHONDONTWRITEBYTECODE": "1"})
             failed |= result.returncode != 0
             for name in ("timing.json", "pairs.txt"):
                 src = folder / name
                 if src.is_file():
-                    (output / f"{browser}-{name}").write_bytes(src.read_bytes())
+                    (output / f"{label}-{name}").write_bytes(src.read_bytes())
                 else:
                     failed = True
-                    print(f"{browser} did not produce {name}", file=sys.stderr)
+                    print(f"{label} did not produce {name}", file=sys.stderr)
     print(f"Results saved in {output}")
     return int(failed)
 

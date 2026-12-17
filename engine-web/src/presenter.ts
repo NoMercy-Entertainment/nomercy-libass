@@ -385,7 +385,11 @@ export class FramePresenter {
     const future = clock !== undefined && time.mediaTimeMs - clock > (125 + lead) * Math.max(1, time.rate);
     if (video && (future || !time.rate || !previous?.rate || previous.discontinuity !== time.discontinuity)) {
       const pts = mediaSourceSample(video, future ? clock : time.mediaTimeMs);
-      if (pts !== undefined) time = { ...time, mediaTimeMs: pts };
+      if (pts !== undefined) {
+        const confirmed = future && lead === 0 && time.display && time.rate === 1 &&
+          previous?.discontinuity === time.discontinuity ? this.counter.successor(video, pts, clock) : undefined;
+        time = { ...time, mediaTimeMs: confirmed ?? pts };
+      }
     }
     if (!this.running) return this.start(time, video);
     if (this.waiting) {
@@ -644,7 +648,7 @@ export class FramePresenter {
     const serial = ++this.serial;
     this.previous = time;
     const signal = this.counter.observe(rate === 1 && this.presentationLeadFrames ? video : undefined, at, display);
-    if (signal && !signal.due && display) {
+    if (signal?.wait && display) {
       const wait = this.counter.wait(display.expectedDisplayTime);
       if (wait) {
         await wait;
@@ -675,12 +679,24 @@ export class FramePresenter {
       if (serial !== this.serial || !this.current(current)) return current;
       this.commit(current, at);
     }
-    const frame = await this.render({ ...time, mediaTimeMs: at + lead }, true);
-    if (serial !== this.serial || !this.current(frame)) return frame;
+    const paused = !rate && video?.paused
+      ? { url: video.currentSrc, keys: video.mediaKeys, position: video.currentTime } : undefined;
+    const stale = () => serial !== this.serial || (paused && video &&
+      (!video.paused || video.seeking || video.currentSrc !== paused.url || video.mediaKeys !== paused.keys ||
+        video.currentTime !== paused.position));
+    let frame = await this.render({ ...time, mediaTimeMs: at + lead }, true);
+    if (stale()) return frame;
+    // A font can finish loading during the first paused overlay render.
+    // There may be no subsequent video notification to replace that mask.
+    if (paused && !this.current(frame) && this.engine.stats().token === frame.token) {
+      frame = await this.render(time, true);
+      if (stale()) return frame;
+    }
+    if (!this.current(frame)) return frame;
     if (!lead || frame.kind === 'held') this.commit(frame, at);
     else {
       this.prepared = { at: at + lead, frame };
-      if (signal?.due && !this.waiting && Math.round(interval) === Math.round(lead) &&
+      if (signal && !signal.wait && !this.waiting && Math.round(interval) === Math.round(lead) &&
           Math.round(signal.next) === Math.round(this.prepared.at)) {
         this.counter.follow(signal, () => {
           if (serial !== this.serial || this.prepared?.frame !== frame || !this.current(frame)) return;

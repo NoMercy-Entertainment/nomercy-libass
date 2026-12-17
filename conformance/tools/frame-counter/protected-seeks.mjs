@@ -33,7 +33,7 @@ export function inspectCounter(data) {
 // Use only the public synthetic Clear Key counter described in README.md.
 // Observe the actual plugin's video element and compositor, including the
 // interval between a transport request and the native seeking event.
-export async function setupProtectedCounter() {
+export async function setupProtectedCounter(continuous) {
   const player = window.player;
   const plugin = player.getPlugin(window.AssSubtitlesPlugin);
   const video = player.videoElement;
@@ -91,8 +91,9 @@ export async function setupProtectedCounter() {
     },
   });
   for (const name of ['seeking', 'seeked']) video.addEventListener(name, () => stamp(name));
-  await video.play();
+  if (!continuous) await video.play();
   window.runCounter = async ({ targets, interval }) => {
+    if (continuous) await video.play();
     const start = performance.now();
     const until = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, start + ms - performance.now())));
     for (const [i, seconds] of targets.entries()) {
@@ -100,7 +101,12 @@ export async function setupProtectedCounter() {
       stamp('requested', seconds);
       await player.time(seconds);
     }
-    await until(targets.length * interval + 1000);
+    if (continuous) {
+      // The decoder can take a few refreshes to resume after play().
+      // Measure six seconds of media, keeping every intervening screenshot.
+      while (video.currentTime < 11 && !video.paused && !video.ended && !video.error)
+        await new Promise(resolve => requestAnimationFrame(resolve));
+    } else await until(targets.length * interval + 1000);
     video.pause();
     await new Promise(resolve => setTimeout(resolve, 100));
     const usable = Array.from(fixture.session.keyStatuses.values()).includes('usable');
@@ -139,17 +145,27 @@ export function summarizeProtected(metrics, targets, rows) {
     else counts.late++;
   }
   const exactCount = kind => calls.filter(event => event[0] === kind).length === targets.length;
+  const continuous = metrics.continuous === true;
   const completed = exactCount('requested') && exactCount('set') && exactCount('seeking') &&
-    exactCount('seeked') && seeks.every(item => item.valid) && finalTime > targets.at(-1) + 0.5;
+    exactCount('seeked') && seeks.every(item => item.valid) &&
+    (continuous ? !targets.length && finalTime >= 11 : targets.length > 0 && finalTime > targets.at(-1) + 0.5);
   // The generated counter starts at PTS zero and runs at 24000/1001.
   // A seeked event alone does not establish that the camera saw its target.
   const observed = targets.map(target => {
     const first = Math.floor(target * 24000 / 1001);
     return [...distinct].some(id => id >= first && id < first + 12);
   });
+  // During uninterrupted playback require the entire 5 s to 11 s
+  // window. Repeated screenshots must not stand in for unseen pictures.
+  const missingFrames = [];
+  if (continuous) {
+    for (let id = Math.floor(5 * 24000 / 1001); id <= Math.floor(11 * 24000 / 1001); id++) {
+      if (!distinct.has(id)) missingFrames.push(id);
+    }
+  }
   const aligned = rows.length === captured && counts.matching === captured;
-  const passed = completed && aligned && observed.every(Boolean) && metrics.droppedVideoFrames === 0 &&
+  const passed = completed && aligned && !missingFrames.length && observed.every(Boolean) && metrics.droppedVideoFrames === 0 &&
     captured > 100 && distinct.size > 50 && !errors.length &&
     usable && reads === 0 && paired === 0 && frames > 0 && history.length > 0;
-  return { seeks, completed, observed, distinct: distinct.size, ...counts, aligned, passed };
+  return { seeks, completed, observed, missingFrames, distinct: distinct.size, ...counts, aligned, passed };
 }

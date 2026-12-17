@@ -41,6 +41,22 @@ function fixture() {
   return { calls, metrics, rows, check: () => summarizeProtected(metrics, [8], rows) };
 }
 
+test('requires every visible picture in the continuous 5 to 11 second interval', () => {
+  const { metrics } = fixture();
+  const continuous = { ...metrics, continuous: true, finalTime: 11, calls: [], captured: 145 };
+  const rows = Array.from({ length: 145 }, (_, i) => [i, i / 24, String(i + 119), String(i + 119), '0']);
+  const check = () => summarizeProtected(continuous, [], rows);
+  assert.equal(check().passed, true);
+  continuous.finalTime = 10.96;
+  assert.equal(check().passed, false);
+  continuous.finalTime = 11;
+  rows[41][2] = rows[41][3] = '159';
+  assert.equal(check().aligned, true);
+  assert.deepEqual(check().missingFrames, [160]);
+  assert.equal(check().passed, false);
+  assert.equal(summarizeProtected(metrics, [], rows).passed, false);
+});
+
 test('attributes transport, paint delay and counter alignment independently', () => {
   const { check } = fixture();
   const report = check();

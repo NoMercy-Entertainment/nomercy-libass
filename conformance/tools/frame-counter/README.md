@@ -71,7 +71,11 @@ python read-offsets.py "$out/shots/s%05d.png" --crop-left 20,130,512,32 \
 
 Repeat with Chrome and fresh output directories. For the generated CENC copy use
 `--mse clearkey` with the public synthetic key and key ID in check-clearkey.py.
-Only use the generated counter with that fixture. Check that the key was usable and that
+Use the generated single-track Shaka counter with 8-byte IVs and subsample
+encryption throughout, including the first fragment (`--clear_lead 0`).
+The separate four-second colour test (`check-clearkey.py`) uses ffprobe
+to check that all 96 video packets carry encryption metadata.
+Check that the key was usable and that
 `reads` and `paired` were zero. Compare every captured pair, including missing counters,
 and report distinct video frames and dropped frames separately. A usable key and the
 five colour checks alone do not establish frame alignment. Firefox screenshots sample
@@ -104,9 +108,18 @@ node conformance/tools/frame-counter/check-player-seeks.mjs build/seek-detail \
 ~~~
 
 The actual ASS plugin runs with ten transport seeks spaced 500 ms apart.
-Send the generated `inputs.json`, both `*-timing.json` files and both
-`*-pairs.txt` files, along with the player and engine revisions. A mismatch,
-missing counter, unconfirmed target, reported drop, protected frame read or page error makes
+A separate playback starts at 5 seconds and runs continuously for six
+seconds of media time. Use `--continuous` with the Node command for this
+second test. Chrome records compositor updates in this mode. Firefox samples
+the page. The ten-seek test samples the page in both browsers.
+Continuous playback requires every counter from 119 through 263. Missing
+numbers are recorded in `missingFrames`. A screenshot gap alone cannot
+distinguish a skipped video picture from a missed screenshot.
+
+Send the generated `inputs.json` and all `*-timing.json` and `*-pairs.txt`
+files, including those with `continuous` in their name. A mismatch,
+missing counter, gap in continuous coverage, unconfirmed target, reported
+drop, protected frame read or page error makes
 the command fail. The command keeps the numeric results on failure.
 `calls` records event name, page clock in milliseconds, playback seconds,
 seeking state and event detail. `paintFromSeekedMs` measures submission to

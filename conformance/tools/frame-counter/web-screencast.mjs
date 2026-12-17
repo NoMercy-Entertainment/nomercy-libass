@@ -8,7 +8,9 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { createCapture } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
+import { inspectCounter } from './protected-seeks.mjs';
 import { mediaFixture } from './media-source-fixture.mjs';
 
 const { chromium, firefox, webkit } = createRequire(new URL('../../../engine-web/package.json', import.meta.url))('playwright');
@@ -30,6 +32,7 @@ const browserName = args.browser ?? 'chrome';
 if (!['chrome', 'firefox', 'webkit'].includes(browserName)) throw Error('Unknown browser');
 const mse = args.mse ?? 'off';
 if (!['off', 'clear', 'clearkey'].includes(mse)) throw Error('Use --mse clear or --mse clearkey');
+const encryptedSamplesPerFragment = mse === 'clearkey' ? inspectCounter(fs.readFileSync(args.clip)) : [];
 const mode = args.mode ?? 'stage';
 const rate = Number(args.rate ?? 1);
 if (!(rate > 0 && rate <= 16) || !Number.isFinite(from) || !(seconds > 0)) throw Error('Invalid capture range');
@@ -266,35 +269,13 @@ try {
   const tab = await browser.newPage({ viewport: { width, height } });
   const errors = [];
   tab.on('pageerror', err => errors.push(err.message));
-  const client = sampling ? undefined : await tab.context().newCDPSession(tab);
-  const captureSeconds = [];
-  let captured = 0;
-  let stopped = false;
-  const pending = new Set();
-  function track(task) {
-    const job = task.catch(error => errors.push(error.message));
-    pending.add(job);
-    void job.then(() => pending.delete(job));
-  }
-  function save(data) {
-    // Number at receipt and flush in parallel. Synchronous writes used to
-    // delay the CDP acknowledgement under disk contention.
-    captureSeconds.push(performance.now() / 1000);
-    const file = path.join(shots, 's' + String(captured++).padStart(5, '0') + '.png');
-    track(fs.promises.writeFile(file, data));
-  }
-  client?.on('Page.screencastFrame', ({ data, sessionId }) => {
-    // Chrome can still deliver a final PNG after stopScreencast
-    // completes. Save it, but the stopped session accepts no further ACKs.
-    if (!stopped) track(client.send('Page.screencastFrameAck', { sessionId }));
-    save(Buffer.from(data, 'base64'));
-  });
+  const capture = await createCapture(tab, shots, errors, sampling);
   await tab.goto('http://127.0.0.1:' + server.address().port + '/page.html');
   await tab.waitForFunction(() => window.ready === true);
   if (!(await tab.evaluate(() => typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function')))
     throw Error(browserName + ' does not expose a video frame callback in this build');
   await tab.evaluate(() => window.start());
-  const sample = async () => save(await tab.screenshot({ type: 'png' }));
+  const { sample } = capture;
   const end = targets.length ? targets.at(-1) + 0.25 * rate : from + seconds * rate;
   const reachedEnd = target => {
     const video = document.querySelector('video');
@@ -303,7 +284,7 @@ try {
   // Keep the frame at the seek target even if playback advances before a
   // sampling browser can finish taking its first playback screenshot.
   if (sampling) await sample();
-  await client?.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+  await capture.start();
   await tab.evaluate(() => window.playClip());
   if (sampling) {
     const until = Date.now() + seconds * 1000;
@@ -319,21 +300,14 @@ try {
   } else {
     await tab.waitForTimeout(seconds * 1000);
     await tab.waitForFunction(reachedEnd, end, { timeout: 5000 });
-    await client.send('Page.stopScreencast');
-    stopped = true;
+    await capture.stop();
   }
   const result = await tab.evaluate(() => window.stopCapture());
-  // Drain frames in flight when the stop was requested before counting files.
-  await client?.send('Runtime.evaluate', { expression: '0' });
-  // Finish all acknowledgements before detaching. A final image received
-  // during detach still needs its write to complete before validation.
-  await Promise.all(pending);
-  await client?.detach();
-  await Promise.all(pending);
+  const { captured, receiptSeconds } = await capture.finish();
   if (errors.length || !captured || !result.measurements.some(frame => frame.kind === 'frame'))
     throw Error('Capture failed ' + errors.join(', '));
   fs.writeFileSync(path.join(args.out, 'timing.json'), JSON.stringify({
-    captured, mse, receiptSeconds: captureSeconds.map(t => t - captureSeconds[0]), browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
+    captured, mse, encryptedSamplesPerFragment, receiptSeconds, browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
   }, null, 2));
   if (mse === 'clearkey' && (!result.usable || result.reads || result.paired))
     throw Error('Clear Key session unusable or protected video read attempted');

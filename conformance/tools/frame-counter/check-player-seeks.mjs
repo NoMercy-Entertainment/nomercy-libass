@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
+import { createCapture } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
 
 const tools = path.dirname(fileURLToPath(import.meta.url));
@@ -19,6 +20,7 @@ const { values, positionals: [output] } = parseArgs({
     browser: { type: 'string', default: 'firefox' },
     clip: { type: 'string' },
     'clearkey-clip': { type: 'string' },
+    continuous: { type: 'boolean', default: false },
     ass: { type: 'string' },
     'player-root': { type: 'string' },
     'interval-ms': { type: 'string', default: '500' },
@@ -39,6 +41,8 @@ const fixtures = path.join(root, 'build/counter');
 const clip = values.clip ?? path.join(fixtures, 'fixture.mp4');
 const track = values.ass ?? path.join(fixtures, 'counter.ass');
 const protectedClip = values['clearkey-clip'];
+const continuous = values.continuous;
+if (continuous && !protectedClip) throw Error('--continuous requires --clearkey-clip');
 if (protectedClip !== undefined) {
   if (!values.clip || !protectedClip) throw Error('Provide both generated counter clips and their ASS');
   fs.accessSync(protectedClip);
@@ -144,47 +148,51 @@ function decodeCounters(timed) {
 }
 
 async function measureProtected(page, errors) {
-  const targets = [8, 2, 11, 4, 9, 7, 3, 10, 5, 12];
-  const receipt = [];
+  const targets = continuous ? [] : [8, 2, 11, 4, 9, 7, 3, 10, 5, 12];
+  const sampling = !continuous || values.browser !== 'chrome';
   let running = true;
+  const recorder = await createCapture(page, path.join(output, 'shots'), errors, sampling);
   let timeout;
   const deadline = new Promise((_, reject) => {
     timeout = setTimeout(() => reject(Error('Protected player timed out')), 30000 + targets.length * intervalMs);
   });
   const capture = async () => {
-    await page.evaluate(setupProtectedCounter);
+    await page.evaluate(setupProtectedCounter, continuous);
+    if (continuous) {
+      await page.waitForFunction(() => window.player.getPlugin(window.AssSubtitlesPlugin).renderer()?.stats().frames > 0);
+      await recorder.sample();
+    }
+    await recorder.start();
     const playback = page.evaluate(options => window.runCounter(options), { targets, interval: intervalMs })
       .finally(() => { running = false; });
     const shots = async () => {
-      while (running) {
-        const image = await page.screenshot();
-        const name = 's' + String(receipt.length).padStart(5, '0') + '.png';
-        receipt.push(performance.now());
-        fs.writeFileSync(path.join(output, 'shots', name), image);
-      }
+      while (sampling && running) await recorder.sample();
     };
     const [measurement] = await Promise.all([playback, shots()]);
-    // Keep both planes alive until the last screenshot has been received.
-    await page.evaluate(() => window.closeCounter());
+    await recorder.stop();
     return measurement;
   };
-  let measurement;
+  let measurement, receipts;
   try {
     measurement = await Promise.race([capture(), deadline]);
   } finally {
     clearTimeout(timeout);
     running = false;
+    receipts = await recorder.finish();
   }
-  const metrics = { ...measurement, encryptedSamplesPerFragment, browser: page.context().browser().version(), firefoxUserPrefs,
-    targets, intervalMs, errors, captured: receipt.length, receiptSeconds: receipt.map(t => (t - receipt[0]) / 1000) };
+  // Keep both planes alive until all frames have been received.
+  await page.evaluate(() => window.closeCounter());
+  const metrics = { ...measurement, continuous, encryptedSamplesPerFragment, browser: page.context().browser().version(), firefoxUserPrefs,
+    targets, intervalMs, errors, sampling, ...receipts };
   const save = report => fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
   save({ ...metrics, passed: false });
   const rows = decodeCounters(true);
   const assessment = summarizeProtected(metrics, targets, rows);
   save({ ...metrics, ...assessment });
-  console.log(values.browser, assessment.matching + '/' + metrics.captured, 'matching,',
+  console.log(values.browser, continuous ? 'continuous' : 'seeking', assessment.matching + '/' + metrics.captured, 'matching,',
     assessment.late, 'late,', assessment.early, 'early,', assessment.missingOverlay, 'blank,',
     assessment.missingVideo, 'unreadable video,', metrics.droppedVideoFrames, 'reported drops');
+  if (continuous) console.log(assessment.missingFrames.length, 'uncaptured video frames');
   if (!assessment.passed) {
     console.error('Protected seek timing failed');
     process.exitCode = 1;
