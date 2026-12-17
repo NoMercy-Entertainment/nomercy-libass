@@ -157,6 +157,7 @@ public class DirectAssSurface(
     }
 
     private fun markDirty() {
+        planned = -1
         visible = (0 until height).any { rows.get(it).toInt() != 0 }
         dirty = true
     }
@@ -182,6 +183,8 @@ public class DirectAssSurface(
     private var staging: ByteBuffer? = null
     private var history: ByteBuffer? = null
     private var historyValid = false
+    private var bounds: IntArray? = null
+    private var planned = -1
 
     private external fun updateRows(
         source: ByteBuffer, occupied: ByteBuffer, width: Int, height: Int, snapshot: ByteBuffer, valid: Boolean,
@@ -192,32 +195,89 @@ public class DirectAssSurface(
     ): Boolean
 
     /**
+     * Optional CPU work for the serialized preview worker. The GL thread
+     * still owns all texture writes. Preparing another image invalidates
+     * this plan without committing its coverage to the texture.
+     */
+    public fun preparePackedUpload() {
+        if (columns == null || !dirty || planned >= 0) return
+        // At most one rectangle per row. A split cannot exceed the
+        // original number of batches, which is bounded by the row count.
+        val rects = bounds ?: IntArray(height * 2).also { bounds = it }
+        var length = 0
+        transfer(true, compare = true, preview = true) { x, y, w, h, source ->
+            if (length == 0 && w != width && h > 1) {
+                val block = stagingBuffer()
+                val count = minOf(h, block.capacity() / (w * 4))
+                check(copyUpload(source, block, source.position(), width * 4, w * 4, count))
+            }
+            rects[length++] = (x shl 16) or y
+            rects[length++] = (w shl 16) or h
+        }
+        planned = length
+    }
+
+    private fun stagingBuffer(): ByteBuffer =
+        staging ?: ByteBuffer.allocateDirect(PackedColumns.BLOCK_PIXELS * 4).also { staging = it }
+
+    /**
      * Submit contiguous rectangles without GL_UNPACK_ROW_LENGTH. Use this on
      * drivers that split a strided transfer into a separate write per row.
      * Full rows still use the original buffer. With motion caching enabled, retain at most 1 MiB
      * of submitted pixels and 32 bytes per row for exact comparisons and
-     * the old, current and changed groups of 32 columns.
+     * the old, current and changed groups of 32 columns. A prepared plan
+     * uses another eight bytes per row and reuses the same staging block.
      * Borrow the view only in [write].
      */
     public fun uploadPacked(write: (x: Int, y: Int, columns: Int, count: Int, pixels: ByteBuffer) -> Unit) {
-        transfer(true, columns != null) { x, y, columns, count, source ->
-            if (columns == width || count == 1) {
-                write(x, y, columns, count, source)
-            } else {
-                val block = staging ?: ByteBuffer.allocateDirect(PackedColumns.BLOCK_PIXELS * 4).also { staging = it }
-                val bytes = columns * 4
-                val capacity = block.capacity() / bytes
-                var done = 0
-                while (done < count) {
-                    val batch = minOf(capacity, count - done)
-                    val offset = source.position() + done * width * 4
-                    check(copyUpload(source, block, offset, width * 4, bytes, batch))
-                    block.clear()
-                    block.limit(bytes * batch)
-                    write(x, y + done, columns, batch, block)
-                    done += batch
-                }
+        if (planned < 0) {
+            transfer(true, columns != null) { x, y, w, h, source ->
+                submit(x, y, w, h, source, false, write)
             }
+            return
+        }
+        val rects = checkNotNull(bounds)
+        val length = planned
+        planned = -1
+        try {
+            val view = rgba.duplicate()
+            for (i in 0 until length step 2) {
+                val x = rects[i] ushr 16
+                val y = rects[i] and 65535
+                val w = rects[i + 1] ushr 16
+                val h = rects[i + 1] and 65535
+                view.select(x, y, x + w, y + h)
+                submit(x, y, w, h, view, i == 0, write)
+            }
+        } catch (error: Throwable) {
+            uploaded.fill(width)
+            throw error
+        }
+        commitUpload(true)
+    }
+
+    private inline fun submit(
+        x: Int, y: Int, columns: Int, count: Int, source: ByteBuffer, staged: Boolean,
+        write: (Int, Int, Int, Int, ByteBuffer) -> Unit,
+    ) {
+        if (columns == width || count == 1) {
+            write(x, y, columns, count, source)
+            return
+        }
+        val block = stagingBuffer()
+        val bytes = columns * 4
+        val capacity = block.capacity() / bytes
+        var done = 0
+        while (done < count) {
+            val batch = minOf(capacity, count - done)
+            if (!staged || done != 0) {
+                val offset = source.position() + done * width * 4
+                check(copyUpload(source, block, offset, width * 4, bytes, batch))
+            }
+            block.clear()
+            block.limit(bytes * batch)
+            write(x, y + done, columns, batch, block)
+            done += batch
         }
     }
 
@@ -236,12 +296,13 @@ public class DirectAssSurface(
     private inline fun transfer(
         regions: Boolean,
         compare: Boolean = false,
+        preview: Boolean = false,
         write: (Int, Int, Int, Int, ByteBuffer) -> Unit,
     ) {
         if (!dirty) return
-        // A preview can be superseded without an upload. Compare against
-        // the GPU history only at transfer time. Switching paths invalidates
-        // the snapshot, while uploaded[] still describes the actual texture.
+        // An abandoned plan may have replaced the snapshot. Until a
+        // successful submission, uploaded[] is the only trusted coverage.
+        planned = -1
         val valid = historyValid
         historyValid = false
         val changes = if (compare) {
@@ -293,13 +354,17 @@ public class DirectAssSurface(
         } catch (error: Throwable) {
             // A partial write may already have changed the texture. Retry
             // from a full image even when a new preview replaces this one.
-            uploaded.fill(width)
+            if (!preview) uploaded.fill(width)
             throw error
         }
+        if (!preview) commitUpload(changes != null)
+    }
+
+    private fun commitUpload(compared: Boolean) {
         val old = uploaded
         uploaded = pending
         pending = old
-        historyValid = changes != null
+        historyValid = compared
         dirty = false
     }
 

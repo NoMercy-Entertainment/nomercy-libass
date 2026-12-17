@@ -43,6 +43,8 @@ class DirectAssSurfaceTest {
             var batches = 0
             for (ms in listOf(0L, 1000L, 2000L, 3000L, 4000L, 1000L)) {
                 assertTrue(candidate.prepare(renderer, ms))
+                candidate.preparePackedUpload()
+                candidate.preparePackedUpload()
                 if (ms == 2000L) continue
                 assertTrue(reference.prepare(control, ms))
                 reference.upload { y, count, buffer ->
@@ -87,6 +89,7 @@ class DirectAssSurfaceTest {
             val image = IntArray(1920 * 1080)
             for (ms in listOf(1100L, 3100L)) {
                 assertTrue(surface.prepare(renderer, ms))
+                surface.preparePackedUpload()
                 surface.uploadPacked { x, y, columns, rows, buffer ->
                     assertTrue(x + columns <= 480 || x >= 1440)
                     val data = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
@@ -124,6 +127,7 @@ class DirectAssSurfaceTest {
             surface.uploadPacked { _, _, _, _, _ -> error("Identical image uploaded again") }
             renderer.loadTrack(shape.replace("FF0000", "00FF00"))
             assertTrue(surface.prepare(renderer, 1500))
+            surface.preparePackedUpload()
             var attempted = false
             kotlin.test.assertFailsWith<IllegalStateException> {
                 surface.uploadPacked { _, _, _, _, _ ->
@@ -143,8 +147,10 @@ class DirectAssSurfaceTest {
             assertTrue(surface.prepare(null, 1700))
             surface.uploadPacked { _, _, _, _, _ -> error("Repeated clear") }
             assertTrue(surface.prepare(renderer, 1800))
+            surface.preparePackedUpload()
             surface.upload { _, _, _ -> }
             assertTrue(surface.prepare(null, 1900))
+            surface.preparePackedUpload()
             var changed = false
             surface.uploadPacked { _, _, _, _, _ -> changed = true }
             assertTrue(changed)
