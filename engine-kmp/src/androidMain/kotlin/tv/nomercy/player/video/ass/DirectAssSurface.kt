@@ -177,6 +177,39 @@ public class DirectAssSurface(
         transfer(true, write)
     }
 
+    private var staging: ByteBuffer? = null
+
+    private external fun copyUpload(
+        source: ByteBuffer, target: ByteBuffer, offset: Int, stride: Int, bytes: Int, count: Int,
+    ): Boolean
+
+    /**
+     * Submit contiguous rectangles without GL_UNPACK_ROW_LENGTH. Use this on
+     * drivers that split a strided transfer into a separate write per row.
+     * Full rows still use the original buffer. Borrow the view only in [write].
+     */
+    public fun uploadPacked(write: (x: Int, y: Int, columns: Int, count: Int, pixels: ByteBuffer) -> Unit) {
+        transfer(true) { x, y, columns, count, source ->
+            if (columns == width || count == 1) {
+                write(x, y, columns, count, source)
+            } else {
+                val block = staging ?: ByteBuffer.allocateDirect(256 * 1024).also { staging = it }
+                val bytes = columns * 4
+                val capacity = block.capacity() / bytes
+                var done = 0
+                while (done < count) {
+                    val batch = minOf(capacity, count - done)
+                    val offset = source.position() + done * width * 4
+                    check(copyUpload(source, block, offset, width * 4, bytes, batch))
+                    block.clear()
+                    block.limit(bytes * batch)
+                    write(x, y + done, columns, batch, block)
+                    done += batch
+                }
+            }
+        }
+    }
+
     private fun rowSpan(y: Int): Int = when (rows.get(y).toInt()) {
         0 -> 0
         2 -> rows.getInt(height + 4 * y)

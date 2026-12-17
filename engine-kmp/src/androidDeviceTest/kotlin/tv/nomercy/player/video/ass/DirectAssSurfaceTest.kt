@@ -12,6 +12,60 @@ import kotlin.test.assertFalse
 
 class DirectAssSurfaceTest {
     @Test
+    fun packedRectanglesSplitAtTheLimitAndEraseBothEdgesAfterASkippedPreview() {
+        assumeTrue(DirectAssSurface.available)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val control = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        try {
+            val script = skeletonAss().substringBefore("Dialogue:") + buildString {
+                for (i in 0..2) {
+                    val start = i + 1
+                    val end = start + 1
+                    val x = listOf(-10, 420, 940)[i]
+                    appendLine("Dialogue: 1,0:00:0$start.00,0:00:0$end.00,Skeleton,,0,0,0,," +
+                        """{\an7\pos($x,70)\bord0\shad0\p1}m 0 0 l 880 0 880 720 0 720""")
+                }
+            }
+            val width = 1919
+            val height = 1079
+            for (r in listOf(renderer, control)) {
+                r.storageSize(width, height)
+                r.frameSize(width, height)
+                r.loadTrack(script)
+            }
+            val actual = IntArray(width * height) { -1 }
+            val expected = IntArray(actual.size)
+            val candidate = DirectAssSurface(width, height)
+            val reference = DirectAssSurface(width, height)
+            var batches = 0
+            for (ms in listOf(0L, 1000L, 2000L, 3000L, 4000L, 1000L)) {
+                assertTrue(candidate.prepare(renderer, ms))
+                if (ms == 2000L) continue
+                assertTrue(reference.prepare(control, ms))
+                reference.upload { y, count, buffer ->
+                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(expected, y * width, count * width)
+                }
+                candidate.uploadPacked { x, y, columns, count, buffer ->
+                    assertTrue(buffer.remaining() == columns * count * 4)
+                    if (columns != width) {
+                        assertTrue(buffer.remaining() <= 256 * 1024)
+                        batches++
+                    }
+                    val src = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
+                    repeat(count) { row -> src.get(actual, (y + row) * width + x, columns) }
+                }
+                assertTrue(expected.contentEquals(actual), "Incorrect packed area at $ms")
+                assertTrue(actual.any { it != 0 } == (ms == 1000L || ms == 3000L))
+            }
+            assertTrue(batches >= 4)
+        } finally {
+            renderer.release()
+            control.release()
+        }
+    }
+
+    @Test
     fun failedPartialUploadRequiresFullRetryEvenWhenTheNextImageIsClear() {
         assumeTrue(DirectAssSurface.available)
         val surface = DirectAssSurface(37, 19)
@@ -76,13 +130,12 @@ class DirectAssSurfaceTest {
                     }
                     return
                 }
-                s.uploadRegions { x, y, columns, count, buffer ->
+                s.uploadPacked { x, y, columns, count, buffer ->
                     narrower = narrower || columns < 1920
                     assertTrue(x >= 0 && columns > 0 && x + columns <= 1920)
-                    assertTrue(buffer.remaining() == ((count - 1) * 1920 + columns) * 4)
+                    assertTrue(buffer.remaining() == count * columns * 4)
                     val view = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
                     repeat(count) { row ->
-                        view.position(row * 1920)
                         view.get(output, (y + row) * 1920 + x, columns)
                     }
                 }

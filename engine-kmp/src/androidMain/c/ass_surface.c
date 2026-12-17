@@ -288,3 +288,22 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
     }
     return JNI_TRUE;
 }
+
+// Source and staging are distinct buffers owned by the same surface. Keep
+// the source in place for skipped previews and for clearing the next frame.
+JNIEXPORT jboolean JNICALL
+Java_tv_nomercy_player_video_ass_DirectAssSurface_copyUpload(
+    JNIEnv *env, jobject self, jobject source, jobject target,
+    jint offset, jint stride, jint bytes, jint count) {
+    (void) self;
+    if (stride < 4 || stride > 1920 * 4 || bytes <= 0 || bytes > stride ||
+        count < 1 || count > 1080 || offset < 0 || offset % stride > stride - bytes ||
+        ((offset | stride | bytes) & 3) != 0) return JNI_FALSE;
+    const uint8_t *in = region(env, source, offset, (count - 1) * stride + bytes);
+    uint8_t *out = region(env, target, 0, count * bytes);
+    if (!in || !out) return JNI_FALSE;
+    for (int i = 0; i < count; ++i) {
+        memcpy(out + i * bytes, in + i * stride, (size_t)bytes);
+    }
+    return JNI_TRUE;
+}
