@@ -162,9 +162,23 @@ static inline void cover(uint8_t *rows, uint8_t *columns, uint8_t *tiles, int y,
     rows[y] = 2;
 }
 
-static void clear_rows(uint32_t *pixels, uint8_t *rows, int width, int height) {
+// The previous row bounds cover every pixel written by composeLayer
+// and replayMasks, including appended layers. The first draw and legacy
+// row-only buffers may lack bounds, so retain the full-row fallback.
+static void clear_rows(uint32_t *pixels, uint8_t *rows, const uint8_t *columns, int width, int height) {
     for (int y = 0; y < height; ++y) {
-        if (rows[y]) memset(pixels + y * width, 0, width * sizeof *pixels);
+        if (!rows[y]) continue;
+        int left = 0, right = width;
+        if (columns && rows[y] == 2) {
+            uint32_t span;
+            memcpy(&span, columns + y * sizeof span, sizeof span);
+            const int start = (int)(span >> 16), end = (int)(span & 65535);
+            if (start < end && end <= width) {
+                left = start;
+                right = end;
+            }
+        }
+        memset(pixels + y * width + left, 0, (size_t)(right - left) * sizeof *pixels);
         rows[y] = 0;
     }
 }
@@ -185,7 +199,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
 
     uint8_t *columns = column_storage(env, occupied, rows, height);
     uint8_t *tiles = (*env)->GetDirectBufferCapacity(env, occupied) >= height * 13 ? rows + height * 5 : NULL;
-    if (!append) clear_rows(pixels, rows, width, height);
+    if (!append) clear_rows(pixels, rows, columns, width, height);
     int area = 0;
     uint32_t table[256], color = 255;
     for (const Image *p = (const Image *)(uintptr_t)address; p; p = p->next) {
@@ -281,7 +295,34 @@ static size_t pack_row(uint8_t *dst, size_t room, const uint8_t *src, int width)
     return pos;
 }
 
-static size_t unpack_row(uint8_t *out, int width, const uint8_t *src, size_t remaining) {
+// A repeated coverage byte gives the same premultiplied source for
+// the whole packet. Only the destination contribution varies.
+static void blend_run(uint32_t *out, int n, uint32_t src) {
+    if (!src) return;
+    uint32_t inv = 255 - (src >> 24);
+    if (!inv) {
+        for (int i = 0; i < n; ++i) out[i] = src;
+        return;
+    }
+    int x = 0;
+#if defined(__ARM_NEON)
+    uint8x8_t factor = vdup_n_u8((uint8_t)inv);
+    uint8x8_t source = vreinterpret_u8_u32(vdup_n_u32(src));
+    for (; x <= n - 2; x += 2) {
+        uint8x8_t dst = vld1_u8((const uint8_t *)(out + x));
+        vst1_u8((uint8_t *)(out + x), vadd_u8(source, product(dst, factor)));
+    }
+#endif
+    for (; x < n; ++x) {
+        uint32_t dst = out[x];
+        out[x] = src + (scale(dst, inv) | (scale(dst >> 8, inv) << 8));
+    }
+}
+
+// Blend literal packets directly from the packed buffer. Transparent
+// runs leave the previous layer untouched. Opaque runs overwrite it.
+static size_t blend_row(uint32_t *out, int width, const uint8_t *src, size_t remaining,
+                        const uint32_t *table, uint32_t color) {
     size_t pos = 0;
     int x = 0;
     while (x < width) {
@@ -291,10 +332,10 @@ static size_t unpack_row(uint8_t *out, int width, const uint8_t *src, size_t rem
         if (n > width - x) return 0;
         if (tag & 128) {
             if (pos == remaining) return 0;
-            memset(out + x, src[pos++], (size_t)n);
+            blend_run(out + x, n, table[src[pos++]]);
         } else {
             if (remaining - pos < (size_t)n) return 0;
-            memcpy(out + x, src + pos, (size_t)n);
+            blend(out + x, src + pos, n, table, color);
             pos += n;
         }
         x += n;
@@ -355,7 +396,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
     if (!data || !pixels || !rows || *data != 1) return JNI_FALSE;
     uint8_t *columns = column_storage(env, occupied, rows, height);
     uint8_t *tiles = (*env)->GetDirectBufferCapacity(env, occupied) >= height * 13 ? rows + height * 5 : NULL;
-    clear_rows(pixels, rows, width, height);
+    clear_rows(pixels, rows, columns, width, height);
     uint32_t table[256], color = 255;
     const size_t len = (size_t)size;
     size_t pos = 1;
@@ -371,22 +412,21 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
             if (len - pos < sizeof row) return JNI_FALSE;
             memcpy(&row, data + pos, sizeof row);
             pos += sizeof row;
-            uint8_t decoded[1920];
             int encoded = row.width & RUN_ROW;
             row.width &= ~RUN_ROW;
             if (row.x + row.width > width) return JNI_FALSE;
+            // Account for writes even if a later packet is malformed.
+            cover(rows, columns, tiles, y, row.x, row.width);
             const uint8_t *mask = data + pos;
             if (encoded) {
-                size_t used = unpack_row(decoded, row.width, mask, len - pos);
+                size_t used = blend_row(pixels + y * width + row.x, row.width, mask, len - pos, table, color);
                 if (!used || used >= row.width) return JNI_FALSE;
                 pos += used;
-                mask = decoded;
             } else {
                 if (row.width > len - pos) return JNI_FALSE;
+                if (row.width) blend(pixels + y * width + row.x, mask, row.width, table, color);
                 pos += row.width;
             }
-            if (row.width) blend(pixels + y * width + row.x, mask, row.width, table, color);
-            cover(rows, columns, tiles, y, row.x, row.width);
         }
     }
     return JNI_TRUE;

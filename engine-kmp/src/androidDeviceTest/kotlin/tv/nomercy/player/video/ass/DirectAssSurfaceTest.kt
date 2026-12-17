@@ -240,6 +240,11 @@ class DirectAssSurfaceTest {
         try {
             val script = skeletonAss("DejaVu Serif").substringBefore("Dialogue:") + buildString {
                 appendLine("""Dialogue: 3,0:00:00.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(40,40)\clip(0,0,1920,1080)}Text""")
+                // Repeated intermediate coverage over non-empty pixels.
+                // Cross 128-byte packet boundaries and leave an old region
+                // behind when the narrow mask moves to the opposite edge.
+                appendLine("""Dialogue: 0,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(7,50)\bord0\shad0\1c&HCD7208&\p1}m 0 0 l 531 0 531 24 0 24""")
+                appendLine("""Dialogue: 2,0:00:01.00,0:00:02.20,Skeleton,,0,0,0,,{\an7\move(7,50,1899,50)\bord0\shad0\alpha&H76&\1c&H3793DC&\p1}m 0 0 l 389 0 389 21 0 21""")
                 // A long solid span and a transparent centre cross the
                 // packet boundary, including the final unpadded bitmap row.
                 appendLine("""Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(7,50)\p1}m 0 0 l 560 0 560 16 0 16 m 70 3 l 70 13 490 13 490 3""")
