@@ -17,6 +17,7 @@ interface Sample {
   submitted?: boolean;
   pendingFrom?: number;
   rebased?: boolean;
+  paintedCount?: number;
   schedule?: { submitAt: number; required: boolean };
 }
 
@@ -84,18 +85,22 @@ export class OverlayCounter {
       this.previous.submitted = true;
       return this.previous;
     }
-    // A counter may already include the next picture at submission. A
-    // permanent one-tick offset would block recovery on every later RAF.
-    // Re-anchor only on a due, adjacent submission when both clocks
-    // advanced together. Still require a fresh tick for the next mask.
+    // If a tick painted this sample before its callback, a second tick
+    // by the time the callback arrives belongs to the next sample. Keep
+    // the count used for the paint. Only re-anchor a due submission when
+    // the playback and display clocks advanced together.
     const elapsed = displayTime - last.display.expectedDisplayTime;
     const advanced = at + clockOffsetMs - (last.at + last.clockOffsetMs);
     const age = performance.now() - displayTime;
-    if (wait && observed === last.count && display.presentedFrames === last.display.presentedFrames + 1 &&
-        leadMs <= 20 && leadMs * 2 < next - at && last.leadMs > 0 && Math.abs(leadMs - last.leadMs) <= 1 &&
-        clockOffsetMs >= -leadMs && Math.abs(last.clockOffsetMs) <= last.leadMs &&
-        age >= 0 && age <= leadMs / 2 && advanced > leadMs && Math.abs(elapsed - advanced) <= 3) {
-      this.previous.count = observed;
+    const painted = !correction && last.paintedCount !== undefined && observed === last.paintedCount + 1 &&
+      clockOffsetMs <= leadMs;
+    if ((painted || (wait && observed === last.count)) &&
+        display.presentedFrames === last.display.presentedFrames + 1 &&
+        leadMs > 0 && leadMs <= 20 && leadMs * 2 < next - at && last.leadMs > 0 &&
+        Math.abs(leadMs - last.leadMs) <= 1 && clockOffsetMs >= -leadMs &&
+        Math.abs(last.clockOffsetMs) <= last.leadMs && age >= 0 && age <= leadMs / 2 &&
+        advanced > leadMs && Math.abs(elapsed - advanced) <= 3) {
+      this.previous.count = painted ? observed - 1 : observed;
       this.previous.wait = false;
       this.previous.rebased = true;
       return this.previous;
@@ -183,7 +188,7 @@ export class OverlayCounter {
     });
   }
 
-  follow(sample: Sample, paint: () => void): void {
+  follow(sample: Sample, paint: () => boolean): void {
     const { video, at, next, url, keys, count, dropped } = sample;
     // A media clock that advances in whole pictures can leave the
     // counter on the next number while the old picture is still visible.
@@ -216,7 +221,7 @@ export class OverlayCounter {
         // Anchor the next pair to the actual submission, not its corrected
         // predecessor. A repeated callback cannot reuse this same tick.
         if (sample.submitted) this.observe(video, next, sample.display);
-        paint();
+        if (paint() && !sample.submitted) sample.paintedCount = count + 1;
       }
     };
     this.request = requestAnimationFrame(check);

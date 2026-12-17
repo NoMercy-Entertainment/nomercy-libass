@@ -1534,6 +1534,68 @@ it.each(['old', 'irregular', 'counter', 'drop', 'source', 'missing'])(
   },
 );
 
+it.each(['confirmed', 'unchanged', 'jump', 'drop', 'source', 'key', 'seek', 'rate', 'stalled',
+  'future', 'skipped', 'late', 'drift', 'failed paint', 'eviction'])(
+  'checks the tick that arrived between the painted protected frame and its callback (%s)', async reason => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, quality, clock, tick, forbidden, callbacks } = encryptedPlayback();
+    const report = async (ms: number, count: number, offset = 0) => {
+      const expectedDisplayTime = performance.now() + offset;
+      const display = { presentationTime: expectedDisplayTime - 16, expectedDisplayTime, presentedFrames: count };
+      await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1, display }, video);
+    };
+    vi.advanceTimersByTime(100);
+    quality.totalVideoFrames = 20;
+    video.currentTime = 0.04;
+    await report(40, 1);
+    vi.advanceTimersByTime(40);
+    quality.totalVideoFrames++;
+    video.currentTime = 0.08;
+    await report(80, 2);
+    vi.advanceTimersByTime(27);
+    quality.totalVideoFrames++;
+    video.currentTime = 0.107;
+    paint.mockClear();
+    if (reason === 'failed paint') paint.mockImplementationOnce(() => { throw Error('lost'); });
+    tick();
+    expect(paint).toHaveBeenCalledOnce();
+
+    // The paint at tick 22 already belongs to PTS 120. Its delayed
+    // callback may observe the next tick but must not repaint PTS 120.
+    vi.advanceTimersByTime(16);
+    video.currentTime = 0.123;
+    if (reason !== 'unchanged') quality.totalVideoFrames++;
+    if (reason === 'jump') quality.totalVideoFrames++;
+    if (reason === 'drop') quality.droppedVideoFrames++;
+    await report(120, reason === 'skipped' ? 4 : 3,
+      reason === 'future' ? 3 : reason === 'late' ? -10 : reason === 'drift' ? -5 : 0);
+    if (reason !== 'failed paint') expect(paint).toHaveBeenCalledOnce();
+    paint.mockClear();
+    vi.advanceTimersByTime(16);
+    video.currentTime = 0.139;
+    tick();
+    expect(paint).not.toHaveBeenCalled();
+    if (reason === 'source') Object.assign(video, { currentSrc: 'blob:other' });
+    if (reason === 'key') video.mediaKeys = {} as MediaKeys;
+    if (reason === 'seek') presenter.seek();
+    if (reason === 'rate') video.playbackRate = 2;
+    if (reason === 'eviction') clock.remove(0.15, 0.17);
+    vi.advanceTimersByTime(16);
+    if (reason !== 'stalled') video.currentTime = 0.155;
+    tick();
+    expect(paint).toHaveBeenCalledTimes(reason === 'confirmed' ? 1 : 0);
+    if (reason === 'confirmed') {
+      vi.advanceTimersByTime(8);
+      video.currentTime = 0.163;
+      await report(160, 4);
+      expect(paint).toHaveBeenCalledOnce();
+    }
+    presenter.reset();
+    expect(callbacks.size).toBe(0);
+    expect(forbidden).not.toHaveBeenCalled();
+  },
+);
+
 it('waits for the scheduled refresh window after the protected count advances early', async () => {
   const { video, presenter, paint, quality, tick, show, callbacks, forbidden } = encryptedPlayback();
   await show(40, 1, 7);

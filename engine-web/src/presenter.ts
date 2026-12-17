@@ -858,13 +858,14 @@ export class FramePresenter {
           Math.round(signal.next) === Math.round(this.prepared.at)) {
         this.counter.follow(signal, () => {
           if (serial !== this.serial || this.prepared?.frame !== frame || !this.current(frame) ||
-              (repeated && !this.sameSeek(repeated, video, discontinuity))) return;
+              (repeated && !this.sameSeek(repeated, video, discontinuity))) return false;
           // If painting fails, leave the frame queued for its normal callback.
           const pending = this.prepared;
           try {
             this.commit(frame, signal.next);
             pending.painted = true;
-          } catch { /* Retry through the normal rendering path. */ }
+            return true;
+          } catch { return false; }
         });
       }
     }
