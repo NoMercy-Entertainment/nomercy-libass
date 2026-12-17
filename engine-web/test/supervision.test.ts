@@ -332,6 +332,27 @@ it('uses the callback for untimed SDR NV12 pictures without using the batch deco
   await engine.close();
 });
 
+it('does not renew the seek timeout when an old WebKit notification arrives', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const video = { ...source, currentTime: 11.47 };
+  decoded('bt709', 0, 'NV12');
+  await presenter.present({ ...time, mediaTimeMs: 11469.792 }, video);
+  expect(presenter.seek()).toBe(true);
+  video.currentTime = 45.025;
+  await vi.advanceTimersByTimeAsync(200);
+  const old = decoded('bt709', 0, 'NV12');
+  const display = { presentationTime: -31224, expectedDisplayTime: -31224, presentedFrames: 50 };
+  await presenter.present({ ...time, mediaTimeMs: 11469.792, discontinuity: 2, display }, video);
+  expect(old.close).toHaveBeenCalledOnce();
+  expect(paint).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(paint.mock.calls[1]?.[0].kind).toBe('empty');
+  expect(paint.mock.calls[1]?.[1]).toBeUndefined();
+  presenter.reset();
+  await engine.close();
+});
+
 it('keeps an untimed NV12 seek pair through a delayed callback but still exposes a stalled source', async () => {
   const { engine, paint, presenter } = await presentation();
   const video = { ...source, currentTime: 8.026 };

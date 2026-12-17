@@ -22,24 +22,33 @@ def cadence(stats):
     """Report browser counters independently of screenshot alignment."""
     frames = stats["measurements"]
     drops = stats.get("droppedByBrowser")
+
+    def number(value):
+        return isinstance(value, (int, float)) and isfinite(value)
+
     if any(not isinstance(frame.get("presented"), int) or
            not isinstance(frame.get("discontinuity"), int) or
-           not isinstance(frame.get("presentationTime"), (int, float)) or
-           not isfinite(frame["presentationTime"]) for frame in frames):
+           not all(number(frame.get(key)) for key in ("presentationTime", "mediaTimeMs", "clockMs"))
+           for frame in frames):
         return dict(status="INCOMPLETE", browserDrops=drops, callbacks=len(frames),
-                    missedCallbacks=None, gapsOver60ms=None, maxIntervalMs=None)
+                    missedCallbacks=None, clockOutliers=None, gapsOver60ms=None, maxIntervalMs=None)
     frames = sorted(frames, key=lambda frame: frame["presented"])
     adjacent = [(a, b) for a, b in zip(frames, frames[1:]) if a["discontinuity"] == b["discontinuity"]]
-    intervals = [b["presentationTime"] - a["presentationTime"] for a, b in adjacent]
+    # WebKit can deliver the previous segment's notification after seeked.
+    # Its presentation time may even be negative. Keep the error and raw
+    # callback counts, but do not report the seek distance as a freeze.
+    outliers = {f["presented"] for f in frames if abs(f["mediaTimeMs"] - f["clockMs"]) >= 250}
+    intervals = [b["presentationTime"] - a["presentationTime"] for a, b in adjacent
+                 if a["presented"] not in outliers and b["presented"] not in outliers]
     missed = sum(max(0, b["presented"] - a["presented"] - 1) for a, b in adjacent)
     gaps = sum(ms > 60 for ms in intervals)
     valid = (frames and len(frames) == stats["received"] and intervals and
              all(b["presented"] > a["presented"] for a, b in zip(frames, frames[1:])) and
-             all(ms >= 0 for ms in intervals) and drops is not None and drops >= 0)
-    status = "FAIL" if missed or gaps or stats["skipped"] or (drops or 0) > 0 else (
+             all(ms >= 0 for ms in intervals) and number(drops) and drops >= 0)
+    status = "FAIL" if outliers or missed or gaps or stats["skipped"] or (number(drops) and drops > 0) else (
         "OBSERVED" if valid else "INCOMPLETE")
     return dict(status=status, browserDrops=drops, callbacks=len(frames), missedCallbacks=missed,
-                gapsOver60ms=gaps, maxIntervalMs=max(intervals, default=None))
+                clockOutliers=len(outliers), gapsOver60ms=gaps, maxIntervalMs=max(intervals, default=None))
 
 
 def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="webgl2", expected=0,

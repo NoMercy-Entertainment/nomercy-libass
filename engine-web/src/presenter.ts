@@ -278,9 +278,18 @@ export class FramePresenter {
   // Native video and a transparent canvas can be latched independently even
   // inside the same rVFC. Pin the decoded frame before awaiting the worker.
   private async composite(
-    time: PresentationTime, video: VideoFrame, source: HTMLVideoElement,
+    time: VideoTime, video: VideoFrame, source: HTMLVideoElement,
     count: number | undefined, indexedTime: number | undefined, lateSubmission?: number,
   ): Promise<RenderedFrame> {
+    // AVFoundation can deliver a pre-seek callback after seeked, even
+    // with a positive presentationTime. An untimed packet cannot prove
+    // which picture it carries. Keep the existing pair and seek timeout
+    // until the first callback near the new playback position.
+    if (this.paired?.seeking && this.paired.source === source && time.display && time.rate > 0 &&
+        untimedNv12(video) && Math.abs(time.mediaTimeMs - source.currentTime * 1000) >= 250 * Math.max(1, time.rate)) {
+      video.close();
+      return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+    }
     const serial = ++this.serial;
     this.pending?.close();
     this.pending = video;

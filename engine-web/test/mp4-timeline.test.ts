@@ -568,6 +568,35 @@ it('does not use a queued notification to cap a newer RGB capture after a slow r
   presenter.reset();
 });
 
+it.each([
+  [11469.792, 45.025, -31224, 45045],
+  [20478.792, 45.001, 4761, 45003.292],
+  [45045, 11.471, 3300, 11469.792],
+])('rejects a stale untimed NV12 notification at %d ms after seeking to %d s', async (old, clock, submitted, next) => {
+  const { renderer, presenter, video, closed, paint } = countedVideo(old / 1000);
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
+  vi.stubGlobal('VideoFrame', class {
+    format = 'NV12';
+    timestamp = 0;
+    colorSpace = { transfer: 'bt709' };
+    close = closed;
+  });
+  await presenter.present({ mediaTimeMs: old, rate: 1, discontinuity: 0 }, video);
+  expect(presenter.seek()).toBe(true);
+  video.currentTime = clock;
+  const display = { presentationTime: submitted, expectedDisplayTime: submitted, presentedFrames: 50 };
+  const time = { mediaTimeMs: old, rate: 1, discontinuity: 1, display };
+  const stale = await presenter.present(time, video);
+  expect(stale.kind).toBe('unchanged');
+  expect(paint).toHaveBeenCalledOnce();
+  expect(closed).toHaveBeenCalledTimes(2);
+  await presenter.present({ ...time, mediaTimeMs: next, display: { ...display, presentedFrames: 51 } }, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([old, next]);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(closed).toHaveBeenCalledTimes(3);
+  presenter.reset();
+});
+
 it('maps a clipped WebKit NV12 callback to the visible sample when the clock is already ahead', async () => {
   const { renderer, presenter, video } = countedVideo(0.04);
   vi.stubGlobal('VideoFrame', class {
@@ -583,6 +612,10 @@ it('maps a clipped WebKit NV12 callback to the visible sample when the clock is 
   await presenter.present(time, video);
   await presenter.present({ ...time, mediaTimeMs: 140 }, video);
   expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80, 140]);
+  presenter.seek();
+  video.currentTime = 0.055;
+  await presenter.present({ mediaTimeMs: 55, rate: 0, discontinuity: 2 }, video);
+  expect(renderer.render.mock.calls.at(-1)?.[0].mediaTimeMs).toBe(40);
   presenter.reset();
 });
 

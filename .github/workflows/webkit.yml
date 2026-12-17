@@ -67,12 +67,12 @@ jobs:
           file = pathlib.Path("build/webkit/timing.json")
           if file.is_file():
               result = json.loads(file.read_text())
-              print("| Case | Timing | Browser drops | Missed callbacks | Intervals over 60 ms |")
-              print("| --- | --- | ---: | ---: | ---: |")
+              print("| Case | Timing | Browser drops | Missed callbacks | Clock outliers | Intervals over 60 ms |")
+              print("| --- | --- | ---: | ---: | ---: | ---: |")
               for row in result["runs"] + result.get("controls", []):
                   data = row["cadence"]
                   print(f"| {row['case']} | {data['status']} | {data['browserDrops']} | "
-                        f"{data['missedCallbacks']} | {data['gapsOver60ms']} |")
+                        f"{data['missedCallbacks']} | {data['clockOutliers']} | {data['gapsOver60ms']} |")
           PY
       - name: Remove temporary screenshots after decoding
         if: always()

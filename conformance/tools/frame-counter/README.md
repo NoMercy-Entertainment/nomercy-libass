@@ -17,8 +17,10 @@ do not count as visual matches or contribute to `passed`.
 
 At 1x on the 23.976 fps counter, `cadence` flags browser-reported drops,
 skipped work, missing callbacks and intervals over 60 ms within a continuous
-segment. A seek boundary starts a new interval. `OBSERVED` means these
-counters show no such problem. It cannot certify every displayed frame.
+segment. A seek boundary starts a new interval. A timestamp at least
+250 ms from the video clock is a separate failure. Its adjacent intervals
+cannot measure playback speed. Missing callback counts are still recorded.
+`OBSERVED` means these counters show no such problem. It cannot certify every displayed frame.
 Incomplete timestamps or insufficient observations are reported separately.
 
 ## Check the playback timeline

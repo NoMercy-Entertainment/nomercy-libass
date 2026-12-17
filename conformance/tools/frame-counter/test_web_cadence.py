@@ -8,7 +8,7 @@ cadence = runpy.run_path(str(Path(__file__).with_name("check-web.py")))["cadence
 
 def trace(*frames, drops=0, skipped=0, received=None):
     return cadence(dict(measurements=[
-        dict(presented=i, presentationTime=t, discontinuity=d) for i, t, d in frames
+        dict(presented=i, presentationTime=t, discontinuity=d, mediaTimeMs=i * 42, clockMs=i * 42) for i, t, d in frames
     ], received=len(frames) if received is None else received, skipped=skipped, droppedByBrowser=drops))
 
 
@@ -34,6 +34,21 @@ class WebCadenceTest(unittest.TestCase):
     def test_dropped_or_skipped_work(self):
         for drops, skipped in ((1, 0), (0, 1)):
             self.assertEqual(trace((1, 0, 0), (2, 42, 0), drops=drops, skipped=skipped)["status"], "FAIL")
+
+    def test_stale_seek_callback_fails_without_adding_33_seconds_of_playback(self):
+        frames = [
+            dict(presented=50, presentationTime=-31224, discontinuity=5, mediaTimeMs=11469.792, clockMs=45025),
+            dict(presented=52, presentationTime=2358, discontinuity=5, mediaTimeMs=45045, clockMs=45056),
+            dict(presented=53, presentationTime=2400, discontinuity=5, mediaTimeMs=45086.7, clockMs=45118),
+        ]
+        for count in (50, 51):
+            frames[0]["presented"] = count
+            result = cadence(dict(measurements=frames, received=3, droppedByBrowser=0, skipped=0))
+            self.assertEqual(result["status"], "FAIL")
+            self.assertEqual(result["clockOutliers"], 1)
+            self.assertEqual(result["missedCallbacks"], 51 - count)
+            self.assertEqual(result["maxIntervalMs"], 42)
+            self.assertEqual(result["gapsOver60ms"], 0)
 
     def test_incomplete_measurements(self):
         normal = ((1, 0, 0), (2, 42, 0))
