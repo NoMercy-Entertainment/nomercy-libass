@@ -10,6 +10,7 @@ public class AssInputTimes {
     private val samples = LongArray(96)
     private var length = 0
     private var cursor = 0
+    private var pausedOriginUs = -1L
 
     @Synchronized
     public fun offer(presentationTimeUs: Long) {
@@ -23,6 +24,41 @@ public class AssInputTimes {
     public fun reset() {
         cursor = 0
         length = 0
+        pausedOriginUs = -1L
+    }
+
+    /**
+     * A paused frame and the decoded successor already prepared by Media3
+     * establish a local phase even when compressed samples arrive out of order.
+     * Do not publish estimates into the input ring.
+     */
+    @Synchronized
+    public fun confirmPaused(displayedUs: Long, preparedUs: Long): Boolean {
+        val paired = displayedUs >= 0L && preparedUs > displayedUs &&
+            preparedUs - displayedUs in 40_708L..42_708L
+        pausedOriginUs = if (paired) preparedUs else -1L
+        return paired
+    }
+
+    // Only the paused 24000/1001 worker may speculate through a short
+    // reorder hole. Every submitted future timestamp must agree with the
+    // decoded pair. A prediction is still only readable by its exact PTS.
+    @Synchronized
+    internal fun canPrime(originUs: Long, last: Long): Boolean {
+        val anchor = originUs / 1000L
+        if (atTail(anchor, last, paused = true)) return true
+        if (originUs != pausedOriginUs || last < anchor) return false
+        var nearest = Long.MAX_VALUE
+        for (i in 0 until length) {
+            val value = samples[i]
+            if (value <= last) continue
+            if (value - anchor > 4004L) return false
+            val phase = (value - anchor) * 24_000L - originUs % 1000L * 24L
+            val distance = (phase + 500_500L) / 1_001_000L
+            if (distance == 0L || phase - distance * 1_001_000L !in -24_024L..24_024L) return false
+            nearest = minOf(nearest, value)
+        }
+        return nearest == Long.MAX_VALUE || nearest - last in 40L..168L
     }
 
     // A worker may look past the last compressed sample on an established

@@ -189,9 +189,9 @@ internal class MaskReadAhead(
         val submitted = inputs?.next(last)
         val next = submitted ?: run {
             val prediction = if (originUs >= 0L) {
-                if (inputs?.atTail(current, last, paused = true) != true) return null
+                if (inputs?.canPrime(originUs, last) != true) return null
                 // Keep sub-millisecond phase. Avoid multiplying a full
-                // timestamp, and never step over a known input gap.
+                // timestamp. Only decoded pairs may bridge reordered input.
                 val delta = originUs % 1000L * 24L + (ready.size + 1) * 1_001_000L
                 current + (delta + 12L) / 24_000L
             } else {

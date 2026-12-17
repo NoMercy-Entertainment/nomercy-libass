@@ -93,6 +93,56 @@ class MaskReadAheadTest {
     }
 
     @Test
+    fun decodedPairCanPrimeAcrossReorderedCompressedSamples() {
+        val origin = 50091708L
+        val inputs = AssInputTimes()
+        val q = MaskReadAhead(1024, inputs)
+        inputs.offer(origin)
+        inputs.offer(origin + 125125L)
+        assertTrue(inputs.confirmPaused(origin - 41708L, origin))
+        assertFalse(consume(q, origin / 1000L))
+        assertNotNull(q.prime(origin, ::store)).invoke()
+        assertNull(inputs.next(origin / 1000L))
+        for (i in 1..48) {
+            val ms = (origin + (i * 1001000L + 12L) / 24L) / 1000L
+            assertTrue(consume(q, ms))
+        }
+    }
+
+    @Test
+    fun pausedPairCannotOverrideADifferentTimestampOrSurviveReset() {
+        val origin = 50091708L
+        val inputs = AssInputTimes()
+        val q = MaskReadAhead(1024, inputs)
+        assertTrue(inputs.confirmPaused(origin - 41708L, origin))
+        assertFalse(consume(q, origin / 1000L))
+        assertNotNull(q.prime(origin, ::store)).invoke()
+        assertFalse(consume(q, 50134L))
+        assertTrue(consume(q, 50175L))
+        inputs.reset()
+        assertFalse(inputs.canPrime(origin, 50091L))
+    }
+
+    @Test
+    fun pausedPairRejectsDifferentCadenceLargeGapsAndStaleAnchors() {
+        val us = 50091708L
+        for (gap in listOf(100000L, 208542L, 5005000L)) {
+            val inputs = AssInputTimes()
+            inputs.offer(us)
+            inputs.offer(us + gap)
+            assertTrue(inputs.confirmPaused(us - 41708L, us))
+            assertFalse(inputs.canPrime(us, us / 1000L))
+        }
+        val inputs = AssInputTimes()
+        assertFalse(inputs.confirmPaused(us - 40000L, us))
+        assertFalse(inputs.canPrime(us, us / 1000L))
+        assertTrue(inputs.confirmPaused(us - 41708L, us))
+        assertFalse(inputs.canPrime(us + 1L, us / 1000L))
+        assertFalse(inputs.confirmPaused(us, us))
+        assertFalse(inputs.canPrime(us, us / 1000L))
+    }
+
+    @Test
     fun pauseCannotCrossAKnownGapOrAnAbsentOrigin() {
         for (anchor in listOf(true, false)) {
             val inputs = AssInputTimes()
