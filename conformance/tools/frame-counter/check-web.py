@@ -1,6 +1,7 @@
 """Run the web timing regression against the generated clip. Keep every capture, including repeated frames."""
 import argparse
 import json
+from math import isfinite
 from pathlib import Path
 import subprocess
 import sys
@@ -10,13 +11,39 @@ from common import FPS_NUM, FPS_DEN, LEFT_X, RIGHT_X, SQ, STRIP_W, STRIP_Y
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[2]
 START, SECONDS = 5, 6
+JUMPS = (8, 25, 11, 45, 19, 7, 30, 20, 45, 12)
 
 
 def strip(x):
     return f"{x},{STRIP_Y},{STRIP_W},{SQ}"
 
 
-def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="webgl2", expected=0, start=START, overlap=False, targets=()):
+def cadence(stats):
+    """Report browser counters independently of screenshot alignment."""
+    frames = stats["measurements"]
+    drops = stats.get("droppedByBrowser")
+    if any(not isinstance(frame.get("presented"), int) or
+           not isinstance(frame.get("discontinuity"), int) or
+           not isinstance(frame.get("presentationTime"), (int, float)) or
+           not isfinite(frame["presentationTime"]) for frame in frames):
+        return dict(status="INCOMPLETE", browserDrops=drops, callbacks=len(frames),
+                    missedCallbacks=None, gapsOver60ms=None, maxIntervalMs=None)
+    frames = sorted(frames, key=lambda frame: frame["presented"])
+    adjacent = [(a, b) for a, b in zip(frames, frames[1:]) if a["discontinuity"] == b["discontinuity"]]
+    intervals = [b["presentationTime"] - a["presentationTime"] for a, b in adjacent]
+    missed = sum(max(0, b["presented"] - a["presented"] - 1) for a, b in adjacent)
+    gaps = sum(ms > 60 for ms in intervals)
+    valid = (frames and len(frames) == stats["received"] and intervals and
+             all(b["presented"] > a["presented"] for a, b in zip(frames, frames[1:])) and
+             all(ms >= 0 for ms in intervals) and drops is not None and drops >= 0)
+    status = "FAIL" if missed or gaps or stats["skipped"] or (drops or 0) > 0 else (
+        "OBSERVED" if valid else "INCOMPLETE")
+    return dict(status=status, browserDrops=drops, callbacks=len(frames), missedCallbacks=missed,
+                gapsOver60ms=gaps, maxIntervalMs=max(intervals, default=None))
+
+
+def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="webgl2", expected=0,
+            start=START, overlap=False, targets=(), control=None):
     dest = output / label
     dest.mkdir()
     capture = subprocess.run([
@@ -26,10 +53,18 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
         "--browser", browser, "--out", dest, "--from", str(start), "--seconds", str(SECONDS),
         "--rate", str(rate), "--canvas", canvas, "--overlap", "once" if overlap else "none",
         *(["--seeks", ",".join(map(str, targets))] if targets else []),
+        *(["--trace-only", control] if control else []),
     ])
     if not (dest / "timing.json").exists():
         capture.check_returncode()
     stats = json.loads((dest / "timing.json").read_text())
+    if control:
+        capture.check_returncode()
+        if (stats["control"] != control or stats["captured"] or stats["targets"] != list(targets)
+                or (control == "native" and (stats["paired"] or stats["canvas"] is not None))
+                or (control == "stage" and (not stats["paired"] or stats["canvas"] != canvas))):
+            raise ValueError(f"Unexpected playback path for {label}")
+        return dict(case=label, control=control, cadence=cadence(stats))
     pairs = dest / "pairs.txt"
     subprocess.run([
         sys.executable, TOOLS / "read-offsets.py", dest / "shots/s%05d.png",
@@ -76,7 +111,8 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
                 expectedOffset=expected, captures=stats["captured"], matching=matched, distinctVideoFrames=len(video),
                 renders=len(measurements), callbacks=stats["received"], queuedCallbacks=stats["queued"],
                 busyCallbacks=stats["skipped"], browserDrops=stats["droppedByBrowser"],
-                paired=stats["paired"], passed=passed)
+                paired=stats["paired"], passed=passed,
+                **({"cadence": cadence(stats)} if browser == "webkit" else {}))
 
 
 def main():
@@ -86,8 +122,12 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--quick", action="store_true", help="Single normal playback run")
     mode.add_argument("--speed", action="store_true", help="Fast playback and forced worker overlap")
+    parser.add_argument("--controls", action="store_true",
+                        help="Also compare WebKit playback with and without the presenter, without screenshots")
     parser.add_argument("--browser", choices=("chrome", "firefox", "webkit"), default="chrome")
     args = parser.parse_args()
+    if args.controls and (args.browser != "webkit" or args.quick):
+        parser.error("--controls requires the complete WebKit run")
     if args.browser == "webkit" and args.speed:
         parser.error("WebKit supports playback and seeks only")
     args.out.mkdir(parents=True)
@@ -108,8 +148,7 @@ def main():
                   ("early", 1, "planted-early1", "webgl2", 1)]
     runs = [measure(args.fixtures, args.out, args.browser, *case) for case in cases]
     if args.browser == "webkit" and not args.quick:
-        runs.append(measure(args.fixtures, args.out, args.browser, "seeks",
-                            targets=(8, 25, 11, 45, 19, 7, 30, 20, 45, 12)))
+        runs.append(measure(args.fixtures, args.out, args.browser, "seeks", targets=JUMPS))
     normal = [r for r in runs if r["case"].startswith("normal-")]
     method = "Chrome via CDP" if args.browser == "chrome" else args.browser + " page screenshots"
     report = dict(source="Generated 1280x720 frame-counter, headless " + method,
@@ -120,6 +159,17 @@ def main():
                   normalAligned=sum(r["matching"] for r in normal), runs=runs)
     if args.browser == "webkit":
         report.update(criterion="Every screenshot aligned and every requested target reached and visible")
+    if args.controls:
+        # Keep the original screenshot verdict. Never count an observation
+        # without screenshots as a visible match or a successful seek.
+        report["controls"] = []
+        for number, control in enumerate(("native", "stage", "stage", "native"), 1):
+            for name, targets in (("normal", ()), ("seeks", JUMPS)):
+                label = f"trace-{number}-{control}-{name}"
+                report["controls"].append(measure(args.fixtures, args.out, args.browser, label,
+                                                   targets=targets, control=control))
+        for run in runs + report["controls"]:
+            print(run["case"], run["cadence"], flush=True)
     if args.speed:
         report.pop("normalCaptures")
         report.pop("normalAligned")

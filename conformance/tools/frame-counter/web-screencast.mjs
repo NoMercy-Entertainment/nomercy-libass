@@ -1,6 +1,7 @@
 // Modes: direct, lead (immediate draw), overlay (separate layers), stage (production presenter).
 // --viewport 1920x1080 sets the actual video and canvas size (default 1280x720).
 // --render-delay-ms 80 imposes a minimum render time for a separate stress run.
+// --trace-only native|stage records clear-video callbacks without taking screenshots.
 // Add --seeks 8,2,11,4,9,7,3,10,5,12 to seek every 500 ms during the recording.
 // Chrome captures every CDP update. Firefox and WebKit can only sample page screenshots.
 // node web-screencast.mjs --kit <kit dist dir> --clip <mp4> --ass <ass> --font <ttf> --out <dir> [--from 5] [--seconds 6] [--rate 1] [--canvas 2d] [--mode stage] [--browser firefox|webkit]
@@ -34,6 +35,10 @@ const mse = args.mse ?? 'off';
 if (!['off', 'clear', 'clearkey'].includes(mse)) throw Error('Use --mse clear or --mse clearkey');
 const encryptedSamplesPerFragment = mse === 'clearkey' ? inspectCounter(fs.readFileSync(args.clip)) : [];
 const mode = args.mode ?? 'stage';
+const control = args['trace-only'];
+if (Object.hasOwn(args, 'trace-only') && (!['native', 'stage'].includes(control) ||
+    mode !== 'stage' || mse !== 'off' || renderDelayMs || args.overlap === 'once'))
+  throw Error('Use --trace-only native or --trace-only stage with clear, unstressed playback');
 const rate = Number(args.rate ?? 1);
 if (!(rate > 0 && rate <= 16) || !Number.isFinite(from) || !(seconds > 0)) throw Error('Invalid capture range');
 if (!['direct', 'lead', 'overlay', 'stage'].includes(mode)) throw Error('Unknown timing mode');
@@ -52,14 +57,15 @@ if (fixture && typeof VideoFrame === 'function') window.VideoFrame = new Proxy(V
     return Reflect.construct(target, args);
   },
 });
-const engine = await createLibassEngine();
-const overlay = new MaskCompositor(document.getElementById('stage'), ${args.canvas !== '2d'});
+const native = ${control === 'native'};
+const engine = native ? null : await createLibassEngine();
+const overlay = native ? null : new MaskCompositor(document.getElementById('stage'), ${args.canvas !== '2d'});
 const size = { width: ${width}, height: ${height} };
 const surface = { videoRect: { x: 0, y: 0, ...size }, screen: size, density: 1,
   sourceVideo: { ...size, pixelAspect: 1 } };
-engine.setSurface(surface);
-overlay.setSurface(surface);
-const canvas = document.querySelector('canvas').getContext('webgl2') ? 'webgl2' : '2d';
+engine?.setSurface(surface);
+overlay?.setSurface(surface);
+const canvas = native ? null : document.querySelector('canvas').getContext('webgl2') ? 'webgl2' : '2d';
 if (${renderDelayMs} > 0) {
   const request = engine.render.bind(engine);
   engine.render = async time => {
@@ -99,7 +105,7 @@ const packetTimes = [];
 let initialPacket;
 let paintError;
 const seeks = [];
-const presenter = new FramePresenter(engine, (frame, packet) => {
+const presenter = native ? null : new FramePresenter(engine, (frame, packet) => {
   try {
     overlay.paint(frame, packet);
   } catch (error) {
@@ -113,12 +119,12 @@ const presenter = new FramePresenter(engine, (frame, packet) => {
       timestampUs: packet.timestamp, clockSeconds: video.currentTime };
   }
 });
-const source = mode === 'stage' ? video : undefined;
+const source = !native && mode === 'stage' ? video : undefined;
 video.addEventListener('seeking', () => {
   discontinuity++;
   previous = undefined;
   steps.length = 0;
-  if (!presenter.seek()) overlay.clear();
+  if (presenter && !presenter.seek()) overlay.clear();
   if (playing) seeks.push({ target: video.currentTime, started: performance.now() });
 });
 video.addEventListener('seeked', () => {
@@ -158,17 +164,19 @@ async function render(now, metadata) {
   const mediaTimeMs = metadata.mediaTime * 1000;
   const time = { mediaTimeMs, rate: video.playbackRate, discontinuity };
   const clockMs = video.currentTime * 1000;
-  const totalFrames = video.getVideoPlaybackQuality?.().totalVideoFrames;
+  const quality = video.getVideoPlaybackQuality?.();
+  const totalFrames = quality?.totalVideoFrames;
+  const droppedFrames = quality?.droppedVideoFrames;
   const manual = mode === 'direct' || mode === 'lead';
-  const frame = manual ? await engine.render({ ...time, mediaTimeMs: targetTime(mediaTimeMs) })
+  const frame = native ? { kind: 'native' } : manual ? await engine.render({ ...time, mediaTimeMs: targetTime(mediaTimeMs) })
     : await presenter.present({ ...time, display: metadata }, source);
   if (manual && time.discontinuity === discontinuity) overlay.paint(frame);
-  measurements.push({ mediaTimeMs, clockMs, totalFrames, discontinuity: time.discontinuity, presented: metadata.presentedFrames,
+  measurements.push({ mediaTimeMs, clockMs, totalFrames, droppedFrames, discontinuity: time.discontinuity, presented: metadata.presentedFrames,
     presentationTime: metadata.presentationTime, expectedDisplayTime: metadata.expectedDisplayTime,
     renderMs: performance.now() - now, kind: frame.kind });
 }
 window.start = async () => {
-  await engine.loadTrack({ id: 'counter', source: { kind: 'url', url: '/counter.ass' },
+  if (!native) await engine.loadTrack({ id: 'counter', source: { kind: 'url', url: '/counter.ass' },
     fonts: { urls: ['/font.ttf'] } });
   if (!video.readyState) await new Promise(r => video.addEventListener('loadedmetadata', r, { once: true }));
   const presented = new Promise((resolve, reject) => {
@@ -197,7 +205,7 @@ window.start = async () => {
       initialPacket = { error: String(error) };
     }
   }
-  await presenter.present({ mediaTimeMs: first, rate: 0, discontinuity }, source);
+  await presenter?.present({ mediaTimeMs: first, rate: 0, discontinuity }, source);
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 };
 let firstQuality;
@@ -217,11 +225,11 @@ window.stopCapture = async () => {
   video.cancelVideoFrameCallback(callback);
   release?.();
   await Promise.all(rendering);
-  const { queued, replaced } = presenter.queueStats();
+  const { queued, replaced } = presenter?.queueStats() ?? { queued: 0, replaced: 0 };
   skipped += replaced;
-  presenter.reset();
-  await engine.close();
-  overlay.dispose();
+  presenter?.reset();
+  await engine?.close();
+  overlay?.dispose();
   const finalQuality = video.getVideoPlaybackQuality?.();
   const droppedByBrowser = firstQuality && finalQuality
     ? finalQuality.droppedVideoFrames - firstQuality.droppedVideoFrames : null;
@@ -269,13 +277,12 @@ try {
   const tab = await browser.newPage({ viewport: { width, height } });
   const errors = [];
   tab.on('pageerror', err => errors.push(err.message));
-  const capture = await createCapture(tab, shots, errors, sampling);
+  const capture = control ? undefined : await createCapture(tab, shots, errors, sampling);
   await tab.goto('http://127.0.0.1:' + server.address().port + '/page.html');
   await tab.waitForFunction(() => window.ready === true);
   if (!(await tab.evaluate(() => typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function')))
     throw Error(browserName + ' does not expose a video frame callback in this build');
   await tab.evaluate(() => window.start());
-  const { sample } = capture;
   const end = targets.length ? targets.at(-1) + 0.25 * rate : from + seconds * rate;
   const reachedEnd = target => {
     const video = document.querySelector('video');
@@ -283,31 +290,33 @@ try {
   };
   // Keep the frame at the seek target even if playback advances before a
   // sampling browser can finish taking its first playback screenshot.
-  if (sampling) await sample();
-  await capture.start();
+  if (sampling && capture) await capture.sample();
+  await capture?.start();
   await tab.evaluate(() => window.playClip());
-  if (sampling) {
+  if (sampling && capture) {
     const until = Date.now() + seconds * 1000;
     // play() can resolve before the media clock advances. Retain every
     // screenshot for the full wall interval and cover the media interval too.
     do {
-      await sample();
+      await capture.sample();
       if (Date.now() > until + 5000) throw Error('Playback stalled before end of sample');
     } while (Date.now() < until || !await tab.evaluate(reachedEnd, end));
     // Include the last displayed pair as well as the initial seek.
     await tab.evaluate(() => document.querySelector('video').pause());
-    await sample();
+    await capture.sample();
   } else {
     await tab.waitForTimeout(seconds * 1000);
     await tab.waitForFunction(reachedEnd, end, { timeout: 5000 });
-    await capture.stop();
+    await capture?.stop();
   }
   const result = await tab.evaluate(() => window.stopCapture());
-  const { captured, receiptSeconds } = await capture.finish();
-  if (errors.length || !captured || !result.measurements.some(frame => frame.kind === 'frame'))
+  const { captured, receiptSeconds } = capture ? await capture.finish() : { captured: 0, receiptSeconds: [] };
+  const expected = control === 'native' ? 'native' : 'frame';
+  if (errors.length || (!control && !captured) || result.paintError ||
+      !result.measurements.some(frame => frame.kind === expected))
     throw Error('Capture failed ' + errors.join(', '));
   fs.writeFileSync(path.join(args.out, 'timing.json'), JSON.stringify({
-    captured, mse, encryptedSamplesPerFragment, receiptSeconds, browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
+    control, captured, mse, encryptedSamplesPerFragment, receiptSeconds, browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
   }, null, 2));
   if (mse === 'clearkey' && (!result.usable || result.reads || result.paired))
     throw Error('Clear Key session unusable or protected video read attempted');

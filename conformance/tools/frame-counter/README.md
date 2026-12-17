@@ -6,6 +6,21 @@ private. Use a new directory for each run. Python 3, FFmpeg and ffprobe are
 required for the reference video. Install numpy and fonttools in your Python
 environment.
 
+## Separate WebKit frame delivery from visible alignment
+
+Run `python3 check-web.py <new-output> --browser webkit --controls` on the Mac
+with the generated counter, built engine and Playwright WebKit. The two
+screenshot tests still require every sampled pair to match. Eight further
+runs alternate video only, presenter, presenter and video only. Each uses
+normal playback and the same ten seeks without screenshots. Their traces
+do not count as visual matches or contribute to `passed`.
+
+At 1x on the 23.976 fps counter, `cadence` flags browser-reported drops,
+skipped work, missing callbacks and intervals over 60 ms within a continuous
+segment. A seek boundary starts a new interval. `OBSERVED` means these
+counters show no such problem. It cannot certify every displayed frame.
+Incomplete timestamps or insufficient observations are reported separately.
+
 ## Check the playback timeline
 
 The counter starts at video time zero. With the same frame numbers and a
