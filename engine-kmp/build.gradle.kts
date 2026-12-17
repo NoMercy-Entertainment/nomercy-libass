@@ -163,5 +163,6 @@ fun registerProbe(name: String, entry: String, prefix: String, names: List<Strin
     }
 }
 
+registerProbe("assFontOrderProbe", "AssFontOrderProbe", "fontOrder", listOf("track", "fonts"))
 registerProbe("assGeometryProbe", "AssGeometryProbe", "probe", listOf("libass", "track", "fonts", "out", "time", "width", "height"))
 registerProbe("assBenchmark", "AssRenderBenchmark", "bench", listOf("libass", "assets", "only", "bands"))

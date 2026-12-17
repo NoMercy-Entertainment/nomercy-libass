@@ -36,6 +36,22 @@ That mode reads locally built archives under `native/build/dist`. Only use artif
 Run `bash native/scripts/check-emsdk-pin.sh` before rebuilding Wasm.
 The build matrix and the individual commands are in [release.yml](.github/workflows/release.yml).
 
+### Verify the issue #11 episode fonts locally
+
+The optional desktop probe uses the full ASS and the 53 original font files.
+It needs the JVM native runtime from the local build. Use absolute paths.
+
+```sh
+./gradlew :engine-kmp:assFontOrderProbe -PfontOrder.track=/path/to/unstamped-full.ass -PfontOrder.fonts=/path/to/fonts-used
+```
+
+The probe checks 10,000 seeded load orders, then compares both arrival orders
+of regular and italic Marker SD against direct registration of all fonts.
+It checks all 897 timestamps in the moving sign scene and every explicit
+Marker SD override, 998 distinct timestamps in total. A control removes the
+regular face to verify that the reference changes. This checks mask geometry,
+colour and coverage at the source timestamps. Test playback timing separately.
+
 ## Compare frames
 
 On an Android emulator or device, run `./gradlew :engine-kmp:connectedAndroidDeviceTest` to check the packaged native library and compare the same sequences against `conformance/cases/masks.sha256`.
