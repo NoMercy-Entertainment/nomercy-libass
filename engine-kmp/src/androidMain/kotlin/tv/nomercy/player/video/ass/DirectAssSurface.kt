@@ -217,8 +217,24 @@ public class DirectAssSurface(
         planned = length
     }
 
-    private fun stagingBuffer(): ByteBuffer =
-        staging ?: ByteBuffer.allocateDirect(PackedColumns.BLOCK_PIXELS * 4).also { staging = it }
+    private fun stagingBuffer(): ByteBuffer {
+        staging?.let { return it }
+        // Motion frames on a guarded 1080p surface can otherwise require
+        // over a dozen GL calls. Keep the existing split decisions so the
+        // larger batch never uploads more empty space. Allocate once.
+        val small = PackedColumns.BLOCK_PIXELS * 4
+        val block = if (ahead == null) {
+            ByteBuffer.allocateDirect(small)
+        } else {
+            try {
+                ByteBuffer.allocateDirect(1024 * 1024)
+            } catch (_: OutOfMemoryError) {
+                ByteBuffer.allocateDirect(small)
+            }
+        }
+        staging = block
+        return block
+    }
 
     /**
      * Submit contiguous rectangles without GL_UNPACK_ROW_LENGTH. Use this on
@@ -227,6 +243,7 @@ public class DirectAssSurface(
      * of submitted pixels and 32 bytes per row for exact comparisons and
      * the old, current and changed groups of 32 columns. A prepared plan
      * uses another eight bytes per row and reuses the same staging block.
+     * The block is 256 KiB, or up to 1 MiB with adaptive read-ahead.
      * Borrow the view only in [write].
      */
     public fun uploadPacked(write: (x: Int, y: Int, columns: Int, count: Int, pixels: ByteBuffer) -> Unit) {

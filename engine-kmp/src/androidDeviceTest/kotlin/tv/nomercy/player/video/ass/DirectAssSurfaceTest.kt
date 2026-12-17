@@ -70,6 +70,47 @@ class DirectAssSurfaceTest {
     }
 
     @Test
+    fun adaptiveBatchesUseFewerCallsWithIdenticalRgbaAndErasure() {
+        assumeTrue(DirectAssSurface.available)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        try {
+            renderer.storageSize(1920, 1080)
+            renderer.frameSize(1920, 1080)
+            renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") +
+                """Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(80,40)\bord0\shad0\p1}m 0 0 l 880 0 880 720 0 720""")
+            val small = DirectAssSurface(1920, 1080, false, true)
+            val large = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead() }
+            val a = IntArray(1920 * 1080)
+            val b = IntArray(a.size)
+            fun upload(s: DirectAssSurface, ms: Long, image: IntArray): Int {
+                assertTrue(s.prepare(if (ms == 0L) null else renderer, ms))
+                s.preparePackedUpload()
+                var calls = 0
+                s.uploadPacked { x, y, w, h, bytes ->
+                    calls++
+                    if (w != 1920) {
+                        val limit = if (s === large) 1024 * 1024 else 256 * 1024
+                        assertTrue(bytes.remaining() == w * h * 4 && bytes.remaining() <= limit)
+                    }
+                    val src = bytes.order(ByteOrder.nativeOrder()).asIntBuffer()
+                    repeat(h) { j -> src.get(image, (y + j) * 1920 + x, w) }
+                }
+                return calls
+            }
+            for (ms in listOf(0L, 1100L, 2400L, 1100L)) {
+                val control = upload(small, ms, a)
+                val batched = upload(large, ms, b)
+                assertTrue(a.contentEquals(b))
+                assertTrue(b.any { it != 0 } == (ms == 1100L))
+                if (ms > 0) assertTrue(batched in 1 until control)
+            }
+        } finally {
+            renderer.release()
+        }
+    }
+
+    @Test
     fun separatedDrawingsDoNotUploadTheEmptyMiddleWhenTheyDisappear() {
         assumeTrue(DirectAssSurface.available)
         val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
