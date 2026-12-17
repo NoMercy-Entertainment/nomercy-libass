@@ -547,6 +547,29 @@ it.each([
   presenter.reset();
 });
 
+it.each([
+  { confirmed: 21, delta: 1, rendersNow: true },
+  { confirmed: 20, delta: 1, rendersNow: false },
+  { confirmed: 22, delta: 2, rendersNow: false },
+  { confirmed: undefined, delta: 1, rendersNow: false },
+])('only omits the extra task for one confirmed sample ($confirmed, delta $delta)', async ({
+  confirmed, delta, rendersNow,
+}) => {
+  const { presenter, video, renderer } = countedVideo(0.04);
+  video.playbackRate = 1;
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(time, video);
+  video.frames += delta;
+  video.currentTime = delta === 1 ? 0.08 : 0.14;
+  const mediaTimeMs = video.currentTime * 1000;
+  const pending = presenter.present({ ...time, mediaTimeMs, recoveredCount: confirmed }, video);
+  const started = renderer.render.mock.calls.length;
+  await pending;
+  expect(started).toBe(rendersNow ? 2 : 1);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, mediaTimeMs]);
+  presenter.reset();
+});
+
 it('does not upload the pinned RGB picture again on a callback between confirmed ticks', async () => {
   const { presenter, video, renderer, paint, closed } = countedVideo(0.04);
   video.playbackRate = 1;

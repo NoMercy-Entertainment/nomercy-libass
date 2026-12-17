@@ -731,7 +731,15 @@ export class FramePresenter {
     let lateSubmission: number | undefined;
     const liveSeek = this.callbackClock && count !== undefined && time.rate > 0 &&
       last?.time.discontinuity !== time.discontinuity;
-    if (video && packet && (at !== undefined || liveSeek) && time.rate <= 1) {
+    // A monitor tick already survived two polls. For the immediate
+    // successor, verify the count again below without yielding the
+    // captured packet to another timer. Queued and seek frames still
+    // need the stabilization turn.
+    const confirmed = video && !video.paused && !display && !snapshot && time.rate === 1 &&
+      video.playbackRate === 1 && last?.source === video && !last.seeking && last.count !== undefined &&
+      count === last.count + 1 && time.recoveredCount === count && at !== undefined &&
+      advanceVideoTime(video, last.time.mediaTimeMs, 1) === at;
+    if (!confirmed && video && packet && (at !== undefined || liveSeek) && time.rate <= 1) {
       const serial = ++this.serial;
       this.pending?.close();
       this.pending = packet;
