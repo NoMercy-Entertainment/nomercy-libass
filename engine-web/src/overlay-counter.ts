@@ -31,12 +31,12 @@ export class OverlayCounter {
   private wake: (() => void) | undefined;
 
   cancel(): void {
+    this.wake?.();
     if (this.request !== undefined) cancelAnimationFrame(this.request);
     this.request = undefined;
   }
 
   reset(): void {
-    this.wake?.();
     this.cancel();
     this.previous = undefined;
   }

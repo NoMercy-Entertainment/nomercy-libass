@@ -46,6 +46,7 @@ interface SeekPicture {
 }
 
 interface Snapshot {
+  keys: MediaKeys | null | undefined;
   deferred: boolean;
   packet: VideoFrame | undefined;
   count: number | undefined;
@@ -84,7 +85,7 @@ export class FramePresenter {
   private overlayOnly = false;
   private callbackClock = false;
   private running: Promise<RenderedFrame> | undefined;
-  private waiting: { resume: () => void; cancel: () => void } | undefined;
+  private waiting: { time: PresentationTime; resume: () => void; cancel: () => void } | undefined;
   private queued = 0;
   private replaced = 0;
 
@@ -492,10 +493,11 @@ export class FramePresenter {
     const { token, generation } = this.engine.stats();
     // A queued RGB capture must go through the same clock and counter
     // checks as an idle presenter. Its timestamp alone cannot identify it.
-    const deferCapture = video && this.callbackClock && time.rate > 0 &&
+    const deferCapture = video && !video.mediaKeys && this.callbackClock && time.rate > 0 &&
       (time.rate <= 1 || (time.mediaTimeMs > video.currentTime * 1000 &&
         (this.paired?.count === undefined || this.paired.time.discontinuity !== time.discontinuity)));
     const snapshot: Snapshot = {
+      keys: video?.mediaKeys,
       deferred: !!deferCapture,
       url: video?.currentSrc,
       count: video && !video.mediaKeys ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined,
@@ -507,11 +509,12 @@ export class FramePresenter {
         resolve({ token, generation, kind: 'unchanged', nextChangeAtMs: null });
       };
       this.waiting = {
-        cancel,
+        time, cancel,
         resume: () => {
           const stats = this.engine.stats();
           if (stats.token !== token || stats.generation !== generation || video?.seeking ||
-              video?.currentSrc !== snapshot.url || (snapshot.packet && video?.mediaKeys)) {
+              video?.currentSrc !== snapshot.url || video?.mediaKeys !== snapshot.keys ||
+              (snapshot.keys && video && (video.error || (time.rate > 0 && video.paused)))) {
             cancel();
             return;
           }
@@ -621,7 +624,9 @@ export class FramePresenter {
     if (snapshot && !snapshot.deferred) {
       if (video && snapshot.packet) return this.composite(time, snapshot.packet, video, count, at);
       this.releaseVideo();
-      return this.presentOverlay(time);
+      // An encrypted callback has no captured packet, but still needs
+      // the same media element to look up VFR boundaries and track ticks.
+      return this.presentOverlay(time, snapshot.keys ? video : undefined);
     }
     // Firefox can send a callback after recovery already painted this
     // picture, or before the next counter tick. A second capture would
@@ -795,6 +800,26 @@ export class FramePresenter {
     }
     const serial = ++this.serial;
     this.previous = correction ? { ...time, correction } : time;
+    const keys = video?.mediaKeys;
+    const url = video?.currentSrc;
+    // The native plane can advance while a mask is being rendered. A
+    // completed prediction can still serve the queued callback, but the
+    // overtaken mask must never replace what is on screen.
+    const expired = () => serial !== this.serial || !!(keys && video &&
+      (video.mediaKeys !== keys || video.currentSrc !== url || video.seeking || video.error ||
+        (rate > 0 && video.paused)));
+    const paintCurrent = (frame: RenderedFrame) => {
+      const newer = keys && this.waiting?.time;
+      // Do not starve a long cue if every worker response takes more
+      // than one picture. Never carry it across a start or end event.
+      if (newer) {
+        const clearsExpired = frame.kind === 'empty' && this.boundary !== null && at >= this.boundary;
+        if (newer.discontinuity !== discontinuity || newer.mediaTimeMs < at ||
+            !(clearsExpired || (frame.kind === 'frame' && frame.nextChangeAtMs !== null)) ||
+            (frame.nextChangeAtMs !== null && newer.mediaTimeMs >= frame.nextChangeAtMs)) return;
+      }
+      this.commit(frame, at);
+    };
     // When the seek ends just before a sample boundary the first callback
     // can already name the successor. Leave the confirmed mask in place
     // until the media clock reaches it. A decoder count can include the
@@ -828,9 +853,7 @@ export class FramePresenter {
       const wait = this.counter.wait(display.expectedDisplayTime);
       if (wait) {
         await wait;
-        if (serial !== this.serial || signal.video.paused || signal.video.seeking ||
-            signal.video.currentSrc !== signal.url || signal.video.mediaKeys !== signal.keys ||
-            signal.video.playbackRate !== 1 || signal.video.readyState < 3)
+        if (expired() || this.waiting || signal.video.playbackRate !== 1 || signal.video.readyState < 3)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       }
     }
@@ -857,12 +880,13 @@ export class FramePresenter {
     else if (lead && !valid) {
       // The first interval or a missed callback can leave this mask unprepared.
       const current = await this.render(time, true);
-      if (serial !== this.serial || !this.current(current)) return current;
-      this.commit(current, at);
+      if (expired() || !this.current(current)) return current;
+      paintCurrent(current);
+      if (keys && this.waiting) return current;
     }
     const paused = !rate && video?.paused
       ? { url: video.currentSrc, keys: video.mediaKeys, position: video.currentTime } : undefined;
-    const stale = () => serial !== this.serial || (paused && video &&
+    const stale = () => expired() || (paused && video &&
       (!video.paused || video.seeking || video.currentSrc !== paused.url || video.mediaKeys !== paused.keys ||
         video.currentTime !== paused.position));
     let frame = await this.render({ ...time, mediaTimeMs: at + lead }, true);
@@ -874,7 +898,7 @@ export class FramePresenter {
       if (stale()) return frame;
     }
     if (!this.current(frame)) return frame;
-    if (!lead || frame.kind === 'held') this.commit(frame, at);
+    if (!lead || frame.kind === 'held') paintCurrent(frame);
     else {
       this.prepared = repeated && next !== undefined ? { at: next, frame, seek: repeated } : { at: at + lead, frame };
       if (signal && !signal.wait && !this.waiting &&

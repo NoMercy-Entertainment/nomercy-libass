@@ -139,7 +139,7 @@ it('bounds slow metadata reads and preserves playback when the server stalls', a
 function untaggedVideo() {
   const renderer = {
     stats: () => ({ token: 1, generation: 1 }),
-    render: vi.fn(async () => ({ token: 1, generation: 1, kind: 'empty', nextChangeAtMs: null })),
+    render: vi.fn<TrackRenderer['render']>(async () => ({ token: 1, generation: 1, kind: 'empty', nextChangeAtMs: null })),
   };
   const closed = vi.fn();
   vi.stubGlobal('VideoFrame', class {
@@ -1407,7 +1407,7 @@ it('retries one invalidated paused overlay without waiting for playback to resum
   const time = { mediaTimeMs: 95, rate: 0, discontinuity: 1 };
   const request = presenter.present(time, video);
   renderer.stats = () => ({ token: 1, generation: 2 });
-  const corrected = { token: 1, generation: 2, kind: 'empty', nextChangeAtMs: null };
+  const corrected = { token: 1, generation: 2, kind: 'empty', nextChangeAtMs: null } as const;
   renderer.render.mockResolvedValueOnce(corrected);
   expect(await request).toBe(corrected);
   expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 80 }, true);
@@ -1875,7 +1875,7 @@ it.each(['seek', 'pause', 'drop', 'source', 'key', 'pending', 'skip', 'remove', 
     await vi.advanceTimersByTimeAsync(reason === 'stalled' ? 126 : 16);
     if (reason !== 'pending') quality.totalVideoFrames++;
     switch (reason) {
-      case 'seek': video.seeking = true; break;
+      case 'seek': Object.assign(video, { seeking: true }); break;
       case 'pause': video.paused = true; break;
       case 'drop': quality.droppedVideoFrames++; break;
       case 'source': Object.assign(video, { currentSrc: 'blob:other' }); break;
@@ -2006,6 +2006,143 @@ it.each(['on time', 'old', 'missing', 'jump', 'drop', 'ahead', 'stalled', 'two t
     presenter.reset();
   },
 );
+
+it('keeps painting a long protected cue during sustained backpressure', async () => {
+  const { presenter, show, renderer, paint, forbidden } = encryptedPlayback();
+  await show(0, 0);
+  paint.mockClear();
+  const cue = { token: 1, generation: 1, kind: 'frame', images: [], waitingLines: 0, nextChangeAtMs: 120 } as const;
+  renderer.render.mockResolvedValueOnce(cue);
+  await Promise.all([show(40, 1), show(80, 2)]);
+  expect(paint.mock.calls[0]![0]).toBe(cue);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('reuses a protected prediction that finishes with its callback already waiting', async () => {
+  const { presenter, show, renderer, paint, forbidden } = encryptedPlayback();
+  await show(0, 0);
+  await show(40, 1);
+  paint.mockClear();
+  renderer.render.mockClear();
+  await Promise.all([show(80, 2), show(120, 3)]);
+  expect(renderer.render.mock.calls.map(args => args[0].mediaTimeMs)).toEqual([120, 160]);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(paint.mock.calls[1]![0]).toBe(await renderer.render.mock.results[0]!.value);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('skips the expired cue and the replaced callback before painting the latest one', async () => {
+  const { presenter, show, renderer, paint, forbidden } = encryptedPlayback();
+  await show(0, 0);
+  paint.mockClear();
+  renderer.render.mockClear();
+  const cue = { token: 1, generation: 1, kind: 'frame', images: [], waitingLines: 0, nextChangeAtMs: 120 } as const;
+  renderer.render.mockResolvedValueOnce(cue);
+  await Promise.all([show(40, 1), show(80, 2), show(120, 3)]);
+  expect(presenter.queueStats()).toEqual({ queued: 2, replaced: 1 });
+  expect(paint).toHaveBeenCalledOnce();
+  expect(paint.mock.calls[0]![0]).not.toBe(cue);
+  expect(renderer.render.mock.calls.map(args => args[0].mediaTimeMs)).toEqual([40, 120, 160]);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('clears a finished cue during a gap even when callbacks keep arriving', async () => {
+  const { presenter, show, renderer, paint, forbidden } = encryptedPlayback();
+  renderer.render.mockResolvedValueOnce({ token: 1, generation: 1, kind: 'frame',
+    images: [], waitingLines: 0, nextChangeAtMs: 40 });
+  await show(0, 0);
+  paint.mockClear();
+  const gap = { token: 1, generation: 1, kind: 'empty', nextChangeAtMs: null } as const;
+  renderer.render.mockResolvedValueOnce(gap);
+  await Promise.all([show(40, 1), show(80, 2)]);
+  expect(paint.mock.calls[0]![0]).toBe(gap);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('keeps the encrypted VFR clock on a callback queued behind a slow worker', async () => {
+  const { presenter, show, video, quality, clock, renderer, paint, forbidden } = encryptedPlayback();
+  clock.append(Uint8Array.from(fragment(0, words(0x100, 6, 40, 40, 40, 60, 20, 40))));
+  await show(0, 0);
+  paint.mockClear();
+  renderer.render.mockClear();
+  const slow = show(40, 1);
+  // The decoder has already displayed PTS 120 when the 40 ms mask arrives.
+  const newer = show(120, 3);
+  await Promise.all([slow, newer]);
+  expect(presenter.queueStats().queued).toBe(1);
+  expect(paint).toHaveBeenCalledOnce();
+  expect(renderer.render.mock.calls.map(args => args[0].mediaTimeMs)).toEqual([40, 120, 180]);
+  expect(paint.mock.calls[0]![0]).toBe(await renderer.render.mock.results[1]!.value);
+  expect(mediaSourceSample(video, 120, true)).toBe(180);
+  expect(quality.totalVideoFrames).toBe(3);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('does not lose counter tracking behind a slow protected render', async () => {
+  const { presenter, paint, video, quality, tick, show, callbacks, forbidden } = encryptedPlayback();
+  await show(0, 0);
+  paint.mockClear();
+  await Promise.all([show(40, 1), show(80, 2)]);
+  expect(paint).toHaveBeenCalledOnce();
+  expect(callbacks.size).toBe(1);
+  video.currentTime = 0.116;
+  quality.totalVideoFrames++;
+  tick();
+  expect(paint).toHaveBeenCalledTimes(2);
+  await show(120, 3);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+  expect(callbacks.size).toBe(0);
+});
+
+it.each(['swap', 'detach', 'source', 'error', 'seek', 'pause'])(
+  'discards both pending protected masks after %s', async mode => {
+    const { presenter, paint, video, show, forbidden, callbacks } = encryptedPlayback();
+    await show(0, 0);
+    paint.mockClear();
+    const first = show(40, 1);
+    const queued = show(80, 2);
+    switch (mode) {
+      case 'swap': video.mediaKeys = {} as MediaKeys; break;
+      case 'detach': Object.assign(video, { mediaKeys: null }); break;
+      case 'source': Object.assign(video, { currentSrc: 'blob:other' }); break;
+      case 'error': Object.assign(video, { error: {} }); break;
+      case 'seek': Object.assign(video, { seeking: true }); break;
+      case 'pause': video.paused = true; break;
+    }
+    await Promise.all([first, queued]);
+    expect(paint).not.toHaveBeenCalled();
+    expect(callbacks.size).toBe(0);
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
+it('retires a scheduled protected mask if a newer callback arrives during the wait', async () => {
+  vi.useFakeTimers();
+  const { show, presenter, video, paint, renderer, forbidden } = encryptedPlayback();
+  await show(0, 0);
+  await show(40, 1);
+  paint.mockClear();
+  renderer.render.mockClear();
+  video.currentTime = 0.075;
+  const display = { presentationTime: 0, expectedDisplayTime: 7, presentedFrames: 3 };
+  const pending = presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 1, display }, video);
+  expect(vi.getTimerCount()).toBe(1);
+  const latest = show(120, 3);
+  expect(vi.getTimerCount()).toBe(0);
+  await Promise.all([pending, latest]);
+  expect(paint).toHaveBeenCalledOnce();
+  expect(renderer.render.mock.calls.map(args => args[0].mediaTimeMs)).toEqual([120, 160]);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
 
 it('waits for the imminent display when a scheduled protected callback precedes both clocks', async () => {
   vi.useFakeTimers();

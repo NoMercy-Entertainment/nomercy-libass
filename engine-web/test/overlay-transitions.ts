@@ -35,6 +35,39 @@ export async function checkOverlayTransitions(page: Page) {
         await check(at, rate);
         if (at === 277) await check(280, 1);
       }
+      // Submit two callbacks in a single task so the worker can only
+      // return the first mask after the video has moved past the cue.
+      presenter.reset();
+      await engine.loadTrack({ id: 'queued', source: { kind: 'text',
+        text: text.replace('0:00:00.00', '0:00:00.24') } });
+      const video = document.createElement('video');
+      Object.defineProperties(video, {
+        mediaKeys: { value: {} }, paused: { value: false }, readyState: { value: 4 },
+        currentTime: { value: 0, writable: true },
+      });
+      const visible: boolean[] = [];
+      const queued = new api.FramePresenter(engine, frame => {
+        overlay.paint(frame);
+        visible.push(context.getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean));
+      });
+      const show = (ms: number) => {
+        video.currentTime = ms / 1000;
+        return queued.present({ mediaTimeMs: ms, rate: 1, discontinuity: 5 }, video);
+      };
+      try {
+        await show(240);
+        await show(280);
+        if (visible.join() !== 'true,false') throw Error('Missing 40 ms reference cue');
+        queued.reset();
+        await show(200);
+        visible.length = 0;
+        await Promise.all([show(240), show(280)]);
+        if (queued.queueStats().queued !== 1 || visible.join() !== 'false')
+          throw Error('Overtaken cue reached the canvas: ' + visible.join());
+        checks += 3;
+      } finally {
+        queued.reset();
+      }
       return checks;
     } finally {
       overlay.dispose();
