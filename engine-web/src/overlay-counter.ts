@@ -34,7 +34,8 @@ export class OverlayCounter {
     this.previous = undefined;
   }
 
-  observe(video: HTMLVideoElement | undefined, at: number, display?: Display): Sample | undefined {
+  observe(video: HTMLVideoElement | undefined, at: number, display?: Display,
+          seek?: { count: number | undefined; dropped: number | undefined }): Sample | undefined {
     const last = this.previous;
     this.previous = undefined;
     if (!video?.mediaKeys || !display || video.paused || video.seeking || video.readyState < 3 ||
@@ -56,7 +57,17 @@ export class OverlayCounter {
     const clockOffsetMs = video.currentTime * 1000 - at;
     const wait = leadMs > 0 && observed === count - 1 && clockOffsetMs < 0;
     this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait };
-    if (!adjacent) return;
+    if (!adjacent) {
+      // The confirmed seek mask and the first video callback name the same
+      // picture. A seek can also bump the count during decoding. Require
+      // the same count in both observations and wait for an independent
+      // increment only if the clock is already nearer the next sample.
+      if (!last && seek && observed > 0 && seek.count === observed && seek.dropped === dropped &&
+          Number.isSafeInteger(dropped) && dropped >= 0 && leadMs === 0 &&
+          clockOffsetMs >= (next - at) / 2 && clockOffsetMs < next - at &&
+          mediaSourceSample(video, video.currentTime * 1000) === at) return this.previous;
+      return;
+    }
     if (wait) return this.previous;
     // During decoder startup the playback clock can run ahead even when
     // both submissions have the same lead. Wait for a real callback until

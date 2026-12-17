@@ -200,6 +200,7 @@ async function measureProtected(page, errors) {
     assessment.late, 'late,', assessment.early, 'early,', assessment.missingOverlay, 'blank,',
     assessment.missingVideo, 'unreadable video,', metrics.droppedVideoFrames, 'reported drops');
   if (continuous) console.log(assessment.missingFrames.length, 'uncaptured video frames');
+  else console.log(assessment.retainedOverlays.length, 'unchanged overlay codes across video jumps');
   if (!assessment.passed) {
     console.error('Protected seek timing failed');
     process.exitCode = 1;

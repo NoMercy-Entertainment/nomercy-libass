@@ -127,7 +127,12 @@ the cumulative total and dropped frame counts. `sampleBoundsMs` brackets each
 seek screenshot on the page clock. For row i the bounds are i and i + 1.
 `observations` identifies the first screenshot of each target window taken
 entirely after its seeked event and before the next request. A screenshot
-crossing a boundary still counts towards alignment. Continuous playback
+crossing a boundary still counts towards alignment. `retainedOverlays`
+identifies consecutive screenshots where the video jumps by at least 12
+pictures into the target window while the same nonzero subtitle counter
+remains visible and disagrees with the new picture. This also covers a
+screenshot overlapping the seeked event. The row still counts once under
+early or late. Empty layers are reported separately. Continuous playback
 also rejects counter reversals, reported by row in `reversals`.
 `paintFromSeekedMs` measures submission to
 the canvas against the native event. Only the screenshot pairs measure the

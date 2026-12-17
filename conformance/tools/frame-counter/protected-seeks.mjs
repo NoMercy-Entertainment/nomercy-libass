@@ -167,6 +167,23 @@ export function summarizeProtected(metrics, targets, rows) {
   const bounds = metrics.sampleBoundsMs;
   const timed = Array.isArray(bounds) && bounds.length === rows.length + 1 &&
     bounds.every((ms, i) => Number.isFinite(ms) && (i === 0 || ms >= bounds[i - 1]));
+  // A stale mask can straddle the seeked event and disappear before
+  // the first complete post-seek screenshot. Preserve that row separately.
+  // Twelve pictures bound the target window of the 500 ms seek fixture.
+  const retainedOverlays = [];
+  if (timed) starts.forEach((start, i) => {
+    const target = targets[i];
+    const first = Math.floor(target * 24000 / 1001);
+    const end = calls[starts[i + 1]]?.[1] ?? Infinity;
+    for (let j = 1; j < rows.length; j++) {
+      if (bounds[j + 1] <= calls[start][1] || bounds[j + 1] >= end) continue;
+      const before = Number(rows[j - 1][2]), video = Number(rows[j][2]), overlay = Number(rows[j][3]);
+      if (![before, video, overlay].every(n => Number.isSafeInteger(n) && n > 0) ||
+          video < first || video >= first + 12 || Math.abs(video - before) < 12 ||
+          video === overlay || overlay !== Number(rows[j - 1][3])) continue;
+      retainedOverlays.push({ target, row: j, before, video, overlay, fromMs: bounds[j], toMs: bounds[j + 1] });
+    }
+  });
   const observations = targets.map((target, i) => {
     if (!timed || !seeks[i]?.valid) return null;
     const group = calls.slice(starts[i], starts[i + 1]);
@@ -192,5 +209,5 @@ export function summarizeProtected(metrics, targets, rows) {
   const passed = completed && aligned && !reversals.length && !missingFrames.length && observed.every(Boolean) && metrics.droppedVideoFrames === 0 &&
     captured > 100 && distinct.size > 50 && !errors.length &&
     usable && reads === 0 && paired === 0 && frames > 0 && history.length > 0;
-  return { seeks, completed, observed, observations, reversals, missingFrames, distinct: distinct.size, ...counts, aligned, passed };
+  return { seeks, completed, observed, observations, retainedOverlays, reversals, missingFrames, distinct: distinct.size, ...counts, aligned, passed };
 }

@@ -853,6 +853,129 @@ it.each(['seek', 'reset', 'url', 'key', 'error', 'pause', 'rate', 'remove', 'fon
   },
 );
 
+it('uses a repeated protected seek target to prepare its next sample without a second paint', async () => {
+  const { renderer, presenter, paint, finish, show, forbidden } = startProtectedSeek();
+  await Promise.resolve();
+  const first = await renderer.render.mock.results[0]!.value;
+  finish();
+  expect(paint.mock.calls[0]![0]).toBe(first);
+  await show(80, 2, 0, 2);
+  expect(paint).toHaveBeenCalledOnce();
+  expect(renderer.render).toHaveBeenLastCalledWith({ mediaTimeMs: 120, rate: 1, discontinuity: 2 });
+  const second = await renderer.render.mock.results[1]!.value;
+  const showing = show(120, 3, 0, 2);
+  expect(paint.mock.calls[1]![0]).toBe(second);
+  await showing;
+  expect(renderer.render).toHaveBeenCalledTimes(3);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('does not advance from a seek target without a matching callback', async () => {
+  const { renderer, presenter, paint, finish, show } = startProtectedSeek();
+  await Promise.resolve();
+  finish();
+  expect(renderer.render).toHaveBeenCalledOnce();
+  expect(paint).toHaveBeenCalledOnce();
+  const showing = show(120, 3, 0, 2);
+  expect(paint).toHaveBeenCalledOnce();
+  await showing;
+  expect(renderer.render).toHaveBeenLastCalledWith({ mediaTimeMs: 120, rate: 1, discontinuity: 2 });
+  expect(paint).toHaveBeenCalledTimes(2);
+  presenter.reset();
+});
+
+it.each(['seek', 'reset', 'url', 'key', 'error', 'pause', 'rate', 'remove', 'font', 'track', 'waiting',
+  'different', 'discontinuity', 'no display'])('rejects the staged successor after %s', async reason => {
+  const { renderer, presenter, paint, finish, video, clock, show } = startProtectedSeek();
+  await Promise.resolve();
+  finish();
+  await show(80, 2, 0, 2);
+  const second = await renderer.render.mock.results[1]!.value;
+  paint.mockClear();
+  let at = 120, discontinuity = 2;
+  switch (reason) {
+    case 'seek': presenter.seek(); break;
+    case 'reset': presenter.reset(); break;
+    case 'url': Object.assign(video, { currentSrc: 'blob:two' }); break;
+    case 'key': Object.assign(video, { mediaKeys: {} }); break;
+    case 'error': Object.assign(video, { error: {} }); break;
+    case 'pause': video.paused = true; break;
+    case 'rate': video.playbackRate = 2; break;
+    case 'remove': clock.remove(0.06, 0.18); break;
+    case 'font': renderer.stats = () => ({ token: 1, generation: 2 }); break;
+    case 'track': renderer.stats = () => ({ token: 2, generation: 1 }); break;
+    case 'waiting': video.readyState = 1; break;
+    case 'different': at = 160; break;
+    case 'discontinuity': discontinuity++; break;
+  }
+  video.currentTime = at / 1000;
+  const display = reason === 'no display' ? undefined
+    : { presentationTime: 100, expectedDisplayTime: 100, presentedFrames: 3 };
+  await presenter.present({ mediaTimeMs: at, rate: 1, discontinuity, display }, video);
+  expect(paint.mock.calls.every(args => args[0] !== second)).toBe(true);
+  expect(renderer.render.mock.calls[2]![0].mediaTimeMs).toBe(at);
+  presenter.reset();
+});
+
+it('does not speculate beyond a gap or with presentation lead disabled', async () => {
+  for (const disabled of [true, false]) {
+    const { renderer, video, clock } = encryptedPlayback();
+    const presenter = new FramePresenter(renderer as unknown as TrackRenderer, vi.fn(), disabled ? 0 : 1);
+    if (!disabled) clock.remove(0.12, 0.24);
+    Object.assign(video, { seeking: true, currentTime: 0.095 });
+    presenter.seek({ video, discontinuity: 2 });
+    await Promise.resolve();
+    Object.assign(video, { seeking: false });
+    video.dispatchEvent(new Event('seeked'));
+    const display = { presentationTime: 100, expectedDisplayTime: 100, presentedFrames: 2 };
+    await presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 2, display }, video);
+    expect(renderer.render).toHaveBeenLastCalledWith({ mediaTimeMs: 80, rate: 1, discontinuity: 2 });
+    presenter.reset();
+  }
+});
+
+it('requires a new video count before displaying the successor of a repeated seek picture', async () => {
+  const { presenter, paint, show, quality, tick, finish, callbacks, forbidden, video } = startProtectedSeek();
+  quality.totalVideoFrames = 7;
+  await Promise.resolve();
+  finish();
+  video.currentTime = 0.110;
+  const display = { presentationTime: 100, expectedDisplayTime: 100, presentedFrames: 7 };
+  await presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 2, display }, video);
+  expect(callbacks.size).toBe(1);
+  video.currentTime = 0.118;
+  tick();
+  expect(paint).toHaveBeenCalledOnce();
+  quality.totalVideoFrames++;
+  tick();
+  expect(paint).toHaveBeenCalledTimes(2);
+  await show(120, 8, 0, 2);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+  expect(callbacks.size).toBe(0);
+});
+
+it.each(['advanced', 'dropped', 'scheduled', 'outside', 'early', 'zero'])(
+  'requires another callback after a seek when the signal is %s', async reason => {
+    const { presenter, paint, quality, finish, callbacks, video } = startProtectedSeek();
+    quality.totalVideoFrames = reason === 'zero' ? 0 : 7;
+    await Promise.resolve();
+    finish();
+    video.currentTime = reason === 'early' ? 0.085 : 0.110;
+    if (reason === 'advanced') quality.totalVideoFrames++;
+    if (reason === 'dropped') quality.droppedVideoFrames++;
+    if (reason === 'outside') video.currentTime = 0.121;
+    const display = { presentationTime: 100, expectedDisplayTime: reason === 'scheduled' ? 107 : 100, presentedFrames: 7 };
+    await presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 2, display }, video);
+    expect(callbacks.size).toBe(0);
+    expect(paint).toHaveBeenCalledOnce();
+    presenter.reset();
+  },
+);
+
 it('lets the first protected video callback supersede an unconfirmed preview', async () => {
   const { presenter, video, paint, show, finish, renderer } = startProtectedSeek();
   Object.assign(video, { seeking: false });

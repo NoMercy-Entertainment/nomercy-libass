@@ -66,6 +66,26 @@ test('attributes transport, paint delay and counter alignment independently', ()
   assert.deepEqual(report.seeks, [{ target: 8, valid: true, beforeSet: true, elapsedMs: 31, paintFromSeekedMs: 1 }]);
 });
 
+test('identifies an old overlay across a video jump even when the next complete pair matches', () => {
+  const { calls, rows, check } = fixture();
+  for (const event of calls) event[1] += 25;
+  rows[0] = [0, 0, '131', '130', '-1'];
+  rows[1] = [1, 0.04, '191', '130', '-61'];
+  rows[2] = [2, 0.08, '192', '192', '0'];
+  assert.deepEqual(check().retainedOverlays,
+    [{ target: 8, row: 1, before: 131, video: 191, overlay: 130, fromMs: 40, toMs: 80 }]);
+  assert.equal(check().observations[0].row, 2);
+  assert.equal(check().late, 2);
+  assert.equal(check().passed, false);
+  for (const [before, left, right] of [[131, 0, 130], [131, 191, 0], [190, 191, 130],
+    [131, 191, 131], [131, 191, 191], [131, 250, 130], [0, 191, 130]]) {
+    rows[0][2] = before;
+    rows[1][2] = left;
+    rows[1][3] = right;
+    assert.deepEqual(check().retainedOverlays, []);
+  }
+});
+
 test('does not use a picture from before a seek as evidence of landing on the same position again', () => {
   const { metrics, calls, rows, check } = fixture();
   for (const event of calls) event[1] += 4200;
