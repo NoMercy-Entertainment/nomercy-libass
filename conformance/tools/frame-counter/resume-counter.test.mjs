@@ -29,8 +29,59 @@ test('a redraw cannot hide a late transition or a late first frame', () => {
   run.paints[0].elapsed = 61;
   run.paints[1].elapsed = 122;
   run.paints.splice(1, 0, { ...run.paints[0], elapsed: 90 });
-  assert.equal(summarizeResume(run).over60, 2);
+  const { over60, lateTransitions } = summarizeResume(run);
+  assert.equal(over60, 2);
+  assert.deepEqual(lateTransitions, [
+    { from: 119, to: 120, gapMs: 61, paintIndex: 0 },
+    { from: 120, to: 121, gapMs: 61, paintIndex: 2 },
+  ]);
   assert.equal(summarizeResume(run).passed, false);
+});
+
+test('rejects unusable timestamps even on duplicate paints', () => {
+  for (const elapsed of [undefined, null, NaN, Infinity, -1, 25]) {
+    const run = series();
+    run.paints.splice(1, 0, { ...run.paints[0], elapsed });
+    assert.equal(summarizeResume(run).passed, false);
+  }
+  const run = series();
+  run.paints[0].elapsed = NaN;
+  assert.equal(summarizeResume(run).passed, false);
+});
+
+test('accepts a gap of exactly 60 ms', () => {
+  const run = series();
+  run.paints[0].elapsed = 60;
+  assert.equal(summarizeResume(run).passed, true);
+});
+
+test('separates slow pixel readback from late rendering and keeps both limits', () => {
+  const run = series();
+  for (const p of run.paints) p.committed = p.elapsed - 6;
+  Object.assign(run.paints[0], { committed: 30, elapsed: 36 });
+  Object.assign(run.paints[1], { committed: 87, elapsed: 109 });
+  const slowRead = summarizeResume(run);
+  assert.equal(slowRead.passed, false);
+  assert.equal(slowRead.longestMs, 73);
+  assert.equal(slowRead.longestCommitMs, 57);
+  assert.equal(slowRead.longestReadbackMs, 22);
+  assert.deepEqual(slowRead.lateCommits, []);
+
+  Object.assign(run.paints[0], { committed: 23, elapsed: 40 });
+  Object.assign(run.paints[1], { committed: 87, elapsed: 90 });
+  const slowDraw = summarizeResume(run);
+  assert.equal(slowDraw.over60, 0);
+  assert.equal(slowDraw.passed, false);
+  assert.deepEqual(slowDraw.lateCommits, [{ from: 120, to: 121, gapMs: 64, paintIndex: 1 }]);
+});
+
+test('rejects incomplete or impossible commit timestamps', () => {
+  for (const committed of [undefined, null, NaN, 30, 100]) {
+    const run = series();
+    for (const p of run.paints) p.committed = p.elapsed;
+    run.paints[1].committed = committed;
+    assert.equal(summarizeResume(run).passed, false);
+  }
 });
 
 test('requires a valid time, both counters and increasing picture order', () => {

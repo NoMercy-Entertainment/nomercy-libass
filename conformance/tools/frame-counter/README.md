@@ -28,6 +28,17 @@ time and elapsed time. Each run needs all 144 moving pictures after the
 paused sample, matching codes and timestamps, no reversals or browser
 drops, and no interval above 60 ms from play to the first change or
 between changes. Repeated submissions never restart this interval.
+The request log records when the player asked for each render, the
+reported submission and display deadlines when available, and the count
+used for recovery. Times are in milliseconds from play, except for media
+timestamps. Each paint records `beforeCommit`, `committed` and `elapsed`
+after reading the row. Each entry in `lateTransitions` names both picture
+codes and the zero-based paint index where the transition ended.
+`lateCommits` uses the return time of the drawing call before readback.
+Both intervals must meet the 60 ms limit. `longestReadbackMs` measures
+the slowest individual read. Missing or decreasing times invalidate a
+run, including on redraws.
+
 Results measure the canvas under readback load. They cannot establish
 physical display timing. Keep the existing screenshot and device tests.
 
@@ -148,6 +159,14 @@ To inspect screenshots with existing generated inputs, run
 node conformance/tools/frame-counter/check-player-seeks.mjs build/seek-detail \
   --browser firefox --clip clear.mp4 --clearkey-clip protected.mp4 --ass counter.ass
 ~~~
+
+For these runs, `history` rows contain the request time, media time in
+milliseconds, rate, discontinuity, playback position in seconds, pause
+state, expected display time, presented count, submission time, total
+video frames and dropped frames. Each `commits` row records the start
+time, requested media time, frame kind and end time. All wall-clock
+values use the page performance clock in milliseconds. Use these events
+to investigate a mismatch. A commit alone cannot confirm visibility.
 
 Compare `matching` with `captured` for screenshots and `alwaysAligned`
 with `distinct` for video codes. A code in `mismatchedFrames` had a blank

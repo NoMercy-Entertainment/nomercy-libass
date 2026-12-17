@@ -32,6 +32,7 @@ function untimedNv12(frame: VideoFrame): boolean {
 }
 
 interface SeekPicture {
+  positionMs: number;
   count: number | undefined;
   dropped: number | undefined;
   video: HTMLVideoElement;
@@ -179,7 +180,7 @@ export class FramePresenter {
         const quality = video.getVideoPlaybackQuality?.();
         const { token, generation, nextChangeAtMs } = ready;
         const seek = { video, keys, url, discontinuity, at, token, generation, nextChangeAtMs,
-          count: quality?.totalVideoFrames, dropped: quality?.droppedVideoFrames };
+          positionMs: video.currentTime * 1000, count: quality?.totalVideoFrames, dropped: quality?.droppedVideoFrames };
         this.confirmedSeek = seek;
         // A seek near the end of a sample can skip its video callback.
         // Prepare the full successor now, but keep the clipped mask on
@@ -794,6 +795,29 @@ export class FramePresenter {
     }
     const serial = ++this.serial;
     this.previous = correction ? { ...time, correction } : time;
+    // When the seek ends just before a sample boundary the first callback
+    // can already name the successor. Leave the confirmed mask in place
+    // until the media clock reaches it. A decoder count can include the
+    // whole GOP that was decoded during the seek.
+    if (seek && !repeated && display && rate === 1 && display.expectedDisplayTime === display.presentationTime &&
+        this.sameSeek(seek, video, discontinuity) && mediaSourceSample(seek.video, seek.at, true) === at) {
+      const clock = seek.video.currentTime * 1000;
+      // A stepped media clock cannot predict when the next picture starts.
+      const wait = Math.round(clock) > Math.round(seek.positionMs) && mediaSourceSample(seek.video, clock) === seek.at
+        ? this.counter.wait(performance.now() + Math.ceil(at - clock)) : undefined;
+      if (wait) {
+        const quality = seek.video.getVideoPlaybackQuality?.();
+        if (quality) this.previous.correction = { source: seek.video, url: seek.url, keys: seek.keys, at: seek.at,
+          reported: at, count: quality.totalVideoFrames, dropped: quality.droppedVideoFrames };
+        await wait;
+        // Buffering can stop the clock. A delayed task can also wake
+        // after another sample has already replaced the requested one.
+        if (serial !== this.serial || this.waiting || !this.sameSeek(seek, video, discontinuity) ||
+            seek.video.readyState < 3 || mediaSourceSample(seek.video, seek.at, true) !== at ||
+            mediaSourceSample(seek.video, seek.video.currentTime * 1000) !== at)
+          return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+      }
+    }
     const signal = this.counter.observe(rate === 1 && this.presentationLeadFrames ? video : undefined,
       at, display, repeated, correction);
     if (signal?.wait && display) {

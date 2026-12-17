@@ -17,6 +17,7 @@ interface Sample {
   submitted?: boolean;
   pendingFrom?: number;
   rebased?: boolean;
+  submissionWindowMs?: number;
   paintedCount?: number;
   schedule?: { submitAt: number; required: boolean };
 }
@@ -94,12 +95,17 @@ export class OverlayCounter {
     const age = performance.now() - displayTime;
     const painted = !correction && last.paintedCount !== undefined && observed === last.paintedCount + 1 &&
       clockOffsetMs <= leadMs;
-    if ((painted || (wait && observed === last.count)) &&
-        display.presentedFrames === last.display.presentedFrames + 1 &&
-        leadMs > 0 && leadMs <= 20 && leadMs * 2 < next - at && last.leadMs > 0 &&
-        Math.abs(leadMs - last.leadMs) <= 1 && clockOffsetMs >= -leadMs &&
-        Math.abs(last.clockOffsetMs) <= last.leadMs && age >= 0 && age <= leadMs / 2 &&
-        advanced > leadMs && Math.abs(elapsed - advanced) <= 3) {
+    const due = display.presentedFrames === last.display.presentedFrames + 1 &&
+      leadMs > 0 && leadMs <= 20 && leadMs * 2 < next - at && last.leadMs > 0 &&
+      Math.abs(leadMs - last.leadMs) <= 1 && clockOffsetMs >= -leadMs &&
+      Math.abs(last.clockOffsetMs) <= last.leadMs && age >= 0 && age <= leadMs / 2 &&
+      advanced > leadMs && Math.abs(elapsed - advanced) <= 3;
+    // A due callback can arrive slightly after its expected refresh.
+    // Allow at most the observed delay from submission to callback,
+    // and only once the next sample is closer than the current one.
+    if (due && !correction && clockOffsetMs <= leadMs && Math.abs(elapsed - (at - last.at)) <= leadMs)
+      this.previous.submissionWindowMs = Math.min(leadMs + age, (next - at) / 2);
+    if (due && (painted || (wait && observed === last.count))) {
       this.previous.count = painted ? observed - 1 : observed;
       this.previous.wait = false;
       this.previous.rebased = true;
@@ -194,6 +200,7 @@ export class OverlayCounter {
     // counter on the next number while the old picture is still visible.
     let previousClock = video.currentTime;
     let schedule = sample.schedule;
+    let windowMs = sample.submissionWindowMs;
     const deadline = performance.now() + Math.min(125, 3 * (next - at));
     const check = () => {
       this.request = undefined;
@@ -206,14 +213,19 @@ export class OverlayCounter {
       if (clock <= previousClock) {
         if (sample.rebased || schedule?.required) return;
         schedule = undefined;
+        windowMs = undefined;
       }
       previousClock = clock;
       const remaining = next - clock * 1000;
       // A scheduled submission may count a picture a whole refresh early.
       // Keep the confirmed mask until the browser's own display window.
-      const tooSoon = sample.submitted ? performance.now() < sample.display.expectedDisplayTime : schedule
-        ? performance.now() + 1 < schedule.submitAt
-        : sample.leadMs > 0 && remaining > sample.leadMs;
+      const now = performance.now();
+      const elapsed = now - sample.display.expectedDisplayTime;
+      const lead = windowMs !== undefined && elapsed > sample.leadMs &&
+        Math.abs(clock * 1000 - at - sample.clockOffsetMs - elapsed) <= 3 ? windowMs : sample.leadMs;
+      const tooSoon = sample.submitted ? now < sample.display.expectedDisplayTime : schedule
+        ? now + 1 < schedule.submitAt
+        : lead > 0 && remaining > lead;
       if (quality.totalVideoFrames === count || (quality.totalVideoFrames === count + 1 && tooSoon)) {
         this.request = requestAnimationFrame(check);
       } else if (quality.totalVideoFrames === count + 1 && Math.abs(remaining) <= next - at &&

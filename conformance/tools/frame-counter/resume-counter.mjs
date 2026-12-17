@@ -7,13 +7,34 @@ export function summarizeResume({ start, end, suppress, paints, delivered, suppr
   const missing = new Set(Array.from({ length: last - first }, (_, i) => first + i + 1));
   let matching = 0, outOfOrder = 0, over60 = 0, longestMs = 0;
   let previous = first, changedAt = 0;
-  for (const { elapsed, mediaTimeMs, picture, subtitle } of paints) {
+  const lateTransitions = [], lateCommits = [];
+  const hasCommits = paints.some(p => 'committed' in p);
+  let committedAt = 0, longestCommitMs = 0, longestReadbackMs = 0;
+  let previousElapsed = 0;
+  let validTimes = true;
+  for (const [paintIndex, paint] of paints.entries()) {
+    const { elapsed, mediaTimeMs, picture, subtitle, committed } = paint;
+    if (!Number.isFinite(elapsed) || elapsed < previousElapsed) validTimes = false;
+    if (hasCommits) {
+      if (!Number.isFinite(committed) || committed < previousElapsed || committed > elapsed) validTimes = false;
+      else longestReadbackMs = Math.max(longestReadbackMs, elapsed - committed);
+    }
+    previousElapsed = elapsed;
     if (picture === subtitle && picture > 0 && picture === Math.round(mediaTimeMs * 24 / 1001))
       matching++;
     if (picture === previous) continue;
     if (picture < previous || elapsed < changedAt) outOfOrder++;
+    if (hasCommits && Number.isFinite(committed)) {
+      const gapMs = committed - committedAt;
+      if (gapMs > 60) lateCommits.push({ from: previous, to: picture, gapMs, paintIndex });
+      longestCommitMs = Math.max(longestCommitMs, gapMs);
+      committedAt = committed;
+    }
     const gap = elapsed - changedAt;
-    if (gap > 60) over60++;
+    if (gap > 60) {
+      over60++;
+      lateTransitions.push({ from: previous, to: picture, gapMs: gap, paintIndex });
+    }
     longestMs = Math.max(longestMs, gap);
     changedAt = elapsed;
     previous = picture;
@@ -21,8 +42,9 @@ export function summarizeResume({ start, end, suppress, paints, delivered, suppr
   }
   const active = suppress ? suppressed > 100 && delivered === 0 : delivered > 100 && suppressed === 0;
   const passed = active && Math.abs(end - start - 6) < 0.2 && !errors.length && drops === 0 && matching === paints.length &&
-    !missing.size && !outOfOrder && !over60;
-  return { expected: last - first, missing: [...missing], matching, outOfOrder, over60, longestMs, passed };
+    validTimes && !missing.size && !outOfOrder && !over60 && !lateCommits.length;
+  return { expected: last - first, missing: [...missing], matching, outOfOrder, over60, longestMs,
+    lateTransitions, validTimes, passed, ...(hasCommits && { lateCommits, longestCommitMs, longestReadbackMs }) };
 }
 
 // Installed in a new browser context per case, before the player starts.
@@ -76,29 +98,46 @@ export async function playResume(start) {
   const paints = [];
   const presenter = plugin.presenter;
   const original = presenter.commit;
+  const present = presenter.present;
+  const requests = [];
   if (typeof original !== 'function') throw Error('Missing frame commit hook');
   const before = { ...window.resumeCounts };
   const quality = () => video.getVideoPlaybackQuality().droppedVideoFrames;
   const dropped = quality();
   const begin = performance.now();
+  presenter.present = function (time, source) {
+    const display = time.display;
+    requests.push({
+      elapsed: performance.now() - begin,
+      mediaTimeMs: time.mediaTimeMs,
+      recoveredCount: time.recoveredCount,
+      submitted: display && display.presentationTime - begin,
+      expected: display && display.expectedDisplayTime - begin,
+      presentedFrames: display?.presentedFrames,
+    });
+    return present.call(this, time, source);
+  };
   presenter.commit = function (frame, mediaTimeMs, packet) {
+    const beforeCommit = performance.now() - begin;
     original.call(this, frame, mediaTimeMs, packet);
+    const committed = performance.now() - begin;
     if (!packet || video.mediaKeys || video.currentSrc !== source || !canvas.isConnected) {
-      paints.push({ elapsed: performance.now() - begin, mediaTimeMs, picture: -1, subtitle: -1 });
+      paints.push({ beforeCommit, committed, elapsed: performance.now() - begin, mediaTimeMs, picture: -1, subtitle: -1 });
       return;
     }
     if (gl) gl.readPixels(0, 720 - 147, 1280, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
     else row.set(ctx.getImageData(0, 146, 1280, 1).data);
-    paints.push({ elapsed: performance.now() - begin, mediaTimeMs,
+    paints.push({ beforeCommit, committed, elapsed: performance.now() - begin, mediaTimeMs,
       picture: decode(20), subtitle: decode(748) });
   };
   try {
     await video.play();
     await new Promise(resolve => setTimeout(resolve, 6000));
-    return { start, end: video.currentTime, paints, drops: quality() - dropped,
+    return { start, end: video.currentTime, requests, paints, drops: quality() - dropped,
       delivered: window.resumeCounts.delivered - before.delivered,
       suppressed: window.resumeCounts.suppressed - before.suppressed };
   } finally {
+    presenter.present = present;
     presenter.commit = original;
     video.pause();
   }

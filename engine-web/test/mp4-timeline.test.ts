@@ -1096,6 +1096,62 @@ async function clippedSeek() {
   return playback;
 }
 
+it.each(['confirmed', 'decoded ahead', 'pause', 'seek', 'eviction', 'key', 'error', 'rate', 'track',
+  'stalled', 'buffering', 'passed'])(
+  'keeps the clipped protected mask until the first full sample starts (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, renderer, quality, clock, finish, forbidden } = startProtectedSeek(7);
+    video.currentTime = 0.114;
+    if (mode === 'decoded ahead') quality.totalVideoFrames += 10;
+    await Promise.resolve();
+    finish();
+    await Promise.resolve();
+    video.currentTime = 0.116;
+    expect(paint).toHaveBeenCalledOnce();
+    paint.mockClear();
+    vi.advanceTimersByTime(100);
+    const display = { presentationTime: 100, expectedDisplayTime: 100, presentedFrames: 3 };
+    const pending = presenter.present({ mediaTimeMs: 120, rate: 1, discontinuity: 2, display }, video);
+    await vi.advanceTimersByTimeAsync(3);
+    expect(paint).not.toHaveBeenCalled();
+    switch (mode) {
+      case 'pause': video.paused = true; break;
+      case 'seek': presenter.seek(); break;
+      case 'eviction': clock.remove(0.11, 0.13); break;
+      case 'key': video.mediaKeys = {} as MediaKeys; break;
+      case 'error': Object.assign(video, { error: {} }); break;
+      case 'rate': video.playbackRate = 2; break;
+      case 'track': renderer.stats = () => ({ token: 2, generation: 1 }); break;
+      case 'stalled': break;
+      case 'buffering': video.readyState = 2; break;
+      case 'passed': video.currentTime = 0.161; break;
+      default: video.currentTime = 0.120;
+    }
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(paint).toHaveBeenCalledTimes(mode === 'confirmed' || mode === 'decoded ahead' ? 1 : 0);
+    if (mode === 'pause') {
+      await presenter.present({ mediaTimeMs: 120, rate: 0, discontinuity: 2 }, video);
+      expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(80);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
+it('does not delay a protected callback on a clock that steps once per picture', async () => {
+  vi.useFakeTimers();
+  const { presenter, paint, video } = await clippedSeek();
+  video.currentTime = 0.116014;
+  const display = { presentationTime: 100, expectedDisplayTime: 100, presentedFrames: 3 };
+  const pending = presenter.present({ mediaTimeMs: 120, rate: 1, discontinuity: 2, display }, video);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(paint).toHaveBeenCalledTimes(2);
+  await pending;
+  presenter.reset();
+});
+
 it('commits the first full sample synchronously when the clipped protected picture got no callback', async () => {
   const { presenter, show, paint, renderer, forbidden } = await clippedSeek();
   expect(paint).toHaveBeenCalledOnce();
@@ -1588,6 +1644,49 @@ it.each(['confirmed', 'unchanged', 'jump', 'drop', 'source', 'key', 'seek', 'rat
       vi.advanceTimersByTime(8);
       video.currentTime = 0.163;
       await report(160, 4);
+      expect(paint).toHaveBeenCalledOnce();
+    }
+    presenter.reset();
+    expect(callbacks.size).toBe(0);
+    expect(forbidden).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['confirmed', 'unchanged', 'jump', 'drop', 'before midpoint', 'outside lead',
+  'early tick', 'slow tick', 'stalled', 'old', 'skipped', 'drift', 'seek', 'eviction', 'key'])(
+  'checks the display and playback clocks at the protected submission midpoint (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, quality, clock, tick, forbidden, callbacks } = encryptedPlayback();
+    const report = async (ms: number, due: number, index: number) => {
+      const display = { presentationTime: due - 16, expectedDisplayTime: due, presentedFrames: index };
+      await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1, display }, video);
+    };
+    vi.advanceTimersByTime(101);
+    quality.totalVideoFrames = 20;
+    video.currentTime = mode === 'drift' ? 0.043 : 0.049;
+    await report(40, 100, 1);
+    vi.advanceTimersByTime(mode === 'old' ? 45 : mode === 'outside lead' ? 35 : 37);
+    video.currentTime = 0.084;
+    quality.totalVideoFrames++;
+    await report(80, 135, mode === 'skipped' ? 3 : 2);
+    paint.mockClear();
+    // In a capture the counter advanced about 19 ms before the next
+    // sample, but the callback had arrived just 17 ms after submission.
+    // The old picture was still on screen for one more refresh.
+    if (mode === 'stalled') tick();
+    if (mode === 'drop') quality.droppedVideoFrames++;
+    if (mode === 'seek') presenter.seek();
+    if (mode === 'eviction') clock.remove(0.11, 0.13);
+    if (mode === 'key') video.mediaKeys = {} as MediaKeys;
+    if (mode !== 'unchanged') quality.totalVideoFrames += mode === 'jump' ? 2 : 1;
+    vi.advanceTimersByTime(mode === 'early tick' ? 10 : mode === 'slow tick' ? 26 : 17);
+    video.currentTime = mode === 'before midpoint' ? 0.099 : 0.101;
+    tick();
+    expect(paint).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0);
+    if (mode === 'confirmed') {
+      vi.advanceTimersByTime(18);
+      video.currentTime = 0.119;
+      await report(120, 170, 3);
       expect(paint).toHaveBeenCalledOnce();
     }
     presenter.reset();

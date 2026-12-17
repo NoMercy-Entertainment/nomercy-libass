@@ -61,7 +61,7 @@ export async function setupProtectedCounter(continuous) {
   if (player.videoElement !== video || !video.mediaKeys || video.duration < 14)
     throw Error('Expected the generated protected counter on the player video element');
 
-  const calls = [], history = [];
+  const calls = [], history = [], commits = [];
   const stamp = (kind, extra = null) => {
     const event = [kind, performance.now(), video.currentTime, video.seeking, extra];
     if (kind === 'requested' || kind === 'seeked') {
@@ -81,10 +81,19 @@ export async function setupProtectedCounter(continuous) {
     stamp('clear');
     return clear.call(this);
   };
-  const { present } = FramePresenter.prototype;
+  const { present, commit } = FramePresenter.prototype;
+  FramePresenter.prototype.commit = function (frame, at, packet) {
+    const now = performance.now();
+    const result = commit.call(this, frame, at, packet);
+    commits.push([now, at, frame.kind, performance.now()]);
+    return result;
+  };
   FramePresenter.prototype.present = function (time, source) {
-    history.push([performance.now(), time.mediaTimeMs, time.rate, time.discontinuity,
-      source?.currentTime, source?.paused, time.display?.expectedDisplayTime, time.display?.presentedFrames]);
+    const now = performance.now();
+    const quality = source?.getVideoPlaybackQuality?.();
+    history.push([now, time.mediaTimeMs, time.rate, time.discontinuity,
+      source?.currentTime, source?.paused, time.display?.expectedDisplayTime, time.display?.presentedFrames,
+      time.display?.presentationTime, quality?.totalVideoFrames, quality?.droppedVideoFrames]);
     return present.call(this, time, source);
   };
   const property = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
@@ -117,7 +126,7 @@ export async function setupProtectedCounter(continuous) {
     await new Promise(resolve => setTimeout(resolve, 100));
     const usable = Array.from(fixture.session.keyStatuses.values()).includes('usable');
     const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
-    return { start, calls, history, reads, paired, usable, frames: plugin.renderer()?.stats().frames,
+    return { start, calls, history, commits, reads, paired, usable, frames: plugin.renderer()?.stats().frames,
       totalVideoFrames, droppedVideoFrames, finalTime: video.currentTime };
   };
 }
