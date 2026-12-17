@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TrackRenderer } from '../src/contract.js';
+import { mediaSourceSample } from '../src/media-source.js';
 import { FramePresenter } from '../src/presenter.js';
 import { advanceVideoTime, decodedTrackTime, presentationTimes, sampleStart, videoSampleTime } from '../src/mp4-timeline.js';
 
@@ -660,6 +661,48 @@ it('restores a clipped MediaSource picture in Firefox on pause and resume', asyn
   expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(5005);
   expect(fetch).not.toHaveBeenCalled();
   presenter.reset();
+});
+
+it('rejects a Firefox batch at a clipped seek to the final picture in an MSE fragment', async () => {
+  const { presenter, renderer, paint } = untaggedVideo();
+  const video = Object.assign(fragmentedVideo(), { currentTime: 12, paused: false });
+  const clock = FramePresenter.mediaSource(video);
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(144 * 1001, words(0, 144)),
+    ...fragment(288 * 1001, words(0, 144))]));
+  const show = (mediaTimeMs: number, presentedFrames: number) => presenter.present({
+    mediaTimeMs, rate: 1, discontinuity: 11,
+    display: { presentationTime: 6104.36, expectedDisplayTime: 6104.36, presentedFrames },
+  }, video);
+  await show(12000, 732);
+  expect(renderer.render.mock.calls[0]![0].mediaTimeMs).toBeCloseTo(287 * 1001 / 24);
+  video.currentTime = 12.000015;
+  // This batch points at 295. Recapturing under 287 would display the
+  // next picture with an old mask. The buffered successor is 288.
+  await show(12303.958, 951);
+  expect(renderer.render).toHaveBeenCalledOnce();
+  expect(paint).toHaveBeenCalledOnce();
+  video.currentTime = 12.040453;
+  await show(12053.708, 952);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBeCloseTo(289 * 1001 / 24);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(fetch).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('links only an exact buffered successor across MP4 fragments', () => {
+  const video = fragmentedVideo();
+  const clock = FramePresenter.mediaSource(video);
+  clock.append(Uint8Array.from([...initFragment(1000), ...fragment(0, words(0x100, 2, 45, 50))]));
+  const next = () => mediaSourceSample(video, 45, true);
+  expect(next()).toBeUndefined();
+  clock.append(Uint8Array.from(fragment(96, words(0x100, 1, 40))));
+  expect(next()).toBeUndefined();
+  clock.append(Uint8Array.from(fragment(95, words(0x100, 1, 40))));
+  expect(next()).toBe(95);
+  expect(mediaSourceSample(video, 55, true)).toBeUndefined();
+  clock.remove(0.095, 0.135);
+  expect(next()).toBeUndefined();
+  clock.dispose();
 });
 
 it('does not stall the first real MSE callback behind a future decoder batch after a seek', async () => {

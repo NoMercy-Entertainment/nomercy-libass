@@ -96,9 +96,13 @@ export function mediaSourceClock(video: HTMLVideoElement): MediaSourceClock {
       const at = pts[index];
       if (at === undefined || at < 0) continue;
       if (!next) return at;
-      // Never extrapolate across an append boundary or a clipped sample.
-      if (Math.abs(at - ms) <= 0.001) return pts[index + 1];
-      return;
+      if (Math.abs(at - ms) > 0.001) return;
+      const following = pts[index + 1];
+      if (following !== undefined) return following;
+      // The final sample can have a buffered successor in another moof.
+      // Require its actual PTS to coincide with the end of this span.
+      // Never infer a frame across a gap, eviction or missing append.
+      return spans.find(span => span.pts[0] === end)?.pts[0];
     }
   };
   const dispose = () => {
