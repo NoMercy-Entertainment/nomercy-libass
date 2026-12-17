@@ -89,17 +89,25 @@ class TwoTierFontCacheTest {
     }
 
     @Test
-    fun aFamilyIsRegisteredOnceHoweverManyFilesCarryIt() {
-        // Two files can declare the same family, and libass takes the first.
-        // Registering both wastes the work and makes which one wins depend on
-        // map ordering.
+    fun oneFaceUnderSeveralPathsIsRegisteredOnce() {
         cache.put("regular.ttf", bytes(1), assName = "Gandhi Sans")
-        cache.put("also-regular.ttf", bytes(2), assName = "Gandhi Sans")
+        cache.put("also-regular.otf", bytes(1), assName = "Another alias")
         val renderer = RecordingRenderer()
 
         cache.registerInto(renderer, requiredFamilies = emptySet(), nowMs = 1_000)
 
         assertEquals(listOf("Gandhi Sans"), renderer.added)
+    }
+
+    @Test
+    fun aFamilyRequestIncludesRegularEvenWhenItalicWasRegisteredFirst() {
+        cache.put("italic.ttf", fontWithNames("Marker SD Italic", "Marker SD"))
+        cache.put("regular.ttf", fontWithNames("Marker SD", "Marker SD"))
+        val renderer = RecordingRenderer()
+
+        repeat(2) { cache.registerInto(renderer, setOf("Marker SD"), nowMs = 1_000) }
+
+        assertEquals(listOf("Marker SD Italic", "Marker SD"), renderer.added)
     }
 
     @Test

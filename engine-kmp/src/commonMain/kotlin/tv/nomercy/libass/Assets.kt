@@ -100,7 +100,10 @@ internal class Assets(
     ): List<Pair<String, ByteArray>> = coroutineScope {
         val result = mutableListOf<Pair<String, ByteArray>>()
         val attached = mutableListOf<String>()
-        val seen = mutableSetOf<String>()
+        // A face can share every name with another face (e.g. the regular
+        // family name is also an alias of the italic). Compare only equal
+        // lengths and keep references to the bytes already in result.
+        val seen = mutableMapOf<Int, MutableList<ByteArray>>()
         var remaining = Defaults.maxFontBytes
         val queue = refs.filter { it.kind == AssetKind.Font }.iterator()
         suspend fun consume() {
@@ -111,6 +114,7 @@ internal class Assets(
                 val stored = cache[ref.url] ?: disk?.get(ref.url)?.bytes
                 val bytes = stored ?: read(ref.url, Failure.FONT_MISSING) ?: continue
                 if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
+                if (seen[bytes.size]?.any { it.contentEquals(bytes) } == true) continue
                 if (bytes.size > remaining) {
                     report(RendererError(Failure.ENGINE_OUT_OF_MEMORY))
                     continue
@@ -122,12 +126,11 @@ internal class Assets(
                 }
                 if (disk == null) remember(ref.url, bytes)
                 if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
-                val fresh = names.filter { seen.add(it.lowercase()) }
-                if (fresh.isEmpty()) continue
+                seen.getOrPut(bytes.size) { mutableListOf() }.add(bytes)
                 remaining -= bytes.size
                 attached += file
-                result += fresh.first() to bytes
-                attach(fresh.first(), bytes)
+                result += names.first() to bytes
+                attach(names.first(), bytes)
                 if (stored == null) disk?.put(ref.url, bytes)
             }
         }

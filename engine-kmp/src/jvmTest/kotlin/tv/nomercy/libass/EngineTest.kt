@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runTest
 import tv.nomercy.player.video.ass.AssPlatformContext
 import tv.nomercy.player.video.ass.AssRenderers
 import tv.nomercy.player.video.ass.FallbackFamily
+import tv.nomercy.player.video.ass.fontWithNames
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -84,6 +85,22 @@ class EngineTest {
 		val track = TrackInput("id", TrackSource.Text("[Script Info]"), fonts)
 		assertEquals(listOf(AssetRef("/face.ttf", AssetKind.Font)), assets.resolve(track).refs)
 	}
+
+    @Test
+    fun aFamilyAliasDoesNotSuppressTheRegularFace() = runTest {
+        val regular = fontWithNames("Marker SD", "Marker SD")
+        val italic = fontWithNames("Marker SD Italic", "Marker SD")
+        val fonts = mapOf("regular.ttf" to regular, "italic.ttf" to italic, "copy.ttf" to regular.copyOf())
+        val assets = Assets({ url, _ -> fonts.getValue(url) }) { throw it }
+        for (order in listOf(listOf("italic.ttf", "regular.ttf"), listOf("regular.ttf", "italic.ttf"))) {
+            val refs = (order + "copy.ttf").map { AssetRef(it, AssetKind.Font) }
+            val sent = mutableListOf<String>()
+            val loaded = assets.load(refs, attach = { name, _ -> sent += name }) { true }
+            assertEquals(order, assets.files)
+            assertEquals(listOf("Marker SD", "Marker SD Italic"), sent.sorted())
+            assertEquals(order.map(fonts::getValue), loaded.map { it.second })
+        }
+    }
 
     @Test
     fun fontCacheSurvivesTrackSwitchAndClearsOnClose() = runTest {
