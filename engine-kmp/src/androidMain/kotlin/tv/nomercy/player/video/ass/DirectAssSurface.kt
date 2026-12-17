@@ -329,7 +329,9 @@ public class DirectAssSurface(
         val valid = historyValid
         historyValid = false
         val changes = if (compare) {
-            val size = minOf(width * height * 4, 1024 * 1024) + height * 8
+            // Bounds, previous spans and a 64-bit change mask per row.
+            // Charge the extra bits to the existing 1 MiB history budget.
+            val size = minOf(width * height * 4, 1024 * 1024 - height * 8) + height * 16
             val snapshot = history ?: ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder()).also { history = it }
             check(updateRows(rgba, rows, width, height, snapshot, valid))
             snapshot
@@ -345,9 +347,9 @@ public class DirectAssSurface(
                 val span = if (y < height) rowSpan(y) else 0
                 if (y < height) pending[y] = span
                 val delta = if (changes != null && y < height) changes.getInt(y * 4) else -1
-                if (groups != null && y < height) {
+                if (groups != null && changes != null && y < height) {
                     val mask = if (span == 0) 0L else rows.getLong(height * 5 + y * 8)
-                    groups.row(y, mask, span, delta)
+                    groups.row(y, mask, span, delta, changes.getLong((height + y) * 8))
                 }
                 val current = if (delta == -1) span else delta
                 val previous = if (delta == -1 && y < height) uploaded[y] else 0

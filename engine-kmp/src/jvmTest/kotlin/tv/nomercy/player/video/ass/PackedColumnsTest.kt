@@ -33,6 +33,19 @@ class PackedColumnsTest {
     }
 
     @Test
+    fun omitsUnchangedTilesInsideAnOccupiedRowButKeepsTheWholeErase() {
+        val all = (1L shl 54) - 1
+        val affected = 5L or (3L shl 52)
+        val area = span(4, 1720)
+        for (y in 0 until 180) plan.row(y, all, area, area, affected)
+        assertTrue(plan.split(4, 0, 1720, 180))
+        assertEquals(listOf(listOf(4, 0, 96, 180), listOf(1664, 0, 1720, 180)), rectangles())
+        plan.reset()
+        for (y in 0 until 180) plan.row(y, 0L, 0, -1)
+        assertFalse(plan.split(4, 0, 1720, 180))
+    }
+
+    @Test
     fun limitsSplitsToTheOriginalNumberOfBatches() {
         for (y in 0 until 100) plan.row(y, (1L shl 30) or 257L, span(0, 988), -1)
         assertFalse(plan.split(0, 0, 988, 100))

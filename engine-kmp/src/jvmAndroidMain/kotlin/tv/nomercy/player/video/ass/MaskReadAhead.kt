@@ -50,7 +50,7 @@ internal class MaskReadAhead(
 
     @Synchronized
     fun beginStills(): Any? {
-        if (restore == null || store == null || ready.isNotEmpty() || writer.isLocked) return null
+        if (restore == null || store == null || reading != null || ready.isNotEmpty() || writer.isLocked) return null
         return ArrayList<Slot>().also { stills = it }
     }
 
@@ -94,27 +94,28 @@ internal class MaskReadAhead(
         minSpace = 1
     }
 
-    @Synchronized
-    private fun take(ms: Long, use: (ByteBuffer, Int, Int) -> Boolean): Boolean {
-        val slot = ready.firstOrNull() ?: return false
-        if (!slot.usable || slot.ms != ms || !use(checkNotNull(store), slot.start, slot.length)) return false
-        ready.removeFirst()
-        return true
+    // Leave the borrowed bytes at the head of the ring during composition.
+    // The writer may append and publish successors but cannot wrap into
+    // this allocation, replace it on a timing correction or lend it to a still.
+    private var reading: Slot? = null
+
+    private fun borrow(ms: Long): Slot? {
+        val slot = ready.firstOrNull() ?: return null
+        if (!slot.usable || slot.ms != ms) return null
+        reading = slot
+        return slot
     }
 
     // Only the surface calls read, serialized with texture upload. The
     // producer never takes the surface lock. Never wait for writer under this.
     fun read(ms: Long, valid: Boolean, use: (ByteBuffer, Int, Int) -> Boolean): Boolean {
-        synchronized(this) {
-            if (valid && take(ms, use)) {
-                record(ms)
-                return true
-            }
-        }
-        return writer.withLock {
+        val slot = synchronized(this) {
+            check(reading == null)
+            if (valid) borrow(ms) else null
+        } ?: writer.withLock {
             synchronized(this) {
-                val hit = valid && take(ms, use)
-                if (!hit) {
+                val hit = if (valid) borrow(ms) else null
+                if (hit == null) {
                     epoch++
                     val predicted = ready.firstOrNull()?.ms
                     if (!valid) {
@@ -128,11 +129,31 @@ internal class MaskReadAhead(
                     } else {
                         ready.clear()
                     }
+                    record(ms)
+                    return false
                 }
-                record(ms)
                 hit
             }
         }
+        // Do not block the producer on the potentially expensive pixel blend.
+        var accepted = false
+        try {
+            accepted = use(checkNotNull(store), slot.start, slot.length)
+        } finally {
+            synchronized(this) {
+                reading = null
+                if (ready.firstOrNull() !== slot) {
+                    // A reset cancelled the loan while the bytes were in use.
+                    accepted = false
+                } else if (accepted) {
+                    ready.removeFirst()
+                    record(ms)
+                } else {
+                    reset()
+                }
+            }
+        }
+        return accepted
     }
 
     // A track, font or geometry change may win the native lock after read()
@@ -213,10 +234,12 @@ internal class MaskReadAhead(
     @Synchronized
     private fun reserve(token: Long, originUs: Long): Slot? {
         if (disabled || epoch != token) return null
+        // reset() clears the ring but cannot reclaim a loan still in use.
+        if (reading != null && reading !== ready.firstOrNull()) return null
         if (originUs >= 0L && current != originUs / 1000L) return null
         if (inputs != null) {
             for (slot in ready) {
-                if (!slot.provisional) continue
+                if (!slot.provisional || slot === reading) continue
                 val observed = inputs.observed(slot.ms) ?: continue
                 slot.provisional = false
                 if (observed != slot.ms) {

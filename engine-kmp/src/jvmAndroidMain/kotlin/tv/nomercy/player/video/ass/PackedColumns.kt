@@ -10,18 +10,20 @@ internal class PackedColumns(height: Int) {
     private val uploaded = LongArray(height)
     private val pending = LongArray(height)
     private var active = 0L
+    private var covered = 0L
     // At most 30 disjoint runs among the 60 columns.
     private val rectangles = IntArray(30 * 4)
     private var length = 0
 
-    fun row(y: Int, pixels: Long, span: Int, change: Int) {
+    fun row(y: Int, pixels: Long, span: Int, change: Int, changedTiles: Long = -1L) {
         // Legacy producers may provide only the enclosing row span.
         val current = if (span == 0) 0L else if (pixels != 0L) pixels else columns(span)
         val both = uploaded[y] or current
         uploaded[y] = current
         val dirty = if (change == -1) both else both and columns(change)
-        pending[y] = dirty
-        active = active or dirty
+        pending[y] = dirty and changedTiles
+        active = active or pending[y]
+        covered = covered or dirty
     }
 
     private fun columns(span: Int): Long {
@@ -31,6 +33,7 @@ internal class PackedColumns(height: Int) {
     }
 
     fun reset() {
+        covered = 0L
         active = 0L
         length = 0
     }
@@ -38,7 +41,9 @@ internal class PackedColumns(height: Int) {
     // The full-width path already writes straight from the surface. For
     // packed rows never increase the number of GL calls to save pixels.
     fun split(left: Int, top: Int, right: Int, bottom: Int): Boolean {
-        var bits = active
+        // An isolated unchanged tile inside one occupied run rarely pays
+        // for an extra GL call. Never bridge gaps in the original coverage.
+        var bits = active or ((active shl 1) and (active ushr 1) and covered)
         val original = (right - left) * (bottom - top)
         if (bits == 0L || original <= BLOCK_PIXELS) return false
         val limit = batches(right - left, bottom - top)

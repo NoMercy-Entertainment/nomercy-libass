@@ -465,9 +465,14 @@ static uint32_t coverage(const uint8_t *rows, int height, int width, int y) {
 
 static int update_rows(const uint32_t *pixels, const uint8_t *rows, int width, int height,
                        uint32_t *bounds, int capacity, int valid) {
-    uint32_t *previous = bounds + height, *saved = previous + height;
+    // Keep exact comparisons for the lower rows first. A static subtitle
+    // often spans the gap between two independently moving drawings.
+    // Unknown rows keep every occupied column eligible for upload.
+    uint32_t *previous = bounds + height;
+    uint8_t *bits = (uint8_t *)(previous + height);
+    uint32_t *saved = previous + 3 * height;
     int offset = 0;
-    for (int y = 0; y < height; ++y) {
+    for (int y = height - 1; y >= 0; --y) {
         uint32_t old = valid ? previous[y] : 0;
         uint32_t now = coverage(rows, height, width, y);
         int a = (int)(old >> 16), b = (int)(old & 65535);
@@ -475,6 +480,7 @@ static int update_rows(const uint32_t *pixels, const uint8_t *rows, int width, i
         if (a > b || b > width || c > d || d > width) return 0;
         previous[y] = now;
         bounds[y] = UINT32_MAX;
+        memset(bits + y * 8, 255, 8);
         if (!valid || b - a > capacity - offset) {
             offset += b - a;
             continue;
@@ -486,12 +492,22 @@ static int update_rows(const uint32_t *pixels, const uint8_t *rows, int width, i
         while (left < right && src[left] == (left >= a && left < b ? prior[left - a] : 0)) ++left;
         while (right > left && src[right - 1] == (right > a && right <= b ? prior[right - 1 - a] : 0)) --right;
         bounds[y] = left == right ? 0 : ((uint32_t)left << 16) | (uint32_t)right;
+        uint64_t changed = 0;
+        for (int x = left; x < right; ) {
+            int end = (x | 31) + 1;
+            if (end > right) end = right;
+            if (x < a || end > b || memcmp(src + x, prior + (x - a), (size_t)(end - x) * 4)) {
+                changed |= UINT64_C(1) << (x / 32);
+            }
+            x = end;
+        }
+        memcpy(bits + y * 8, &changed, 8);
         offset += b - a;
     }
     // A row can grow into the following row's storage. Copy only after
     // all comparisons have finished. The caller invalidates on failure.
     offset = 0;
-    for (int y = 0; y < height; ++y) {
+    for (int y = height - 1; y >= 0; --y) {
         if (!previous[y]) continue;
         int x = (int)(previous[y] >> 16);
         int length = (int)(previous[y] & 65535) - x;
@@ -510,9 +526,9 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_updateRows(
     if (width < 1 || width > 1920 || height < 1 || height > 1080) return JNI_FALSE;
     const uint32_t *pixels = (const uint32_t *)region(env, source, 0, width * height * 4);
     const uint8_t *rows = region(env, occupied, 0, height * 5);
-    uint32_t *bounds = (uint32_t *)region(env, snapshot, 0, height * 8);
+    uint32_t *bounds = (uint32_t *)region(env, snapshot, 0, height * 16);
     if (!pixels || !rows || !bounds || (((uintptr_t)pixels | (uintptr_t)bounds) & 3)) return JNI_FALSE;
-    jlong capacity = (*env)->GetDirectBufferCapacity(env, snapshot) / 4 - 2 * height;
-    if (capacity > 1920 * 1080) return JNI_FALSE;
+    jlong capacity = (*env)->GetDirectBufferCapacity(env, snapshot) / 4 - 4 * height;
+    if (capacity < 0 || capacity > 1920 * 1080) return JNI_FALSE;
     return update_rows(pixels, rows, width, height, bounds, (int)capacity, valid) ? JNI_TRUE : JNI_FALSE;
 }

@@ -576,6 +576,54 @@ class MaskReadAheadTest {
     }
 
     @Test
+    fun producerCanPublishWhileThePreviousMaskIsBeingBlended() {
+        val q = MaskReadAhead(64)
+        prime(q)
+        val entered = CountDownLatch(1)
+        val publish = CountDownLatch(1)
+        val published = CountDownLatch(1)
+        val task = assertNotNull(q.task(pts(24)) { ms, bytes, offset, length ->
+            if (ms == pts(26)) {
+                entered.countDown()
+                publish.await(5, TimeUnit.SECONDS)
+            }
+            if (ms == pts(27)) published.countDown()
+            store(ms, bytes, offset, length)
+        })
+        val worker = thread { task() }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(q.read(pts(25), true) { data, offset, _ ->
+                publish.countDown()
+                assertTrue(published.await(2, TimeUnit.SECONDS))
+                assertEquals(pts(25), data.getLong(offset))
+                true
+            })
+        } finally {
+            publish.countDown()
+            worker.join(5000)
+        }
+        assertFalse(worker.isAlive)
+        assertTrue(consume(q, pts(26)))
+        assertTrue(consume(q, pts(27)))
+    }
+
+    @Test
+    fun resetDuringReplayInvalidatesTheResultAndCannotRecycleTheBorrowedBytes() {
+        val q = MaskReadAhead(128, restore = { _, _, _ -> true })
+        prime(q)
+        assertNotNull(q.task(pts(24), ::store)).invoke()
+        assertFalse(q.read(pts(25), true) { data, offset, _ ->
+            q.reset()
+            assertNull(q.beginStills())
+            assertEquals(pts(25), data.getLong(offset))
+            true
+        })
+        assertNotNull(q.beginStills())
+        assertFalse(consume(q, pts(26)))
+    }
+
+    @Test
     fun aCompletedFrameDoesNotWaitBehindTheProducerAndResetCancelsAnInFlightWrite() {
         val q = MaskReadAhead(128)
         prime(q)

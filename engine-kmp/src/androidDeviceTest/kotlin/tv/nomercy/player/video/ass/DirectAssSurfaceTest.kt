@@ -148,6 +148,48 @@ class DirectAssSurfaceTest {
     }
 
     @Test
+    fun unchangedPixelsBetweenTwoRecolouredDrawingsNeedNoUpload() {
+        assumeTrue(DirectAssSurface.available)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        try {
+            renderer.storageSize(1920, 1080)
+            renderer.frameSize(1920, 1080)
+            renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") + buildString {
+                appendLine("Dialogue: 0,0:00:01.00,0:00:04.00,Skeleton,,0,0,0,," +
+                    """{\an7\pos(100,880)\bord0\shad0\p1}m 0 0 l 1640 0 1640 100 0 100""")
+                for (x in listOf(100, 1640)) {
+                    appendLine("Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,," +
+                        """{\an7\pos($x,880)\bord0\shad0\1c&H00FF00&\p1}m 0 0 l 100 0 100 100 0 100""")
+                }
+            })
+            val surface = DirectAssSurface(1920, 1080, false, true)
+            val image = IntArray(1920 * 1080)
+            var original = 0
+            for (ms in listOf(1100L, 2100L, 3100L, 4100L)) {
+                assertTrue(surface.prepare(renderer, ms))
+                surface.preparePackedUpload()
+                surface.uploadPacked { x, y, columns, rows, buffer ->
+                    if (ms == 2100L || ms == 3100L) assertTrue(x + columns <= 320 || x >= 1536)
+                    val data = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
+                    repeat(rows) { i -> data.get(image, (y + i) * 1920 + x, columns) }
+                }
+                val edge = image[930 * 1920 + 150]
+                if (ms == 1100L) original = edge
+                if (ms == 4100L) {
+                    assertTrue(image.all { it == 0 })
+                } else {
+                    assertTrue(original != 0 && image[930 * 1920 + 870] == original)
+                    assertTrue(edge == image[930 * 1920 + 1690])
+                    assertTrue((edge != original) == (ms == 2100L))
+                }
+            }
+        } finally {
+            renderer.release()
+        }
+    }
+
+    @Test
     fun packedHistoryTracksSubmissionsAcrossClearPreviewAndFailedWrite() {
         assumeTrue(DirectAssSurface.available)
         val surface = DirectAssSurface(320, 180, false, true)
