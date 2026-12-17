@@ -13,15 +13,16 @@ runs:
       shell: bash
       run: |
         source versions.env
+        echo "archive=$PWD/build/dist/libass-$LIBASS_PAYLOAD_VERSION-wasm.tar.gz" >> "$GITHUB_OUTPUT"
         echo "version=$LIBASS_PAYLOAD_VERSION" >> "$GITHUB_OUTPUT"
         echo "emsdk=$EMSCRIPTEN_VERSION" >> "$GITHUB_OUTPUT"
         echo "tree=$(git rev-parse HEAD:native)" >> "$GITHUB_OUTPUT"
 
     - name: Reuse the worker for these exact inputs
       id: archive
-      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
-        path: ${{ inputs.checkout }}/native/build/dist/libass-${{ steps.native.outputs.version }}-wasm.tar.gz
+        path: ${{ steps.native.outputs.archive }}
         key: libass-wasm-${{ runner.os }}-${{ runner.arch }}-${{ steps.native.outputs.tree }}
 
     - name: Use the release compiler
@@ -51,5 +52,15 @@ runs:
       env:
         VERSION: ${{ steps.native.outputs.version }}
       run: |
+        python3 -B -m unittest discover -s ../native/tests -p test_web_stage.py
         python3 ../native/scripts/stage.py --version "$VERSION" --wasm-only
         node scripts/check-package.mjs
+
+    # Player and Cast invoke this from a nested checkout. Save while
+    # the path from the build step still resolves, before job cleanup.
+    - name: Cache the verified worker archive
+      if: steps.archive.outputs.cache-hit != 'true' && steps.archive.outputs.cache-primary-key != ''
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ steps.native.outputs.archive }}
+        key: ${{ steps.archive.outputs.cache-primary-key }}
