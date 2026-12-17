@@ -511,14 +511,19 @@ it('keeps the sample index when the first playing callback precedes the counter 
 });
 
 it.each([
-  { confirmed: 21, immediate: true },
-  { confirmed: 20, immediate: false },
-  { confirmed: undefined, immediate: false },
-])('only captures the next RGB picture early for a confirmed recovery tick ($confirmed)', async ({ confirmed, immediate }) => {
+  { rate: 1, confirmed: 21, immediate: true },
+  { rate: 1, confirmed: 20, immediate: false },
+  { rate: 1, confirmed: undefined, immediate: false },
+  { rate: 0, confirmed: 21, immediate: true },
+  { rate: 0, confirmed: 20, immediate: false },
+  { rate: 0, confirmed: undefined, immediate: false },
+])('only captures the next RGB picture early for a confirmed recovery tick ($confirmed, previous rate $rate)', async ({
+  rate, confirmed, immediate,
+}) => {
   const { presenter, video, renderer } = countedVideo(0.04);
   video.playbackRate = 1;
   const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
-  await presenter.present(time, video);
+  await presenter.present({ ...time, rate }, video);
   expect(presenter.indexedFrameCount(video)).toBe(20);
   expect(presenter.indexedFrameCount(source())).toBeUndefined();
   const acquired: number[] = [];
@@ -564,6 +569,82 @@ it('does not upload the pinned RGB picture again on a callback between confirmed
   presenter.reset();
   expect(closed).toHaveBeenCalledTimes(3);
 });
+
+it.each(['callback', 'recovery'])('coalesces a queued RGB %s after the other path commits its tick', async first => {
+  const { presenter, video, renderer, paint, closed } = countedVideo(0.04);
+  video.playbackRate = 1;
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(time, video);
+  video.frames++;
+  video.currentTime = 0.08;
+  const callback = { ...time, mediaTimeMs: 80, display: submission(true) };
+  const recovery = { ...time, mediaTimeMs: 80, recoveredCount: 21 };
+  const running = presenter.present(first === 'callback' ? callback : recovery, video);
+  const queued = presenter.present(first === 'callback' ? recovery : callback, video);
+  await running;
+  expect((await queued).kind).toBe('unchanged');
+  expect(presenter.queueStats()).toEqual({ queued: 1, replaced: 0 });
+  expect(renderer.render).toHaveBeenCalledTimes(2);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(closed).toHaveBeenCalledTimes(1);
+  video.frames++;
+  video.currentTime = 0.14;
+  await presenter.present({ ...callback, mediaTimeMs: 140 }, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80, 140]);
+  presenter.reset();
+  expect(closed).toHaveBeenCalledTimes(3);
+});
+
+function timedVideo() {
+  const fixture = countedVideo(0.04);
+  const { video, closed } = fixture;
+  video.playbackRate = 1;
+  vi.stubGlobal('VideoFrame', class {
+    timestamp = Math.round(video.currentTime * 1e6);
+    format = 'I420';
+    colorSpace = { transfer: 'bt709' };
+    close = closed;
+  });
+  return fixture;
+}
+
+it.each(['callback', 'recovery'])('coalesces a repeated timestamped %s and closes both packets', async first => {
+  const { presenter, video, renderer, paint, closed } = timedVideo();
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  const callback = { ...time, display: submission(true) };
+  const recovery = { ...time, mediaTimeMs: 37, recoveredCount: 20 };
+  await presenter.present(first === 'callback' ? callback : recovery, video);
+  const duplicate = await presenter.present(first === 'callback' ? recovery : callback, video);
+  expect(duplicate.kind).toBe('unchanged');
+  expect(renderer.render).toHaveBeenCalledOnce();
+  expect(paint).toHaveBeenCalledOnce();
+  expect(closed).toHaveBeenCalledTimes(2);
+  video.currentTime = 0.08;
+  await presenter.present(callback, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80]);
+  expect(closed).toHaveBeenCalledTimes(3);
+  presenter.reset();
+});
+
+it.each(['font', 'track', 'redraw', 'pause', 'jump', 'seek', 'source', 'held'])(
+  'keeps a timestamped redraw on %s', async reason => {
+    const { presenter, video, renderer } = timedVideo();
+    const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+    if (reason === 'held') renderer.render.mockResolvedValueOnce({
+      token: 1, generation: 1, kind: 'held', reason: 'engine-restarting', nextChangeAtMs: null,
+    });
+    await presenter.present(time, video);
+    if (reason === 'font') renderer.stats = () => ({ token: 1, generation: 2 });
+    if (reason === 'track') renderer.stats = () => ({ token: 2, generation: 1 });
+    if (reason === 'seek') presenter.seek();
+    if (reason === 'source') Object.assign(video, { currentSrc: 'https://example.test/other.mp4' });
+    await presenter.present({
+      ...time, rate: reason === 'pause' ? 0 : 1, discontinuity: reason === 'jump' ? 1 : 0,
+      display: reason === 'redraw' ? undefined : submission(true),
+    }, video);
+    expect(renderer.render).toHaveBeenCalledTimes(2);
+    presenter.reset();
+  });
 
 it.each(['font', 'track', 'redraw', 'pause', 'jump'])('keeps an indexed redraw on %s', async reason => {
   const { presenter, video, renderer } = countedVideo(0.04);

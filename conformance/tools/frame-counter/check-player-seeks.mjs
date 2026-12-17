@@ -23,6 +23,7 @@ const { values, positionals: [output] } = parseArgs({
     'clearkey-clip': { type: 'string' },
     continuous: { type: 'boolean', default: false },
     resume: { type: 'boolean', default: false },
+    'resume-height': { type: 'string' },
     ass: { type: 'string' },
     'player-root': { type: 'string' },
     'interval-ms': { type: 'string', default: '500' },
@@ -40,13 +41,17 @@ const fromPlayer = createRequire(path.join(player, 'package.json'));
 const { firefox, chromium } = createRequire(path.join(root, 'engine-web/package.json'))('playwright');
 const { createServer } = await import(pathToFileURL(fromPlayer.resolve('vite')).href);
 const fixtures = path.join(root, 'build/counter');
-const clip = values.clip ?? path.join(fixtures, 'fixture.mp4');
+const heightArg = values['resume-height'];
+if (heightArg !== undefined && (!values.resume || !['720', '1080'].includes(heightArg)))
+  throw Error('Use --resume-height 720 or 1080 with --resume');
+const viewport = heightArg === '1080' ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
+const clip = values.clip ?? path.join(fixtures, heightArg === '1080' ? 'fixture-1080.mp4' : 'fixture.mp4');
 const track = values.ass ?? path.join(fixtures, 'counter.ass');
 const protectedClip = values['clearkey-clip'];
 const continuous = values.continuous;
 if (values.resume && (values.clip || values.ass || protectedClip !== undefined || continuous || buffered ||
-    values.browser !== 'firefox' || values['interval-ms'] !== '500'))
-  throw Error('--resume requires Firefox and the default generated clear counter without seek options');
+    values['interval-ms'] !== '500'))
+  throw Error('--resume requires the generated clear counter without seek options');
 if (continuous && !protectedClip) throw Error('--continuous requires --clearkey-clip');
 if (protectedClip !== undefined) {
   if (!values.clip || !protectedClip) throw Error('Provide both generated counter clips and their ASS');
@@ -71,7 +76,7 @@ async function measure(page, url, resume) {
   });
   await page.goto(new URL('/e2e/fixture-full.html', url).href);
   await page.waitForFunction(() => window.__playerReady);
-  await page.addStyleTag({ content: '#player{width:1280px!important;height:720px!important}body{overflow:hidden}' });
+  await page.addStyleTag({ content: `#player{width:${viewport.width}px!important;height:${viewport.height}px!important}body{overflow:hidden}` });
   await page.evaluate(async () => {
     const p = window.player;
     if (window.AssSubtitlesPlugin?.id !== 'ass-subtitles') throw Error('Expected the ass-subtitles player plugin');
@@ -82,7 +87,7 @@ async function measure(page, url, resume) {
   await page.waitForFunction(() => window.player.videoElement.readyState >= 2);
   if (resume) {
     try {
-      const result = await page.evaluate(playResume, resume.start);
+      const result = await page.evaluate(playResume, { start: resume.start, ...viewport });
       const data = { ...result, suppress: resume.suppress, errors };
       return { ...data, ...summarizeResume(data) };
     } finally {
@@ -256,7 +261,7 @@ try {
     ? await chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome' })
     : await firefox.launch({ firefoxUserPrefs });
   try {
-    const open = () => browser.newPage({ viewport: { width: 1280, height: 720 } });
+    const open = () => browser.newPage({ viewport, ...(values.resume && { screen: viewport }) });
     const url = server.resolvedUrls.local[0];
     if (values.resume) {
       const runs = [];
@@ -271,7 +276,7 @@ try {
               'matching,', run.missing.length, 'missing, longest interval', run.longestMs, 'ms');
             const passed = runs.length === 6 && runs.every(r => r.passed);
             fs.writeFileSync(path.join(output, 'timing.json'),
-              JSON.stringify({ browser: browser.version(), runs, passed }, null, 2) + '\n');
+              JSON.stringify({ browser: browser.version(), engine: values.browser, viewport, runs, passed }, null, 2) + '\n');
           } finally {
             await page.close();
           }

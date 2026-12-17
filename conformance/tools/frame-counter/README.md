@@ -6,7 +6,7 @@ private. Use a new directory for each run. Python 3, FFmpeg and ffprobe are
 required for the reference video. Install numpy and fonttools in your Python
 environment.
 
-## Inspect every composite after resuming in Firefox
+## Inspect every composite after resuming in Firefox or Chrome
 
 Use the generated clear 1280 × 720, 24000/1001 counter at
 `build/counter/fixture.mp4` and `build/counter/counter.ass`, a built web
@@ -17,10 +17,23 @@ Firefox installed, run from the libass root into a new directory.
 node conformance/tools/frame-counter/check-player-seeks.mjs build/resume --resume
 ```
 
+For 1080p, scale the same test pattern and keep the original ASS script.
+The player scales the ASS drawings from their script resolution. This test
+checks both the decoded and rendered dimensions before reading any pixels.
+
+```sh
+ffmpeg -n -i build/counter/fixture.mp4 -vf scale=1920:1080 -c:v libx264 -crf 14 -g 24 -c:a copy -movflags +faststart build/counter/fixture-1080.mp4
+node conformance/tools/frame-counter/check-player-seeks.mjs build/resume-1080 --resume --resume-height 1080
+```
+
+Add `--browser chrome` to run either resolution with installed Chrome.
+Use a fresh output directory for each run. The report records the engine,
+browser version and requested dimensions.
+
 The six runs start at 5, 8 and 12 seconds. Each position plays for six
 seconds with regular video callbacks and again with playing callbacks
 suppressed. The test reads a single row from the player's output canvas
-on every submission. It accepts only the default clear fixture. The
+on every submission. It accepts only the generated clear fixtures. The
 protected playback tests use a separate path without canvas reads.
 
 Keep `timing.json`. It includes every picture number, ASS number, media
@@ -28,6 +41,10 @@ time and elapsed time. Each run needs all 144 moving pictures after the
 paused sample, matching codes and timestamps, no reversals or browser
 drops, and no interval above 60 ms from play to the first change or
 between changes. Repeated submissions never restart this interval.
+Playback must cover the full six seconds of media time. The test keeps
+sampling through startup delays and fails if the wall time from the play
+request reaches 6200 ms. Both the commit and readback limits still apply
+during startup and until the end of the measurement.
 The request log records when the player asked for each render, the
 reported submission and display deadlines when available, and the count
 used for recovery. Times are in milliseconds from play, except for media

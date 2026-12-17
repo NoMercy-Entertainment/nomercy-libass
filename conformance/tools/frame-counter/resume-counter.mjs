@@ -1,7 +1,7 @@
-// The generated clear 720p counter runs at 24000/1001. Sample only the
+// The generated clear counter runs at 24000/1001. Sample only the
 // output canvas of this fixture, immediately after each composite. Browser
 // screenshots can stall Firefox long enough to lose several decoder ticks.
-export function summarizeResume({ start, end, suppress, paints, delivered, suppressed, drops, errors }) {
+export function summarizeResume({ start, end, wallMs, suppress, paints, delivered, suppressed, drops, errors }) {
   const first = Math.floor(start * 24000 / 1001);
   const last = Math.floor((start + 6) * 24000 / 1001);
   const missing = new Set(Array.from({ length: last - first }, (_, i) => first + i + 1));
@@ -41,10 +41,12 @@ export function summarizeResume({ start, end, suppress, paints, delivered, suppr
     missing.delete(picture);
   }
   const active = suppress ? suppressed > 100 && delivered === 0 : delivered > 100 && suppressed === 0;
-  const passed = active && Math.abs(end - start - 6) < 0.2 && !errors.length && drops === 0 && matching === paints.length &&
+  const complete = end >= start + 6 && end < start + 6.2 && Number.isFinite(wallMs) &&
+    wallMs >= previousElapsed && wallMs < 6200;
+  const passed = active && complete && !errors.length && drops === 0 && matching === paints.length &&
     validTimes && !missing.size && !outOfOrder && !over60 && !lateCommits.length;
   return { expected: last - first, missing: [...missing], matching, outOfOrder, over60, longestMs,
-    lateTransitions, validTimes, passed, ...(hasCommits && { lateCommits, longestCommitMs, longestReadbackMs }) };
+    lateTransitions, validTimes, complete, passed, ...(hasCommits && { lateCommits, longestCommitMs, longestReadbackMs }) };
 }
 
 // Installed in a new browser context per case, before the player starts.
@@ -66,7 +68,7 @@ export function monitorCallbacks(suppress) {
   };
 }
 
-export async function playResume(start) {
+export async function playResume({ start, width, height }) {
   const player = window.player;
   const video = player.videoElement;
   const plugin = player.getPlugin(window.AssSubtitlesPlugin);
@@ -80,15 +82,20 @@ export async function playResume(start) {
   await new Promise(resolve => setTimeout(resolve, 200));
   const canvas = document.querySelector('canvas.nomercy-libass-box');
   const source = new URL('/clock.mp4', location.href).href;
-  if (video.mediaKeys || video.currentSrc !== source || canvas?.width !== 1280 || canvas.height !== 720)
-    throw Error('Expected the generated clear 720p counter');
+  if (video.mediaKeys || video.currentSrc !== source || video.videoWidth !== width || video.videoHeight !== height ||
+      canvas?.width !== width || canvas.height !== height)
+    throw Error(`Expected the generated clear ${width}×${height} counter and a matching output canvas`);
   const gl = canvas.getContext('webgl2');
   const ctx = gl ? null : canvas.getContext('2d');
-  const row = new Uint8Array(1280 * 4);
+  // The full HD fixture scales the same 16 squares and their margins.
+  // Read only the centre row of the bars in the rendered player output.
+  const scale = width / 1280;
+  const y = Math.floor(146 * scale);
+  const row = new Uint8Array(width * 4);
   function decode(x) {
     let code = 0;
     for (let bit = 0; bit < 16; bit++) {
-      const offset = (x + 32 * bit + 16) * 4;
+      const offset = (x + 32 * bit + 16) * scale * 4;
       const value = row[offset];
       if ((value > 50 && value < 200) || row[offset + 3] < 220) return -1;
       code = code * 2 + Number(value >= 200);
@@ -125,15 +132,20 @@ export async function playResume(start) {
       paints.push({ beforeCommit, committed, elapsed: performance.now() - begin, mediaTimeMs, picture: -1, subtitle: -1 });
       return;
     }
-    if (gl) gl.readPixels(0, 720 - 147, 1280, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
-    else row.set(ctx.getImageData(0, 146, 1280, 1).data);
+    if (gl) gl.readPixels(0, height - 1 - y, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
+    else row.set(ctx.getImageData(0, y, width, 1).data);
     paints.push({ beforeCommit, committed, elapsed: performance.now() - begin, mediaTimeMs,
       picture: decode(20), subtitle: decode(748) });
   };
   try {
     await video.play();
     await new Promise(resolve => setTimeout(resolve, 6000));
-    return { start, end: video.currentTime, requests, paints, drops: quality() - dropped,
+    // The play promise can resolve before the media clock advances.
+    // Keep measuring every commit until the full media interval has
+    // played, with an independent wall limit for stalls and late starts.
+    while (video.currentTime < start + 6 && performance.now() - begin < 6200)
+      await new Promise(resolve => setTimeout(resolve, 5));
+    return { start, end: video.currentTime, wallMs: performance.now() - begin, requests, paints, drops: quality() - dropped,
       delivered: window.resumeCounts.delivered - before.delivered,
       suppressed: window.resumeCounts.suppressed - before.suppressed };
   } finally {

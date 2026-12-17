@@ -73,6 +73,8 @@ export class FramePresenter {
   private pending: VideoFrame | undefined;
   private paired: {
     source: HTMLVideoElement;
+    url: string;
+    timestamped: boolean;
     untimed: boolean;
     seeking?: boolean;
     frame: RenderedFrame;
@@ -314,6 +316,17 @@ export class FramePresenter {
     this.unpaintedOverlay = false;
   }
 
+  // The decoder monitor and the browser callback can report the same
+  // picture in either order. Check the last completed paint, including
+  // when the second notification was queued while the first was drawing.
+  private alreadyPainted(time: VideoTime, video: HTMLVideoElement, at: number): boolean {
+    const last = this.paired;
+    return !!last && !last.seeking && !video.paused && video.playbackRate === 1 &&
+      time.rate === 1 && last.time.rate === 1 && last.source === video && last.url === video.currentSrc &&
+      time.discontinuity === last.time.discontinuity && last.time.mediaTimeMs === at &&
+      last.frame.kind !== 'held' && this.current(last.frame);
+  }
+
   // Native video and a transparent canvas can be latched independently even
   // inside the same rVFC. Pin the decoded frame before awaiting the worker.
   private async composite(
@@ -360,11 +373,15 @@ export class FramePresenter {
         if (serial !== this.serial || source.seeking || source.currentSrc !== url || !this.pending)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       }
-      // A clipped sample may be delivered twice, first on seek and then
-      // on resume, only a few milliseconds before the next video callback.
+      // A timestamped packet can only be identified after capture.
+      const timestamped = !this.callbackClock && !trackTime && !untimed;
+      if (timestamped && last?.timestamped && (time.display || time.recoveredCount !== undefined) &&
+          this.alreadyPainted(time, source, at))
+        return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: last.frame.nextChangeAtMs };
       const sample = { rate: time.rate, discontinuity: time.discontinuity, mediaTimeMs: at };
       const offset = this.callbackClock ? subtitleOffsetMs(source) : 0;
       const renderTime = offset ? { ...sample, mediaTimeMs: at + offset } : sample;
+      // A clipped sample may arrive on both seek and resume.
       const repeat = resumed && !jumped && last.time.mediaTimeMs === at &&
         last.frame.kind !== 'held' && this.current(last.frame);
       let frame: RenderedFrame = repeat
@@ -408,7 +425,7 @@ export class FramePresenter {
         const pinned = held ?? (this.callbackClock && (!time.rate || origin !== undefined) ? video : undefined);
         if (!held) last?.pinned?.close();
         const clippedSubmission = anchor && at < time.mediaTimeMs - 0.001 ? lateSubmission : undefined;
-        this.paired = { source, frame, untimed, time: sample, count: origin, pinned, clippedSubmission };
+        this.paired = { source, url, timestamped, frame, untimed, time: sample, count: origin, pinned, clippedSubmission };
         if (!time.rate) clearTimeout(this.expiry);
         // Safari can leave over 250 ms between the clipped seek picture
         // and the next callback. An untimed packet cannot be resampled.
@@ -631,11 +648,9 @@ export class FramePresenter {
     // Firefox can send a callback after recovery already painted this
     // picture, or before the next counter tick. A second capture would
     // upload the pinned picture again and delay the next monitor poll.
-    if (video && display && !snapshot && !video.paused && video.playbackRate === 1 && time.rate === 1 &&
-        last?.source === video && last.time.rate === 1 && last.pinned && !last.seeking &&
-        last.clippedSubmission === undefined && last.frame.kind !== 'held' &&
-        count !== undefined && count === last.count && at !== undefined &&
-        at === last.time.mediaTimeMs && this.current(last.frame))
+    if (video && last?.pinned && last.clippedSubmission === undefined && count !== undefined &&
+        count === last.count && (display || time.recoveredCount === count) &&
+        at !== undefined && this.alreadyPainted(time, video, at))
       return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: last.frame.nextChangeAtMs };
     if (video && this.callbackClock && !this.overlayOnly && time.rate > 0 &&
         (at === undefined || (time.rate <= 1 && at !== last?.time.mediaTimeMs))) {
@@ -659,12 +674,13 @@ export class FramePresenter {
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       }
       const delay = ((at ?? time.mediaTimeMs) - clock) / time.rate;
-      // A monitor-confirmed RGB tick can be readable while currentTime
-      // still reports the preceding frame. Waiting for the clock here
-      // lets the next tick replace this picture before we capture it.
+      // A confirmed RGB tick can be readable while the media clock still
+      // reports the preceding picture, including the paused sample on
+      // resume. Only skip the wait for the next indexed picture.
       const sampled = !display && !video.paused && time.recoveredCount === count && time.rate === 1 &&
         video.playbackRate === 1 && last?.source === video &&
-        last.time.rate === 1 && last.time.discontinuity === time.discontinuity && !last.seeking &&
+        (last.time.rate === 1 || last.time.rate === 0) && !last.seeking &&
+        last.time.discontinuity === time.discontinuity && last.url === video.currentSrc &&
         count !== undefined && last.count !== undefined && count === last.count + 1 &&
         time.mediaTimeMs === clock && at !== undefined && nextVideoSample(video, clock) === at;
       const due = sampled || (displayDue && at !== undefined && Math.abs(at - time.mediaTimeMs) <= 0.001);

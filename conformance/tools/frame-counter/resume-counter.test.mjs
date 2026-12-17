@@ -9,7 +9,7 @@ function series(suppress = false) {
     picture: 120 + i,
     subtitle: 120 + i,
   }));
-  return { start: 5, end: 11, paints, suppress, drops: 0, errors: [],
+  return { start: 5, end: 11, wallMs: 6040, paints, suppress, drops: 0, errors: [],
     delivered: suppress ? 0 : 139, suppressed: suppress ? 139 : 0 };
 }
 
@@ -22,6 +22,20 @@ test('counts distinct pictures independently of matching submissions', () => {
   assert.equal(result.matching, 144);
   assert.deepEqual(result.missing, [263]);
   assert.equal(result.passed, false);
+});
+
+test('requires six seconds of media and bounds the wall clock independently', () => {
+  const run = series();
+  assert.equal(summarizeResume(run).complete, true);
+  for (const change of [{ end: 10.999 }, { end: 11.2 }, { wallMs: 6200 }, { wallMs: 5900 }, { wallMs: NaN }]) {
+    const result = summarizeResume({ ...run, ...change });
+    assert.equal(result.complete, false);
+    assert.equal(result.passed, false);
+  }
+  run.paints.at(-1).elapsed += 25;
+  const late = summarizeResume(run);
+  assert.equal(late.complete, true);
+  assert.equal(late.passed, false);
 });
 
 test('a redraw cannot hide a late transition or a late first frame', () => {
