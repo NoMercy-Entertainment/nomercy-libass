@@ -199,6 +199,9 @@ class DirectAssSurfaceTest {
         try {
             val script = skeletonAss("DejaVu Serif").substringBefore("Dialogue:") + buildString {
                 appendLine("""Dialogue: 3,0:00:00.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(40,40)\clip(0,0,1920,1080)}Text""")
+                // A long solid span and a transparent centre cross the
+                // packet boundary, including the final unpadded bitmap row.
+                appendLine("""Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(7,50)\p1}m 0 0 l 560 0 560 16 0 16 m 70 3 l 70 13 490 13 490 3""")
                 repeat(12) { i ->
                     val color = if (i % 2 == 0) "00FF00" else "0000FF"
                     appendLine("Dialogue: 2,0:00:01.00,0:00:02.50,Skeleton,,0,0,0,," +
@@ -218,6 +221,7 @@ class DirectAssSurfaceTest {
             var narrower = false
             fun draw(s: DirectAssSurface, r: NativeAssRenderer, ms: Long, output: IntArray) {
                 assertTrue(s.prepare(r, ms))
+                if (s === surface) s.preparePackedUpload()
                 if (s === reference) {
                     s.upload { y, count, buffer ->
                         buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(output, y * 1920, count * 1920)

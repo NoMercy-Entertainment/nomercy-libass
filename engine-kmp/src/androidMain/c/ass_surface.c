@@ -230,6 +230,78 @@ static inline int empty8(const uint8_t *src) {
     return word == 0;
 }
 
+// Rows are at most 1920 pixels. Bit 15 in the width marks a lossless
+// sequence of literal packets and repeated coverage bytes. The low seven
+// control bits store count - 1. Never expand a row or read stride padding.
+enum { RUN_ROW = 0x8000 };
+
+static size_t pack_row(uint8_t *dst, size_t room, const uint8_t *src, int width) {
+    if (width < 32) return 0;
+    if (room >= (size_t)width) room = (size_t)width - 1;
+    size_t pos = 0;
+    int start = 0, i = 0;
+    while (i < width) {
+        int count = 0;
+        if (width - i >= 8) {
+            uint64_t word;
+            memcpy(&word, src + i, sizeof word);
+            uint64_t fill = UINT64_C(0x0101010101010101) * src[i];
+            if (word == fill) {
+                count = 8;
+                int limit = width - i < 128 ? width - i : 128;
+                while (limit - count >= 8) {
+                    memcpy(&word, src + i + count, sizeof word);
+                    if (word != fill) break;
+                    count += 8;
+                }
+                while (count < limit && src[i + count] == src[i]) ++count;
+            }
+        }
+        // Check only every fourth literal byte for a run. Skipped bytes
+        // are always included in the next literal packet.
+        if (!count) {
+            i += width - i < 4 ? width - i : 4;
+            if (i - start < 128 && i < width) continue;
+        }
+        if (i > start) {
+            size_t length = (size_t)(i - start);
+            if (room - pos < length + 1) return 0;
+            dst[pos++] = (uint8_t)(length - 1);
+            memcpy(dst + pos, src + start, length);
+            pos += length;
+        }
+        if (count) {
+            if (room - pos < 2) return 0;
+            dst[pos++] = (uint8_t)(0x80 | (count - 1));
+            dst[pos++] = src[i];
+            i += count;
+        }
+        start = i;
+    }
+    return pos;
+}
+
+static size_t unpack_row(uint8_t *out, int width, const uint8_t *src, size_t remaining) {
+    size_t pos = 0;
+    int x = 0;
+    while (x < width) {
+        if (pos == remaining) return 0;
+        uint8_t tag = src[pos++];
+        int n = (tag & 127) + 1;
+        if (n > width - x) return 0;
+        if (tag & 128) {
+            if (pos == remaining) return 0;
+            memset(out + x, src[pos++], (size_t)n);
+        } else {
+            if (remaining - pos < (size_t)n) return 0;
+            memcpy(out + x, src + pos, (size_t)n);
+            pos += n;
+        }
+        x += n;
+    }
+    return pos;
+}
+
 JNIEXPORT jint JNICALL
 Java_tv_nomercy_player_video_ass_DirectAssSurface_packMasks(
     JNIEnv *env, jobject self, jlong address, jobject buffer, jint offset, jint size) {
@@ -254,11 +326,19 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_packMasks(
             while (r - l >= 8 && empty8(src + r - 8)) r -= 8;
             while (r > l && !src[r - 1]) r--;
             RowHeader row = { (uint16_t)(x + l), (uint16_t)(r - l) };
-            if (cap - pos < sizeof row + row.width) return 0;
+            if (cap - pos < sizeof row) return 0;
+            size_t room = cap - pos - sizeof row;
+            uint8_t *payload = out + pos + sizeof row;
+            size_t bytes = pack_row(payload, room, src + l, row.width);
+            if (bytes) {
+                row.width |= RUN_ROW;
+            } else {
+                if (room < row.width) return 0;
+                bytes = row.width;
+                memcpy(payload, src + l, bytes);
+            }
             memcpy(out + pos, &row, sizeof row);
-            pos += sizeof row;
-            memcpy(out + pos, src + l, row.width);
-            pos += row.width;
+            pos += sizeof row + bytes;
         }
     }
     return (jint)pos;
@@ -291,9 +371,21 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
             if (len - pos < sizeof row) return JNI_FALSE;
             memcpy(&row, data + pos, sizeof row);
             pos += sizeof row;
-            if (row.x + row.width > width || row.width > len - pos) return JNI_FALSE;
-            if (row.width) blend(pixels + y * width + row.x, data + pos, row.width, table, color);
-            pos += row.width;
+            uint8_t decoded[1920];
+            int encoded = row.width & RUN_ROW;
+            row.width &= ~RUN_ROW;
+            if (row.x + row.width > width) return JNI_FALSE;
+            const uint8_t *mask = data + pos;
+            if (encoded) {
+                size_t used = unpack_row(decoded, row.width, mask, len - pos);
+                if (!used || used >= row.width) return JNI_FALSE;
+                pos += used;
+                mask = decoded;
+            } else {
+                if (row.width > len - pos) return JNI_FALSE;
+                pos += row.width;
+            }
+            if (row.width) blend(pixels + y * width + row.x, mask, row.width, table, color);
             cover(rows, columns, tiles, y, row.x, row.width);
         }
     }

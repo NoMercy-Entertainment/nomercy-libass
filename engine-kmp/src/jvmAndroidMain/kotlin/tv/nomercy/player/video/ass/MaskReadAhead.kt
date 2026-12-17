@@ -27,10 +27,11 @@ internal class MaskReadAhead(
 
     private val ready = ArrayDeque<Slot>()
     private val history = LongArray(24)
-    // Pausing provides idle time for at most two cycles. Normal playback
-    // stays one cycle ahead, allowing a larger initial queue to drain
-    // without immediately competing with the decoder. Same byte budget.
-    private val pauseLimit = history.size * 2
+    // Allow two cycles while paused or after the first observed cycle.
+    // Keep the original one-cycle limit during startup. The byte limit
+    // still applies even for a run of expensive, densely layered masks.
+    private val maxFrames = history.size * 2
+    private var pausedAt = -1L
     private val regular = BooleanArray(history.size)
     private var cursor = 0
     private var count = 0
@@ -47,6 +48,7 @@ internal class MaskReadAhead(
         epoch++
         count = 0
         current = -1L
+        pausedAt = -1L
         minSpace = 1
     }
 
@@ -100,6 +102,7 @@ internal class MaskReadAhead(
 
     private fun record(ms: Long) {
         if (ms == current) return
+        if (ms < current || ms - current > 43L) pausedAt = -1L
         val elapsed = ms - history[cursor]
         // A 41 ms step next to a single off-grid timestamp can shrink
         // to 40 ms. Only accept that step on an established 1001 ms cycle.
@@ -157,7 +160,7 @@ internal class MaskReadAhead(
         val token = epoch
         return {
             val paused = originUs >= 0L
-            val limit = if (paused) pauseLimit else history.size
+            val limit = if (paused) maxFrames else history.size
             for (i in 0 until limit) {
                 if (!writeOne(token, originUs, paused && i == 0, pack)) break
             }
@@ -183,7 +186,12 @@ internal class MaskReadAhead(
                 }
             }
         }
-        val limit = if (originUs >= 0L) pauseLimit else history.size
+        // Let the first cycle drain after a pause. Filling it immediately
+        // competes with the decoder at exactly the resume boundary.
+        if (originUs >= 0L) pausedAt = current
+        val stable = inputs != null && count > history.size &&
+            (pausedAt < 0L || current - pausedAt > 1001L)
+        val limit = if (originUs >= 0L || stable) maxFrames else history.size
         if (ready.size >= limit) return null
         val last = ready.lastOrNull()?.ms ?: current
         val submitted = inputs?.next(last)
@@ -196,7 +204,8 @@ internal class MaskReadAhead(
                 current + (delta + 12L) / 24_000L
             } else {
                 if (count <= history.size || inputs?.atTail(current, last) == false) return null
-                history[(cursor + ready.size) % history.size] + 1001L
+                val cycle = 1 + ready.size / history.size
+                history[(cursor + ready.size) % history.size] + cycle * 1001L
             }
             if (prediction - last !in 41L..43L) return null
             prediction

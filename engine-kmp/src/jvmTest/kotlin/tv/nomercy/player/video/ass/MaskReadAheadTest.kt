@@ -32,6 +32,23 @@ class MaskReadAheadTest {
         }
 
     @Test
+    fun establishedInputCanPrepareTwoCyclesWithoutRepeatingTheFirstCycle() {
+        for (phase in 0..23) {
+            fun stamp(i: Int) = pts(phase + i)
+            val inputs = AssInputTimes()
+            val q = MaskReadAhead(1024, inputs)
+            for (i in 0..24) {
+                inputs.offer(stamp(i) * 1000)
+                assertFalse(consume(q, stamp(i)))
+            }
+            inputs.offer(stamp(25) * 1000)
+            repeat(3) { assertNotNull(q.task(stamp(24), ::store)).invoke() }
+            for (i in 25..72) assertTrue(consume(q, stamp(i)), "phase=$phase i=$i")
+            assertFalse(consume(q, stamp(73)))
+        }
+    }
+
+    @Test
     fun pausedOriginKeepsItsFractionalPhaseWithoutInventingDecoderSamples() {
         for (phase in listOf(0L, 167L, 500L, 999L)) {
             val inputs = AssInputTimes()
