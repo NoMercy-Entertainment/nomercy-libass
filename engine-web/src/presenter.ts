@@ -526,6 +526,20 @@ export class FramePresenter {
       // cannot be visible at normal speed. Rebase on the confirmed MP4 PTS.
       if (estimate === undefined || time.rate <= 0 || time.rate > 1 || overtaken(value)) return estimate;
       const clock = video.currentTime * 1000;
+      // Firefox may trim the first decoded picture on resume. The
+      // count then advances once while the clock skips several samples.
+      // Use the callback's exact indexed successor or, for a clipped
+      // callback, wait for the next boundary after a confirmed tick.
+      if (last.source === video && last.time.rate === 0 && time.rate === 1 && !last.seeking && !video.paused &&
+          value >= last.count && value <= last.count + 1) {
+        const elapsed = advanceVideoTime(video, estimate, 2);
+        if (elapsed !== undefined && elapsed <= clock) {
+          const next = nextVideoSample(video, clock);
+          if (next !== undefined && display && Math.abs(next - time.mediaTimeMs) <= 0.001) return next;
+          if (next !== undefined && value > last.count && time.mediaTimeMs >= elapsed && time.mediaTimeMs < next &&
+              advanceVideoTime(video, elapsed, 1) === next && next - clock <= clock - elapsed) return next;
+        }
+      }
       // At a clipped seek the first real picture can already belong to
       // the previous count. Require the exact adjacent MP4 timestamp and
       // a callback submitted for immediate display before rebasing.
@@ -549,6 +563,15 @@ export class FramePresenter {
     };
     let count = snapshot && !snapshot.deferred ? snapshot.count : counter();
     let at = indexed(count);
+    // A clipped notification can precede the first decoder tick. Keep
+    // the paused index so the tick can still recover the resume sample.
+    if (video && display && last?.source === video && last.time.rate === 0 && time.rate === 1 &&
+        count === last.count && at !== undefined && at === last.time.mediaTimeMs && !last.seeking) {
+      const elapsed = advanceVideoTime(video, at, 2);
+      const clock = video.currentTime * 1000;
+      if (elapsed !== undefined && elapsed <= clock && time.mediaTimeMs >= elapsed)
+        return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+    }
     // After a wait the callback still refers to the original sample.
     // Apply each observed increment once instead of clamping a new count
     // to that stale callback or charging the same correction twice.

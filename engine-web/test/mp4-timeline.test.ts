@@ -284,6 +284,74 @@ it('requires a readable sample table before using an RGB decoder count', async (
   presenter.reset();
 });
 
+function resumeSource() {
+  const { presenter, video, renderer } = countedVideo(0);
+  const table = box('stbl',
+    box('stsz', words(0, 0, 6)),
+    box('stts', words(0, 1, 6, 40)));
+  const track = box('trak', box('mdia',
+    box('mdhd', words(0, 0, 0, 1000, 240)),
+    box('hdlr', words(0, 0, 0x76696465)),
+    box('minf', table)));
+  const bytes = [...box('ftyp', words(0, 0)), ...box('moov', track)];
+  vi.stubGlobal('fetch', vi.fn(async () => partial(bytes)));
+  return { presenter, video, renderer };
+}
+
+it.each([true, false])('reanchors a skipped RGB sequence on resume (callback %s)', async (callback) => {
+  const { presenter, video, renderer } = resumeSource();
+  const time = { mediaTimeMs: 0, rate: 0, discontinuity: 0 };
+  await presenter.present(time, video);
+  video.currentTime = 0.152;
+  video.frames++;
+  const display = { presentationTime: 123, expectedDisplayTime: 130, presentedFrames: 29 };
+  await presenter.present({ ...time, rate: 1, mediaTimeMs: callback ? 160 : 152,
+    display: callback ? display : undefined }, video);
+  video.currentTime = 0.203;
+  video.frames++;
+  await presenter.present({ ...time, rate: 1, mediaTimeMs: 200 }, video);
+  const positions = renderer.render.mock.calls.map(([t]) => t.mediaTimeMs);
+  expect(positions[0]).toBeCloseTo(0);
+  expect(positions.slice(1)).toEqual([160, 200]);
+  presenter.reset();
+});
+
+it('keeps the paused origin when a clipped resume notification precedes the first RGB tick', async () => {
+  const { presenter, video, renderer } = resumeSource();
+  const time = { mediaTimeMs: 0, rate: 0, discontinuity: 0 };
+  await presenter.present(time, video);
+  video.currentTime = 0.145;
+  const display = { presentationTime: 123, expectedDisplayTime: 130, presentedFrames: 29 };
+  await presenter.present({ ...time, rate: 1, mediaTimeMs: 150, display }, video);
+  expect(renderer.render).toHaveBeenCalledOnce();
+  video.frames++;
+  await presenter.present({ ...time, rate: 1, mediaTimeMs: 145 }, video);
+  expect(renderer.render).toHaveBeenCalledTimes(2);
+  expect(renderer.render.mock.calls[1]?.[0].mediaTimeMs).toBe(160);
+  presenter.reset();
+});
+
+it('does not rebase on a stale indexed clock after a new seek', async () => {
+  const { presenter, video, renderer } = resumeSource();
+  await presenter.present({ mediaTimeMs: 0, rate: 0, discontinuity: 0 }, video);
+  presenter.seek();
+  video.currentTime = 0.149;
+  video.frames++;
+  await presenter.present({ mediaTimeMs: 149, rate: 1, discontinuity: 1 }, video);
+  expect(renderer.render.mock.calls.at(-1)?.[0].mediaTimeMs).toBe(120);
+  presenter.reset();
+});
+
+it('does not interpret the playback clock as a new picture without a tick or a callback', async () => {
+  const { presenter, video, renderer } = resumeSource();
+  const time = { mediaTimeMs: 0, rate: 0, discontinuity: 0 };
+  await presenter.present(time, video);
+  video.currentTime = 0.152;
+  await presenter.present({ ...time, rate: 1, mediaTimeMs: 152 }, video);
+  expect(renderer.render).toHaveBeenCalledOnce();
+  presenter.reset();
+});
+
 it('reanchors the RGB counter after a live seek and ignores an early callback on pause', async () => {
   const { renderer, presenter, video } = countedVideo(0.14);
   const time = { mediaTimeMs: 140, discontinuity: 0, rate: 1 };
