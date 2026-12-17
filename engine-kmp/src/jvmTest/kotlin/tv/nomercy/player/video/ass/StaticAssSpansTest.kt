@@ -62,6 +62,22 @@ class StaticAssSpansTest {
     }
 
     @Test
+    fun blurredClipsUseOnlyTheStaticBoundariesInsideTheIdleWindow() {
+        val clip = """{\an7\clip(1,1,80,80)\blur8\p1}m 0 0 l 10 0 10 10 0 10"""
+        val preceding = "Dialogue: 1,0:00:01.80,0:00:02.00,Default,,0,0,0,,"
+        fun schedule(text: String, ms: Long = 1100L, first: String = clip.replace("blur8", "blur2")) =
+            assertNotNull(StaticAssSpans.index((track(text) + "\n" + preceding + first).encodeToByteArray()))
+                .upcomingBlurredClip(ms)?.toList()
+        assertEquals(listOf(1800L, 2000L), schedule(clip))
+        assertEquals(listOf(1800L, 2000L), schedule(clip.replace("blur8", "blur16")))
+        assertNull(schedule(clip.replace("blur8", "blur7.5")))
+        assertNull(schedule(clip, 1401L))
+        assertNull(schedule(clip, first = "text"))
+        assertNull(schedule("""{\fad(100,0)}$clip"""))
+        assertNull(schedule(clip, first = """{\move(0,0,10,10)}$clip"""))
+    }
+
+    @Test
     fun onlyAStillBeforeSustainedMovingDrawingsCanSupplyPreviewTime() {
         fun moving(start: String, end: String, count: Int) = buildString {
             repeat(count) {

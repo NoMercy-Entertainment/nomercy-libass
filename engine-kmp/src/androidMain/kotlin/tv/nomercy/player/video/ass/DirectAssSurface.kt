@@ -29,12 +29,12 @@ public class DirectAssSurface(
 
     /** Experimental. Call once at creation, only with the memory guard enabled. */
     public fun enableReadAhead() {
-        if (cache.adaptive && ahead == null) ahead = MaskReadAhead()
+        if (cache.adaptive && ahead == null) ahead = MaskReadAhead(restore = ::restoreStill)
     }
 
     /** Prefer submitted media times to extrapolation, including the first cycle. */
     public fun enableReadAhead(inputs: AssInputTimes) {
-        if (cache.adaptive && ahead == null) ahead = MaskReadAhead(inputs = inputs)
+        if (cache.adaptive && ahead == null) ahead = MaskReadAhead(inputs = inputs, restore = ::restoreStill)
     }
 
     /** Stop requesting future frames when the overlay releases its texture. */
@@ -115,7 +115,7 @@ public class DirectAssSurface(
                 renderer.copyAhead(token, pts) { address -> packMasks(address, data, offset, length) }
             }?.let { return it }
         }
-        return renderer.cachePreview(token, ms, cache)
+        return renderer.cachePreview(token, ms, cache, queue, ::packMasks)
     }
 
     /**
@@ -134,6 +134,12 @@ public class DirectAssSurface(
     }
 
     private var dirty = true
+
+    private fun restoreStill(bytes: ByteBuffer, start: Int, length: Int): Boolean {
+        if (!replayMasks(bytes, start, length, rgba, rows)) return false
+        markDirty()
+        return true
+    }
 
     private fun replace(address: Long) {
         val area = composeLayer(address, rgba, rows, width, height, false)

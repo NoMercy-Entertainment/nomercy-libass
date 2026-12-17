@@ -32,6 +32,47 @@ class MaskReadAheadTest {
         }
 
     @Test
+    fun stillStorageRequiresAnIdleQueueAndExpiresOnResetOrMotion() {
+        val inputs = AssInputTimes()
+        var restored = -1L
+        val q = MaskReadAhead(32, inputs) { data, offset, length ->
+            assertEquals(8, length)
+            restored = data.getLong(offset)
+            true
+        }
+        val script = skeletonAss().substringBefore("Dialogue:") +
+            """Dialogue: 0,0:00:01.00,0:00:02.00,Skeleton,,0,0,0,,{\clip(0,0,100,100)}A"""
+        val spans = assertNotNull(StaticAssSpans.index(script.encodeToByteArray()))
+        assertNull(q.beginStills())
+        inputs.offer(0)
+        inputs.offer(41000)
+        assertFalse(consume(q, 0))
+        assertNotNull(q.task(0, ::store)).invoke()
+        assertNull(q.beginStills())
+        assertTrue(consume(q, 41))
+        val ticket = assertNotNull(q.beginStills())
+        assertTrue(q.saveStill(ticket, 1000) { data, offset, room ->
+            assertEquals(32, room)
+            data.putLong(offset, 42L)
+            8
+        })
+        assertFalse(q.saveStill(ticket, 2000) { _, _, room -> room + 1 })
+        assertFalse(q.restoreStill(spans, 999))
+        assertTrue(q.restoreStill(spans, 1000))
+        assertTrue(q.restoreStill(spans, 1999))
+        assertEquals(42L, restored)
+        assertFalse(q.restoreStill(spans, 2000))
+        inputs.offer(83000)
+        assertNotNull(q.task(41, ::store)).invoke()
+        assertFalse(q.restoreStill(spans, 1000))
+        assertFalse(q.saveStill(ticket, 1000) { _, _, _ -> error("stale writer") })
+        assertTrue(consume(q, 83))
+        val next = assertNotNull(q.beginStills())
+        q.reset()
+        assertFalse(q.saveStill(next, 1000) { _, _, _ -> error("reset writer") })
+    }
+
+    @Test
     fun establishedInputCanPrepareTwoCyclesWithoutRepeatingTheFirstCycle() {
         for (phase in 0..23) {
             fun stamp(i: Int) = pts(phase + i)

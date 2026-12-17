@@ -17,6 +17,7 @@ internal class StaticAssSpans private constructor(
     private val boundaries: LongArray,
     private val animated: BooleanArray,
     private val clipStarts: BooleanArray,
+    private val blurredClips: Set<Long>,
     private val movingDrawings: Map<Long, Int>,
     private val bursts: LongArray,
 ) {
@@ -43,6 +44,28 @@ internal class StaticAssSpans private constructor(
         if (i < 0 || i + 2 >= boundaries.size || animated[i] || animated[i + 1] || !clipStarts[i + 1]) return null
         val next = boundaries[i + 1]
         return if (next - ms in 250L..500L) next else null
+    }
+
+    // Several brief clip changes can precede a large blurred drawing.
+    // Use the last long still before that sequence. Never skip an
+    // animation or advance the displayed frame across a boundary.
+    fun upcomingBlurredClip(ms: Long): LongArray? {
+        if (blurredClips.isEmpty()) return null
+        val i = indexAt(ms)
+        if (i < 0 || animated[i] || i + 2 >= boundaries.size || boundaries[i + 1] - ms !in 400L..750L) return null
+        for (j in i + 1 until minOf(i + 17, boundaries.lastIndex)) {
+            val next = boundaries[j]
+            if (next - ms > 2000L || animated[j] || !clipStarts[j]) return null
+            if (next in blurredClips) {
+                // Include one nearby static update to the same artwork.
+                val following = j + 1
+                val include = following < boundaries.lastIndex && boundaries[following] - next <= 500L &&
+                    !animated[following] && boundaries[following] - ms <= 2000L
+                return boundaries.copyOfRange(i + 1, if (include) following + 1 else following)
+            }
+            if (boundaries[j + 1] - next > 400L) return null
+        }
+        return null
     }
 
     // A dense group can be followed immediately by a more expensive one.
@@ -77,6 +100,7 @@ internal class StaticAssSpans private constructor(
         private val timedTag = Regex("""\\(?:k|t|move|fad)""", RegexOption.IGNORE_CASE)
 
         private val drawing = Regex("""\\p[1-9]""")
+        private val heavyBlur = Regex("""\\blur(?:[89]|[1-9][0-9])""")
 
         internal fun millis(s: String): Long? {
             if (!time.matches(s)) return null
@@ -96,6 +120,7 @@ internal class StaticAssSpans private constructor(
             var events = false
             var formatSeen = false
             val clips = HashSet<Long>()
+            val blurred = HashSet<Long>()
             val moves = HashMap<Long, Int>()
             val drawings = HashMap<Long, Int>()
             content.inputStream().bufferedReader(Charsets.UTF_8).useLines { lines ->
@@ -127,7 +152,12 @@ internal class StaticAssSpans private constructor(
                     // (including kt), transforms, motion and both forms of fade.
                     val text = fields[9]
                     val dynamic = if (fields[8].isNotBlank() || timedTag.containsMatchIn(text)) 1 else 0
-                    if ("\\iclip(" in text || "\\clip(" in text) clips.add(start)
+                    if ("\\iclip(" in text || "\\clip(" in text) {
+                        clips.add(start)
+                        if (dynamic == 0 && drawing.containsMatchIn(text) && heavyBlur.containsMatchIn(text)) {
+                            blurred.add(start)
+                        }
+                    }
                     // A hint for speculative work only. Never mark animated
                     // lines static, change their times or rewrite their text.
                     if ("\\move(" in text && drawing.containsMatchIn(text)) {
@@ -152,7 +182,7 @@ internal class StaticAssSpans private constructor(
                 active != 0
             }
             val bursts = keys.filter { (drawings[it] ?: 0) >= 8 }.toLongArray()
-            return StaticAssSpans(keys, animated, BooleanArray(keys.size) { keys[it] in clips }, dense, bursts)
+            return StaticAssSpans(keys, animated, BooleanArray(keys.size) { keys[it] in clips }, blurred, dense, bursts)
         }
     }
 }

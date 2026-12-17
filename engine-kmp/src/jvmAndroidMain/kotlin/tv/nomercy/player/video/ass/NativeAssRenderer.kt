@@ -298,6 +298,7 @@ internal class NativeAssRenderer(
 
     // Only the native comparison state advances during a preview. The CPU
     // buffer, uploaded texture and lastTime still describe the displayed cue.
+    private var restoredStill = false
     private var comparisonAhead = false
     private class Preview(
         val owner: Any,
@@ -306,6 +307,8 @@ internal class NativeAssRenderer(
         val next: Long,
         val cache: DirectMaskBudget?,
         val samples: LongArray?,
+        val clips: LongArray?,
+        val save: ((Long, Long) -> Boolean)?,
     ) {
         @Volatile var cancelled = false
     }
@@ -316,18 +319,29 @@ internal class NativeAssRenderer(
         directOwner === id && staticSpans === index && !comparisonAhead && !fontsDirty &&
             index.sameStill(lastTime, ms) && synchronized(arrivals) { arrivals.isEmpty() }
 
-    internal fun cachePreview(id: Any, ms: Long, cache: DirectMaskBudget? = null): (() -> Long?)? {
+    internal fun cachePreview(
+        id: Any,
+        ms: Long,
+        cache: DirectMaskBudget? = null,
+        queue: MaskReadAhead? = null,
+        pack: ((Long, java.nio.ByteBuffer, Int, Int) -> Int)? = null,
+    ): (() -> Long?)? {
         if (!lock.tryLock()) return null
         try {
             val index = staticSpans ?: return null
-            val still = index.upcomingStill(ms)
+            if (!ready(id, index, ms) || queue?.hasLaterStill(ms) == true) return null
+            val clips = if (cache?.adaptive == true && queue != null && pack != null) index.upcomingBlurredClip(ms) else null
+            val ticket = if (clips != null) queue?.beginStills() else null
+            val save: ((Long, Long) -> Boolean)? = if (ticket != null && queue != null && pack != null) {
+                { pts, address -> queue.saveStill(ticket, pts) { bytes, start, size -> pack(address, bytes, start, size) } }
+            } else null
+            val still = if (save == null) index.upcomingStill(ms) else clips?.last()
             val next = still ?: index.upcomingMotion(ms) ?: return null
-            if (!ready(id, index, ms)) return null
             val samples = if (still != null) null else {
                 if (bitmapCacheMegabytes != 8 || width != 1920 || height != 1080) return null
                 cache?.samples(ms, next) ?: return null
             }
-            val job = Preview(id, index, ms, next, cache, samples)
+            val job = Preview(id, index, ms, next, cache, samples, clips, save)
             return { warm(job) }
         } finally {
             lock.unlock()
@@ -352,7 +366,16 @@ internal class NativeAssRenderer(
             val loaded = checkNotNull(track)
             comparisonAhead = true
             val samples = job.samples
-            if (samples == null) {
+            if (job.clips != null && job.save != null) {
+                val began = System.nanoTime()
+                for (pts in job.clips) {
+                    if (job.cancelled || System.nanoTime() - began >= 300_000_000L ||
+                        synchronized(arrivals) { arrivals.isNotEmpty() }
+                    ) return null
+                    val image = lib.ass_render_frame(target, loaded, pts, null)
+                    if (!job.save.invoke(pts, Pointer.nativeValue(image))) return null
+                }
+            } else if (samples == null) {
                 lib.ass_render_frame(target, loaded, job.next, null)
             } else {
                 val began = System.nanoTime()
@@ -446,7 +469,16 @@ internal class NativeAssRenderer(
             val eligible = plan != null && replaceGroups != null && limit == 15 &&
                 cache?.adaptive == true && width == 1920 && height == 1080 && plan.near(ms)
             if (grouped != null && !eligible) releaseGroups()
-            if (same && staticSpans?.sameStill(lastTime, ms) == true) return true
+            val intervals = staticSpans
+            if (same && intervals?.sameStill(lastTime, ms) == true) return true
+            if (sameOwner && intervals != null && queue?.restoreStill(intervals, ms) == true) {
+                // A stored still has no native comparison baseline. Permit
+                // another preview but force the next real composition.
+                comparisonAhead = false
+                restoredStill = true
+                lastTime = ms
+                return true
+            }
             directOwner = null
             lastStill = null
             imageReader.clear()
@@ -472,7 +504,8 @@ internal class NativeAssRenderer(
                 }
             }
             val head = lib.ass_render_frame(target, loaded, ms, changed)
-            if (!same || comparisonAhead || changed[0] != 0) replace(Pointer.nativeValue(head))
+            if (!same || comparisonAhead || restoredStill || changed[0] != 0) replace(Pointer.nativeValue(head))
+            restoredStill = false
             comparisonAhead = false
             lastTime = ms
             directOwner = id

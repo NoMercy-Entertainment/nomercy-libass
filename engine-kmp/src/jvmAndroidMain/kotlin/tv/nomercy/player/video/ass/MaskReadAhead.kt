@@ -16,6 +16,7 @@ import kotlin.concurrent.withLock
 internal class MaskReadAhead(
     private val capacity: Int = 8 * 1024 * 1024,
     private val inputs: AssInputTimes? = null,
+    private val restore: ((ByteBuffer, Int, Int) -> Boolean)? = null,
 ) {
     private class Slot(val ms: Long, val start: Int, val space: Int) {
         var length = 0
@@ -42,8 +43,49 @@ internal class MaskReadAhead(
     private var disabled = false
     private var minSpace = 1
 
+    // A drained motion queue can lend its existing storage to a sequence
+    // of proven static clips. No second allocation. Each publication
+    // holds the writer lock only for the copy, never for libass rendering.
+    private var stills: MutableList<Slot>? = null
+
+    @Synchronized
+    fun beginStills(): Any? {
+        if (restore == null || store == null || ready.isNotEmpty() || writer.isLocked) return null
+        return ArrayList<Slot>().also { stills = it }
+    }
+
+    fun saveStill(ticket: Any, ms: Long, pack: (ByteBuffer, Int, Int) -> Int): Boolean {
+        if (!writer.tryLock()) return false
+        try {
+            synchronized(this) {
+                val batch = stills ?: return false
+                if (ticket !== batch || ready.isNotEmpty()) return false
+                val offset = batch.lastOrNull()?.let { it.start + it.length } ?: 0
+                val room = capacity - offset
+                if (room == 0) return false
+                val length = pack(checkNotNull(store), offset, room)
+                if (length !in 1..room) return false
+                batch.add(Slot(ms, offset, room).also { it.length = length })
+                return true
+            }
+        } finally {
+            writer.unlock()
+        }
+    }
+
+    @Synchronized
+    fun hasLaterStill(ms: Long): Boolean = (stills?.lastOrNull()?.ms ?: -1L) > ms
+
+    @Synchronized
+    fun restoreStill(spans: StaticAssSpans, ms: Long): Boolean {
+        val batch = stills ?: return false
+        val slot = batch.firstOrNull { spans.sameStill(it.ms, ms) } ?: return false
+        return restore?.invoke(checkNotNull(store), slot.start, slot.length) == true
+    }
+
     @Synchronized
     fun reset() {
+        stills = null
         ready.clear()
         epoch++
         count = 0
@@ -97,7 +139,7 @@ internal class MaskReadAhead(
     // has returned a miss. Never transfer older slots to the new owner.
     @Synchronized
     fun discardPending() {
-        if (ready.isNotEmpty()) reset()
+        if (ready.isNotEmpty() || stills != null) reset()
     }
 
     private fun record(ms: Long) {
@@ -239,6 +281,7 @@ internal class MaskReadAhead(
         }
         try {
             val slot = reserve(token, originUs) ?: return false
+            synchronized(this) { stills = null }
             val bytes = store ?: try {
                 ByteBuffer.allocateDirect(capacity).also { store = it }
             } catch (_: OutOfMemoryError) {
