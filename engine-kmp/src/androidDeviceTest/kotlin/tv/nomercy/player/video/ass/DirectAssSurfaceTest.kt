@@ -12,6 +12,37 @@ import kotlin.test.assertFalse
 
 class DirectAssSurfaceTest {
     @Test
+    fun failedPartialUploadRequiresFullRetryEvenWhenTheNextImageIsClear() {
+        assumeTrue(DirectAssSurface.available)
+        val surface = DirectAssSurface(37, 19)
+        assertTrue(surface.prepare(null, 0))
+        var calls = 0
+        surface.uploadRegions { _, _, _, _, _ -> calls++ }
+        assertTrue(calls == 1)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        try {
+            renderer.storageSize(37, 19)
+            renderer.frameSize(37, 19)
+            renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") +
+                """Dialogue: 1,0:00:00.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(10,10)\p1}m 0 0 l 700 0 700 400 0 400""")
+            assertTrue(surface.prepare(renderer, 1000))
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                surface.uploadRegions { _, _, _, _, _ -> error("interrupted upload") }
+            }
+            assertTrue(surface.prepare(null, 1001))
+            surface.uploadRegions { x, y, columns, count, buffer ->
+                assertTrue(x == 0 && y == 0 && columns == 37 && count == 19)
+                assertFalse(ByteArray(buffer.remaining()).also { buffer.get(it) }.any { it != 0.toByte() })
+                calls++
+            }
+            assertTrue(calls == 2)
+        } finally {
+            renderer.release()
+        }
+    }
+
+    @Test
     fun queuedMasksMatchEveryPixelAcrossMotionSeekFontTrackChangeAndClear() {
         assumeTrue(DirectAssSurface.available)
         val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
@@ -36,10 +67,24 @@ class DirectAssSurfaceTest {
                 r.frameSize(1920, 1080)
                 r.loadTrack(script)
             }
+            var narrower = false
             fun draw(s: DirectAssSurface, r: NativeAssRenderer, ms: Long, output: IntArray) {
                 assertTrue(s.prepare(r, ms))
-                s.upload { y, count, buffer ->
-                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(output, y * 1920, count * 1920)
+                if (s === reference) {
+                    s.upload { y, count, buffer ->
+                        buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(output, y * 1920, count * 1920)
+                    }
+                    return
+                }
+                s.uploadRegions { x, y, columns, count, buffer ->
+                    narrower = narrower || columns < 1920
+                    assertTrue(x >= 0 && columns > 0 && x + columns <= 1920)
+                    assertTrue(buffer.remaining() == ((count - 1) * 1920 + columns) * 4)
+                    val view = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
+                    repeat(count) { row ->
+                        view.position(row * 1920)
+                        view.get(output, (y + row) * 1920 + x, columns)
+                    }
                 }
             }
             fun compare(ms: Long, hit: Boolean) {
@@ -85,6 +130,7 @@ class DirectAssSurfaceTest {
             for (i in 25..48) compare(pts(i), true)
             inputs.reset()
             surface.cancelReadAhead()
+            assertTrue(narrower)
         } finally {
             renderer.release()
             control.release()
@@ -116,10 +162,24 @@ class DirectAssSurfaceTest {
                 r.frameSize(1920, 1080)
                 r.loadTrack(script)
             }
+            var narrower = false
             fun draw(s: DirectAssSurface, r: NativeAssRenderer, ms: Long, output: IntArray) {
                 assertTrue(s.prepare(r, ms))
-                s.upload { y, count, buffer ->
-                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(output, y * 1920, count * 1920)
+                if (s === reference) {
+                    s.upload { y, count, buffer ->
+                        buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(output, y * 1920, count * 1920)
+                    }
+                    return
+                }
+                s.uploadRegions { x, y, columns, count, buffer ->
+                    narrower = narrower || columns < 1920
+                    assertTrue(x >= 0 && columns > 0 && x + columns <= 1920)
+                    assertTrue(buffer.remaining() == ((count - 1) * 1920 + columns) * 4)
+                    val view = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
+                    repeat(count) { row ->
+                        view.position(row * 1920)
+                        view.get(output, (y + row) * 1920 + x, columns)
+                    }
                 }
             }
             fun compare(ms: Long, grouped: Boolean) {
@@ -146,6 +206,7 @@ class DirectAssSurfaceTest {
             compare(2240L, false)
             compare(5000L, false)
             assertFalse(actual.any { it != 0 })
+            assertTrue(narrower)
         } finally {
             renderer.release()
             control.release()

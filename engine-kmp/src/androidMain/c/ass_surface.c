@@ -124,6 +124,35 @@ static int clip(const Image *p, int width, int height, int *left, int *top, int 
     return 1;
 }
 
+// Legacy callers supply one occupancy byte per row. Larger buffers have
+// room for a native-endian pair of 16-bit column bounds per row. The columns
+// may be unaligned and belong to this CPU image, never the displayed image.
+static uint8_t *column_storage(JNIEnv *env, jobject occupied, uint8_t *rows, int height) {
+    return (*env)->GetDirectBufferCapacity(env, occupied) >= height * 5 ? rows + height : NULL;
+}
+
+static inline void cover(uint8_t *rows, uint8_t *columns, int y, int x, int w) {
+    if (!columns) {
+        rows[y] = 1;
+        return;
+    }
+    uint32_t previous = 0;
+    uint8_t *address = columns + y * sizeof previous;
+    if (rows[y] == 2) memcpy(&previous, address, sizeof previous);
+    // Keep an empty packed row occupied for clearing, without widening it.
+    if (w) {
+        int left = x, right = x + w;
+        if (previous) {
+            int old_left = (int)(previous >> 16), old_right = (int)(previous & 65535);
+            if (old_left < left) left = old_left;
+            if (old_right > right) right = old_right;
+        }
+        previous = ((uint32_t)left << 16) | (uint32_t)right;
+    }
+    memcpy(address, &previous, sizeof previous);
+    rows[y] = 2;
+}
+
 static void clear_rows(uint32_t *pixels, uint8_t *rows, int width, int height) {
     for (int y = 0; y < height; ++y) {
         if (rows[y]) memset(pixels + y * width, 0, width * sizeof *pixels);
@@ -145,6 +174,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
     uint8_t *rows = (*env)->GetDirectBufferAddress(env, occupied);
     if (!pixels || !rows) return -1;
 
+    uint8_t *columns = column_storage(env, occupied, rows, height);
     if (!append) clear_rows(pixels, rows, width, height);
     int area = 0;
     uint32_t table[256], color = 255;
@@ -157,7 +187,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
         for (int row = y; row < y + h; ++row) {
             const uint8_t *src = p->bitmap + (size_t)(row - p->dst_y) * p->stride;
             blend(pixels + row * width + x, src + (x - p->dst_x), w, table, color);
-            rows[row] = 1;
+            cover(rows, columns, row, x, w);
         }
     }
     return area;
@@ -233,6 +263,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
     uint32_t *pixels = (uint32_t *)region(env, rgba, 0, width * height * 4);
     uint8_t *rows = region(env, occupied, 0, height);
     if (!data || !pixels || !rows || *data != 1) return JNI_FALSE;
+    uint8_t *columns = column_storage(env, occupied, rows, height);
     clear_rows(pixels, rows, width, height);
     uint32_t table[256], color = 255;
     const size_t len = (size_t)size;
@@ -252,7 +283,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
             if (row.x + row.width > width || row.width > len - pos) return JNI_FALSE;
             if (row.width) blend(pixels + y * width + row.x, data + pos, row.width, table, color);
             pos += row.width;
-            rows[y] = 1;
+            cover(rows, columns, y, row.x, row.width);
         }
     }
     return JNI_TRUE;

@@ -3,6 +3,7 @@ package tv.nomercy.player.video.ass
 
 import tv.nomercy.player.video.subtitles.AssRenderer
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * One reusable, premultiplied RGBA buffer for an SDR texture. Only the
@@ -49,9 +50,11 @@ public class DirectAssSurface(
     private var id = Any()
     private var owner: AssRenderer? = null
     private val rgba = ByteBuffer.allocateDirect(width * height * 4)
-    private val rows = ByteBuffer.allocateDirect(height)
-    // Until the first successful upload every row in the GL texture is undefined.
-    private val uploaded = BooleanArray(height) { true }
+    private val rows = ByteBuffer.allocateDirect(height * 5).order(ByteOrder.nativeOrder())
+    // Each entry is [left, right) packed into one Int. Zero means no coverage.
+    // Until the first successful upload the entire GL texture is undefined.
+    private var uploaded = IntArray(height) { width }
+    private var pending = IntArray(height)
 
     public var visible: Boolean = false
         private set
@@ -162,21 +165,64 @@ public class DirectAssSurface(
      * The supplied buffer is borrowed only for the duration of [write].
      */
     public fun upload(write: (y: Int, count: Int, pixels: ByteBuffer) -> Unit) {
+        transfer(false) { _, y, _, count, pixels -> write(y, count, pixels) }
+    }
+
+    /**
+     * Upload changed rectangles to a texture with unpack row length set to the
+     * surface width in pixels. The borrowed view starts at (x, y). The stride
+     * stays unchanged, including when a rectangle spans several rows.
+     */
+    public fun uploadRegions(write: (x: Int, y: Int, columns: Int, count: Int, pixels: ByteBuffer) -> Unit) {
+        transfer(true, write)
+    }
+
+    private fun rowSpan(y: Int): Int = when (rows.get(y).toInt()) {
+        0 -> 0
+        2 -> rows.getInt(height + 4 * y)
+        else -> width // Legacy JNI only signals occupancy.
+    }
+
+    private inline fun transfer(
+        regions: Boolean,
+        write: (Int, Int, Int, Int, ByteBuffer) -> Unit,
+    ) {
         if (!dirty) return
         val view = rgba.duplicate()
         var start = -1
-        for (y in 0..height) {
-            if (y < height && (uploaded[y] || rows.get(y).toInt() != 0)) {
-                if (start == -1) start = y
-            } else if (start != -1) {
-                view.clear()
-                view.position(start * width * 4)
-                view.limit(y * width * 4)
-                write(start, y - start, view)
-                start = -1
+        var left = width
+        var right = 0
+        try {
+            for (y in 0..height) {
+                val current = if (y < height) rowSpan(y) else 0
+                val previous = if (y < height) uploaded[y] else 0
+                if (y < height) pending[y] = current
+                if (current != 0 || previous != 0) {
+                    if (start == -1) start = y
+                    if (current != 0) left = minOf(left, current ushr 16)
+                    if (previous != 0) left = minOf(left, previous ushr 16)
+                    right = maxOf(right, current and 65535, previous and 65535)
+                } else if (start != -1) {
+                    val x = if (regions) left else 0
+                    val end = if (regions) right else width
+                    view.clear()
+                    view.position((start * width + x) * 4)
+                    view.limit(((y - 1) * width + end) * 4)
+                    write(x, start, end - x, y - start, view)
+                    start = -1
+                    left = width
+                    right = 0
+                }
             }
+        } catch (error: Throwable) {
+            // A partial write may already have changed the texture. Retry
+            // from a full image even when a new preview replaces this one.
+            uploaded.fill(width)
+            throw error
         }
-        for (y in uploaded.indices) uploaded[y] = rows.get(y).toInt() != 0
+        val old = uploaded
+        uploaded = pending
+        pending = old
         dirty = false
     }
 
