@@ -220,14 +220,14 @@ public class DirectAssSurface(
     private fun stagingBuffer(): ByteBuffer {
         staging?.let { return it }
         // Motion frames on a guarded 1080p surface can otherwise require
-        // over a dozen GL calls. Keep the existing split decisions so the
-        // larger batch never uploads more empty space. Allocate once.
+        // over a dozen GL calls. Reuse this buffer for the remaining
+        // rectangles that do not qualify for a full-row transfer.
         val small = PackedColumns.BLOCK_PIXELS * 4
         val block = if (ahead == null) {
             ByteBuffer.allocateDirect(small)
         } else {
             try {
-                ByteBuffer.allocateDirect(1024 * 1024)
+                ByteBuffer.allocateDirect(LARGE_BLOCK_BYTES)
             } catch (_: OutOfMemoryError) {
                 ByteBuffer.allocateDirect(small)
             }
@@ -244,6 +244,7 @@ public class DirectAssSurface(
      * the old, current and changed groups of 32 columns. A prepared plan
      * uses another eight bytes per row and reuses the same staging block.
      * The block is 256 KiB, or up to 1 MiB with adaptive read-ahead.
+     * With read-ahead a dense band can bypass staging and upload full rows.
      * Borrow the view only in [write].
      */
     public fun uploadPacked(write: (x: Int, y: Int, columns: Int, count: Int, pixels: ByteBuffer) -> Unit) {
@@ -353,8 +354,17 @@ public class DirectAssSurface(
                 } else if (start != -1) {
                     val x = if (regions) left else 0
                     val end = if (regions) right else width
-                    if (valid && groups != null && end - x < width && groups.split(x, start, end, y)) {
-                        groups.forEach { x0, y0, x1, y1 ->
+                    val split = valid && groups != null && end - x < width && groups.split(x, start, end, y)
+                    // The entire CPU image is current, including previously erased
+                    // columns. Dense bands can go directly to GL in one transfer,
+                    // without first copying all their rectangles into staging.
+                    if (ahead != null && groups != null && end - x < width &&
+                        denseBand(groups, split, end - x, y - start)
+                    ) {
+                        view.select(0, start, width, y)
+                        write(0, start, width, y - start, view)
+                    } else if (split) {
+                        checkNotNull(groups).forEach { x0, y0, x1, y1 ->
                             view.select(x0, y0, x1, y1)
                             write(x0, y0, x1 - x0, y1 - y0, view)
                         }
@@ -377,6 +387,20 @@ public class DirectAssSurface(
         if (!preview) commitUpload(changes != null)
     }
 
+    private fun denseBand(groups: PackedColumns, split: Boolean, columns: Int, count: Int): Boolean {
+        // Only bypass a multi-batch upload. Cap total bandwidth at
+        // three times the packed area, even for far-apart drawings.
+        val full = width * count
+        if (columns * count * 3 < full) return false
+        var pixels = 0
+        if (split) {
+            groups.forEach { x, y, end, bottom -> pixels += (end - x) * (bottom - y) }
+        } else {
+            pixels = columns * count
+        }
+        return pixels > LARGE_BLOCK_BYTES / 4 && pixels * 3 >= full
+    }
+
     private fun commitUpload(compared: Boolean) {
         val old = uploaded
         uploaded = pending
@@ -386,6 +410,8 @@ public class DirectAssSurface(
     }
 
     public companion object {
+        private const val LARGE_BLOCK_BYTES = 1024 * 1024
+
         /** Opt in only on builds packaging the companion JNI library. */
         public val available: Boolean by lazy {
             try {

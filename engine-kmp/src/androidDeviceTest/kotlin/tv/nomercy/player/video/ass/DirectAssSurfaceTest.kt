@@ -77,32 +77,42 @@ class DirectAssSurfaceTest {
         try {
             renderer.storageSize(1920, 1080)
             renderer.frameSize(1920, 1080)
-            renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") +
-                """Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(80,40)\bord0\shad0\p1}m 0 0 l 880 0 880 720 0 720""")
+            val header = skeletonAss().substringBefore("Dialogue:")
+            val smallDrawing = """{\an7\pos(80,40)\bord0\shad0\p1}m 0 0 l 510 0 510 720 0 720"""
+            val largeDrawing = """{\an7\pos(190,40)\bord0\shad0\p1}m 0 0 l 880 0 880 720 0 720"""
+            renderer.loadTrack(header +
+                "Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,$smallDrawing\n" +
+                "Dialogue: 1,0:00:03.00,0:00:04.30,Skeleton,,0,0,0,,$largeDrawing")
             val small = DirectAssSurface(1920, 1080, false, true)
             val large = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead() }
             val a = IntArray(1920 * 1080)
             val b = IntArray(a.size)
             fun upload(s: DirectAssSurface, ms: Long, image: IntArray): Int {
                 assertTrue(s.prepare(if (ms == 0L) null else renderer, ms))
-                s.preparePackedUpload()
+                // Exercise both the worker plan and the synchronous path.
+                if (ms != 4400L) s.preparePackedUpload()
                 var calls = 0
                 s.uploadPacked { x, y, w, h, bytes ->
                     calls++
+                    if (s === large && ms > 0) {
+                        assertTrue((ms >= 3000L) == (w == 1920))
+                        assertTrue(bytes.remaining() == w * h * 4)
+                    }
                     if (w != 1920) {
                         val limit = if (s === large) 1024 * 1024 else 256 * 1024
-                        assertTrue(bytes.remaining() == w * h * 4 && bytes.remaining() <= limit)
+                        assertTrue(bytes.remaining() <= limit)
                     }
                     val src = bytes.order(ByteOrder.nativeOrder()).asIntBuffer()
                     repeat(h) { j -> src.get(image, (y + j) * 1920 + x, w) }
                 }
                 return calls
             }
-            for (ms in listOf(0L, 1100L, 2400L, 1100L)) {
+            for (ms in listOf(0L, 1100L, 2400L, 3100L, 4400L, 1100L)) {
                 val control = upload(small, ms, a)
                 val batched = upload(large, ms, b)
                 assertTrue(a.contentEquals(b))
-                assertTrue(b.any { it != 0 } == (ms == 1100L))
+                assertTrue(b.any { it != 0 } == (ms == 1100L || ms == 3100L))
+                if (ms >= 3000L) assertTrue(batched == 1)
                 if (ms > 0) assertTrue(batched in 1 until control)
             }
         } finally {
@@ -121,10 +131,10 @@ class DirectAssSurfaceTest {
             renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") + buildString {
                 for (x in listOf(160, 1600)) {
                     appendLine("Dialogue: 1,0:00:01.00,0:00:03.00,Skeleton,,0,0,0,," +
-                        """{\an7\pos($x,100)\bord0\shad0\p1}m 0 0 l 96 0 96 600 0 600""")
+                        """{\an7\pos($x,100)\bord0\shad0\p1}m 0 0 l 240 0 240 600 0 600""")
                 }
             })
-            val surface = DirectAssSurface(1920, 1080, false, true)
+            val surface = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead() }
             assertTrue(surface.prepare(null, 0))
             surface.uploadPacked { _, _, _, _, _ -> }
             val image = IntArray(1920 * 1080)
