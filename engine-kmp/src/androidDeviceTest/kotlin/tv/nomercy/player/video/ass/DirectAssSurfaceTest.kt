@@ -68,6 +68,42 @@ class DirectAssSurfaceTest {
     }
 
     @Test
+    fun separatedDrawingsDoNotUploadTheEmptyMiddleWhenTheyDisappear() {
+        assumeTrue(DirectAssSurface.available)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        try {
+            renderer.storageSize(1920, 1080)
+            renderer.frameSize(1920, 1080)
+            renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") + buildString {
+                for (x in listOf(160, 1600)) {
+                    appendLine("Dialogue: 1,0:00:01.00,0:00:03.00,Skeleton,,0,0,0,," +
+                        """{\an7\pos($x,100)\bord0\shad0\p1}m 0 0 l 96 0 96 600 0 600""")
+                }
+            })
+            val surface = DirectAssSurface(1920, 1080, false, true)
+            assertTrue(surface.prepare(null, 0))
+            surface.uploadPacked { _, _, _, _, _ -> }
+            val image = IntArray(1920 * 1080)
+            for (ms in listOf(1100L, 3100L)) {
+                assertTrue(surface.prepare(renderer, ms))
+                surface.uploadPacked { x, y, columns, rows, buffer ->
+                    assertTrue(x + columns <= 480 || x >= 1440)
+                    val data = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
+                    repeat(rows) { i -> data.get(image, (y + i) * 1920 + x, columns) }
+                }
+                if (ms == 1100L) {
+                    assertTrue(image[300 * 1920 + 180] != 0 && image[300 * 1920 + 1620] != 0)
+                } else {
+                    assertTrue(image.all { it == 0 })
+                }
+            }
+        } finally {
+            renderer.release()
+        }
+    }
+
+    @Test
     fun packedHistoryTracksSubmissionsAcrossClearPreviewAndFailedWrite() {
         assumeTrue(DirectAssSurface.available)
         val surface = DirectAssSurface(320, 180, false, true)

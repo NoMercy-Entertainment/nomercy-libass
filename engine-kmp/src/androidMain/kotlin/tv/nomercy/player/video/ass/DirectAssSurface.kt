@@ -50,7 +50,9 @@ public class DirectAssSurface(
     private var id = Any()
     private var owner: AssRenderer? = null
     private val rgba = ByteBuffer.allocateDirect(width * height * 4)
-    private val rows = ByteBuffer.allocateDirect(height * 5).order(ByteOrder.nativeOrder())
+    private val columns = if (allowMotionCache) PackedColumns(height) else null
+    private val rows = ByteBuffer.allocateDirect(height * (if (columns == null) 5 else 13))
+        .order(ByteOrder.nativeOrder())
     // Each entry is [left, right) packed into one Int. Zero means no coverage.
     // Until the first successful upload the entire GL texture is undefined.
     private var uploaded = IntArray(height) { width }
@@ -178,7 +180,6 @@ public class DirectAssSurface(
     }
 
     private var staging: ByteBuffer? = null
-    private val comparePixels = allowMotionCache
     private var history: ByteBuffer? = null
     private var historyValid = false
 
@@ -194,15 +195,16 @@ public class DirectAssSurface(
      * Submit contiguous rectangles without GL_UNPACK_ROW_LENGTH. Use this on
      * drivers that split a strided transfer into a separate write per row.
      * Full rows still use the original buffer. With motion caching enabled, retain at most 1 MiB
-     * of submitted pixels plus two bounds per row to skip unchanged areas.
+     * of submitted pixels and 32 bytes per row for exact comparisons and
+     * the old, current and changed groups of 32 columns.
      * Borrow the view only in [write].
      */
     public fun uploadPacked(write: (x: Int, y: Int, columns: Int, count: Int, pixels: ByteBuffer) -> Unit) {
-        transfer(true, comparePixels) { x, y, columns, count, source ->
+        transfer(true, columns != null) { x, y, columns, count, source ->
             if (columns == width || count == 1) {
                 write(x, y, columns, count, source)
             } else {
-                val block = staging ?: ByteBuffer.allocateDirect(256 * 1024).also { staging = it }
+                val block = staging ?: ByteBuffer.allocateDirect(PackedColumns.BLOCK_PIXELS * 4).also { staging = it }
                 val bytes = columns * 4
                 val capacity = block.capacity() / bytes
                 var done = 0
@@ -225,6 +227,12 @@ public class DirectAssSurface(
         else -> width // Legacy JNI only signals occupancy.
     }
 
+    private fun ByteBuffer.select(x: Int, y: Int, end: Int, bottom: Int) {
+        clear()
+        position((y * width + x) * 4)
+        limit(((bottom - 1) * width + end) * 4)
+    }
+
     private inline fun transfer(
         regions: Boolean,
         compare: Boolean = false,
@@ -242,6 +250,8 @@ public class DirectAssSurface(
             check(updateRows(rgba, rows, width, height, snapshot, valid))
             snapshot
         } else null
+        val groups = if (changes != null) columns else null
+        groups?.reset()
         val view = rgba.duplicate()
         var start = -1
         var left = width
@@ -251,6 +261,10 @@ public class DirectAssSurface(
                 val span = if (y < height) rowSpan(y) else 0
                 if (y < height) pending[y] = span
                 val delta = if (changes != null && y < height) changes.getInt(y * 4) else -1
+                if (groups != null && y < height) {
+                    val mask = if (span == 0) 0L else rows.getLong(height * 5 + y * 8)
+                    groups.row(y, mask, span, delta)
+                }
                 val current = if (delta == -1) span else delta
                 val previous = if (delta == -1 && y < height) uploaded[y] else 0
                 if (current != 0 || previous != 0) {
@@ -261,10 +275,16 @@ public class DirectAssSurface(
                 } else if (start != -1) {
                     val x = if (regions) left else 0
                     val end = if (regions) right else width
-                    view.clear()
-                    view.position((start * width + x) * 4)
-                    view.limit(((y - 1) * width + end) * 4)
-                    write(x, start, end - x, y - start, view)
+                    if (valid && groups != null && end - x < width && groups.split(x, start, end, y)) {
+                        groups.forEach { x0, y0, x1, y1 ->
+                            view.select(x0, y0, x1, y1)
+                            write(x0, y0, x1 - x0, y1 - y0, view)
+                        }
+                    } else {
+                        view.select(x, start, end, y)
+                        write(x, start, end - x, y - start, view)
+                    }
+                    groups?.reset()
                     start = -1
                     left = width
                     right = 0

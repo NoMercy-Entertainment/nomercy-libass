@@ -131,7 +131,16 @@ static uint8_t *column_storage(JNIEnv *env, jobject occupied, uint8_t *rows, int
     return (*env)->GetDirectBufferCapacity(env, occupied) >= height * 5 ? rows + height : NULL;
 }
 
-static inline void cover(uint8_t *rows, uint8_t *columns, int y, int x, int w) {
+static inline void cover(uint8_t *rows, uint8_t *columns, uint8_t *tiles, int y, int x, int w) {
+    // Optional 32-pixel columns after the row bounds. The row flags
+    // are cleared before each replacement, but survive appended groups.
+    if (tiles) {
+        uint8_t *dst = tiles + 8 * y;
+        uint64_t bits = 0;
+        if (rows[y]) memcpy(&bits, dst, 8);
+        if (w) bits |= (UINT64_C(1) << ((x + w + 31) / 32)) - (UINT64_C(1) << (x / 32));
+        memcpy(dst, &bits, 8);
+    }
     if (!columns) {
         rows[y] = 1;
         return;
@@ -175,6 +184,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
     if (!pixels || !rows) return -1;
 
     uint8_t *columns = column_storage(env, occupied, rows, height);
+    uint8_t *tiles = (*env)->GetDirectBufferCapacity(env, occupied) >= height * 13 ? rows + height * 5 : NULL;
     if (!append) clear_rows(pixels, rows, width, height);
     int area = 0;
     uint32_t table[256], color = 255;
@@ -187,7 +197,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
         for (int row = y; row < y + h; ++row) {
             const uint8_t *src = p->bitmap + (size_t)(row - p->dst_y) * p->stride;
             blend(pixels + row * width + x, src + (x - p->dst_x), w, table, color);
-            cover(rows, columns, row, x, w);
+            cover(rows, columns, tiles, row, x, w);
         }
     }
     return area;
@@ -264,6 +274,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
     uint8_t *rows = region(env, occupied, 0, height);
     if (!data || !pixels || !rows || *data != 1) return JNI_FALSE;
     uint8_t *columns = column_storage(env, occupied, rows, height);
+    uint8_t *tiles = (*env)->GetDirectBufferCapacity(env, occupied) >= height * 13 ? rows + height * 5 : NULL;
     clear_rows(pixels, rows, width, height);
     uint32_t table[256], color = 255;
     const size_t len = (size_t)size;
@@ -283,7 +294,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
             if (row.x + row.width > width || row.width > len - pos) return JNI_FALSE;
             if (row.width) blend(pixels + y * width + row.x, data + pos, row.width, table, color);
             pos += row.width;
-            cover(rows, columns, y, row.x, row.width);
+            cover(rows, columns, tiles, y, row.x, row.width);
         }
     }
     return JNI_TRUE;
