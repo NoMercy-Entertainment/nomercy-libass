@@ -428,7 +428,13 @@ export class FramePresenter {
         // exposes the next RGB picture. Keep the original pixels and masks
         // together until their sample changes, including during a live seek.
         const held = !jumped && last?.time.mediaTimeMs === at ? last.pinned : undefined;
-        this.commit(frame, at, held ?? video);
+        // On resume Firefox can announce the next sample before its
+        // decoder tick. The paused pair is still on the canvas. Let the
+        // monitor start promptly without re-uploading those same pixels.
+        const visible = repeat && held && time.display && time.rate === 1 && source.playbackRate === 1 &&
+          !source.paused && last.source === source && last.url === url && !last.seeking &&
+          origin !== undefined && origin === last.count;
+        if (!visible) this.commit(frame, at, held ?? video);
         // A pause or a font redraw can expose the next RGB picture while
         // both clocks still name this sample. Retain one indexed picture.
         const pinned = held ?? (this.callbackClock && (!time.rate || origin !== undefined) ? video : undefined);

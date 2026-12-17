@@ -570,6 +570,26 @@ it.each([
   presenter.reset();
 });
 
+it('does not upload a paused pair again when a resume callback precedes its decoder tick', async () => {
+  const { presenter, video, renderer, paint, closed } = countedVideo(0.04);
+  video.playbackRate = 1;
+  const time = { mediaTimeMs: 40, rate: 0, discontinuity: 0 };
+  await presenter.present(time, video);
+  video.currentTime = 0.079;
+  const resumed = { ...time, rate: 1, mediaTimeMs: 80 };
+  await presenter.present({ ...resumed, display: submission(false) }, video);
+  expect(paint).toHaveBeenCalledOnce();
+  expect(renderer.render).toHaveBeenCalledOnce();
+  expect(presenter.indexedFrameCount(video)).toBe(20);
+  video.frames++;
+  video.currentTime = 0.08;
+  await presenter.present({ ...resumed, recoveredCount: 21 }, video);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80]);
+  presenter.reset();
+  expect(closed).toHaveBeenCalledTimes(3);
+});
+
 it('does not upload the pinned RGB picture again on a callback between confirmed ticks', async () => {
   const { presenter, video, renderer, paint, closed } = countedVideo(0.04);
   video.playbackRate = 1;
