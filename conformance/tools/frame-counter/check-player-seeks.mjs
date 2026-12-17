@@ -165,12 +165,19 @@ async function measureProtected(page, errors) {
     await recorder.start();
     const playback = page.evaluate(options => window.runCounter(options), { targets, interval: intervalMs })
       .finally(() => { running = false; });
+    // Bound each seek screenshot with the same page clock as the transport
+    // events. A receipt timestamp on the Node process cannot do this.
+    const sampleBoundsMs = [];
     const shots = async () => {
-      while (sampling && running) await recorder.sample();
+      if (!continuous) sampleBoundsMs.push(await page.evaluate(() => performance.now()));
+      while (sampling && running) {
+        await recorder.sample();
+        if (!continuous) sampleBoundsMs.push(await page.evaluate(() => performance.now()));
+      }
     };
     const [measurement] = await Promise.all([playback, shots()]);
     await recorder.stop();
-    return measurement;
+    return { ...measurement, sampleBoundsMs };
   };
   let measurement, receipts;
   try {

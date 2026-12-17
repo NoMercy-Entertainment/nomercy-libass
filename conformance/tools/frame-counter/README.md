@@ -122,7 +122,14 @@ missing counter, gap in continuous coverage, unconfirmed target, reported
 drop, protected frame read or page error makes
 the command fail. The command keeps the numeric results on failure.
 `calls` records event name, page clock in milliseconds, playback seconds,
-seeking state and event detail. `paintFromSeekedMs` measures submission to
+seeking state and event detail. Requests and seek completions also include
+the cumulative total and dropped frame counts. `sampleBoundsMs` brackets each
+seek screenshot on the page clock. For row i the bounds are i and i + 1.
+`observations` identifies the first screenshot of each target window taken
+entirely after its seeked event and before the next request. A screenshot
+crossing a boundary still counts towards alignment. Continuous playback
+also rejects counter reversals, reported by row in `reversals`.
+`paintFromSeekedMs` measures submission to
 the canvas against the native event. Only the screenshot pairs measure the
 visible difference. Page screenshots sample playback and can skip pictures.
 Report dropped frames separately. These synthetic tests do not establish

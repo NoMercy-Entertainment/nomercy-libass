@@ -35,6 +35,7 @@ function fixture() {
   ];
   const metrics = {
     captured: 120, droppedVideoFrames: 0, usable: true, reads: 0, paired: 0, errors: [], frames: 110,
+    sampleBoundsMs: Array.from({ length: 121 }, (_, i) => i * 40),
     finalTime: 9, history: [[32, 8000, 1, 2]], calls,
   };
   const rows = Array.from({ length: 120 }, (_, i) => [i, i / 24, String(i + 100), String(i + 100), '0']);
@@ -63,6 +64,51 @@ test('attributes transport, paint delay and counter alignment independently', ()
   assert.equal(report.passed, true);
   assert.equal(report.matching, 120);
   assert.deepEqual(report.seeks, [{ target: 8, valid: true, beforeSet: true, elapsedMs: 31, paintFromSeekedMs: 1 }]);
+});
+
+test('does not use a picture from before a seek as evidence of landing on the same position again', () => {
+  const { metrics, calls, rows, check } = fixture();
+  for (const event of calls) event[1] += 4200;
+  assert.equal(check().completed, true);
+  assert.deepEqual(check().observed, [false]);
+  assert.equal(check().passed, false);
+  for (const event of calls) event[1] -= 4200;
+  assert.deepEqual(check().observed, [true]);
+  const first = check().observations[0];
+  assert.deepEqual(first, { row: 91, video: 191, overlay: 191, fromMs: 3640, toMs: 3680 });
+  metrics.sampleBoundsMs.pop();
+  assert.equal(check().passed, false);
+  assert.equal(rows.length, 120);
+});
+
+test('rejects a screenshot spanning the next request or finishing after it', () => {
+  const { metrics, calls, rows } = fixture();
+  const next = calls.map(([kind, ms, seconds, seeking, extra]) =>
+    [kind, ms + 3670, seconds === 8 ? 9 : seconds, seeking, extra === 8 ? 9 : extra]);
+  calls.push(...next);
+  metrics.finalTime = 10;
+  const check = () => summarizeProtected(metrics, [8, 9], rows);
+  assert.deepEqual(check().observed, [false, true]);
+  assert.equal(check().passed, false);
+  for (const event of next) event[1] += 11;
+  assert.deepEqual(check().observed, [true, true]);
+  assert.equal(check().passed, true);
+  metrics.sampleBoundsMs[92] = 3610;
+  assert.equal(check().passed, false);
+});
+
+test('fails continuous playback if distinct pictures are all present but out of order', () => {
+  const { metrics, rows } = fixture();
+  metrics.continuous = true;
+  metrics.finalTime = 11;
+  metrics.captured = 145;
+  metrics.calls = [];
+  for (let i = 0; i < 145; i++) rows[i] = [i, i / 24, String(i + 119), String(i + 119), '0'];
+  [rows[40], rows[41]] = [rows[41], rows[40]];
+  const result = summarizeProtected(metrics, [], rows);
+  assert.deepEqual(result.missingFrames, []);
+  assert.equal(result.aligned, true);
+  assert.equal(result.passed, false);
 });
 
 test('counts blanks, unreadable codes and opposite offsets, even when the diff column says zero', () => {

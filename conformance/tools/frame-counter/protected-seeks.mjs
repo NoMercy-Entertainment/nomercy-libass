@@ -62,8 +62,14 @@ export async function setupProtectedCounter(continuous) {
     throw Error('Expected the generated protected counter on the player video element');
 
   const calls = [], history = [];
-  const stamp = (kind, extra = null) =>
-    calls.push([kind, performance.now(), video.currentTime, video.seeking, extra]);
+  const stamp = (kind, extra = null) => {
+    const event = [kind, performance.now(), video.currentTime, video.seeking, extra];
+    if (kind === 'requested' || kind === 'seeked') {
+      const quality = video.getVideoPlaybackQuality();
+      event.push(quality.totalVideoFrames, quality.droppedVideoFrames);
+    }
+    calls.push(event);
+  };
   const proto = MaskCompositor.prototype;
   const { paint, clear } = proto;
   proto.paint = function (frame, packet) {
@@ -134,10 +140,14 @@ export function summarizeProtected(metrics, targets, rows) {
       paintFromSeekedMs: done < 0 || paint < 0 ? null : group[paint][1] - group[done][1] };
   });
   const distinct = new Set();
+  const reversals = [];
+  let previous;
   const counts = { matching: 0, late: 0, early: 0, missingVideo: 0, missingOverlay: 0 };
-  for (const [, , left, right] of rows) {
+  for (const [index, , left, right] of rows) {
     const video = Number(left), overlay = Number(right);
     if (!Number.isSafeInteger(video) || video <= 0) { counts.missingVideo++; continue; }
+    if (metrics.continuous && video < previous) reversals.push(Number(index));
+    previous = video;
     distinct.add(video);
     if (!Number.isSafeInteger(overlay) || overlay <= 0) counts.missingOverlay++;
     else if (video === overlay) counts.matching++;
@@ -151,10 +161,25 @@ export function summarizeProtected(metrics, targets, rows) {
     (continuous ? !targets.length && finalTime >= 11 : targets.length > 0 && finalTime > targets.at(-1) + 0.5);
   // The generated counter starts at PTS zero and runs at 24000/1001.
   // A seeked event alone does not establish that the camera saw its target.
-  const observed = targets.map(target => {
+  // A return to 5s can otherwise pass on the initial picture at 5s.
+  // Keep crossing samples in the alignment totals, but only accept
+  // a complete screenshot between seek completion and the next request.
+  const bounds = metrics.sampleBoundsMs;
+  const timed = Array.isArray(bounds) && bounds.length === rows.length + 1 &&
+    bounds.every((ms, i) => Number.isFinite(ms) && (i === 0 || ms >= bounds[i - 1]));
+  const observations = targets.map((target, i) => {
+    if (!timed || !seeks[i]?.valid) return null;
+    const group = calls.slice(starts[i], starts[i + 1]);
+    const done = group.find(event => event[0] === 'seeked')[1];
+    const end = calls[starts[i + 1]]?.[1] ?? Infinity;
     const first = Math.floor(target * 24000 / 1001);
-    return [...distinct].some(id => id >= first && id < first + 12);
+    const row = rows.findIndex(([, , left], j) => bounds[j] >= done && bounds[j + 1] < end &&
+      Number.isSafeInteger(Number(left)) && Number(left) >= first && Number(left) < first + 12);
+    if (row === -1) return null;
+    return { row, video: Number(rows[row][2]), overlay: Number(rows[row][3]),
+      fromMs: bounds[row], toMs: bounds[row + 1] };
   });
+  const observed = observations.map(Boolean);
   // During uninterrupted playback require the entire 5 s to 11 s
   // window. Repeated screenshots must not stand in for unseen pictures.
   const missingFrames = [];
@@ -164,8 +189,8 @@ export function summarizeProtected(metrics, targets, rows) {
     }
   }
   const aligned = rows.length === captured && counts.matching === captured;
-  const passed = completed && aligned && !missingFrames.length && observed.every(Boolean) && metrics.droppedVideoFrames === 0 &&
+  const passed = completed && aligned && !reversals.length && !missingFrames.length && observed.every(Boolean) && metrics.droppedVideoFrames === 0 &&
     captured > 100 && distinct.size > 50 && !errors.length &&
     usable && reads === 0 && paired === 0 && frames > 0 && history.length > 0;
-  return { seeks, completed, observed, missingFrames, distinct: distinct.size, ...counts, aligned, passed };
+  return { seeks, completed, observed, observations, reversals, missingFrames, distinct: distinct.size, ...counts, aligned, passed };
 }
