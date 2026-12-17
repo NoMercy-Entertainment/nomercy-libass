@@ -174,10 +174,17 @@ public class DirectAssSurface(
      * stays unchanged, including when a rectangle spans several rows.
      */
     public fun uploadRegions(write: (x: Int, y: Int, columns: Int, count: Int, pixels: ByteBuffer) -> Unit) {
-        transfer(true, write)
+        transfer(true, write = write)
     }
 
     private var staging: ByteBuffer? = null
+    private val comparePixels = allowMotionCache
+    private var history: ByteBuffer? = null
+    private var historyValid = false
+
+    private external fun updateRows(
+        source: ByteBuffer, occupied: ByteBuffer, width: Int, height: Int, snapshot: ByteBuffer, valid: Boolean,
+    ): Boolean
 
     private external fun copyUpload(
         source: ByteBuffer, target: ByteBuffer, offset: Int, stride: Int, bytes: Int, count: Int,
@@ -186,10 +193,12 @@ public class DirectAssSurface(
     /**
      * Submit contiguous rectangles without GL_UNPACK_ROW_LENGTH. Use this on
      * drivers that split a strided transfer into a separate write per row.
-     * Full rows still use the original buffer. Borrow the view only in [write].
+     * Full rows still use the original buffer. With motion caching enabled, retain at most 1 MiB
+     * of submitted pixels plus two bounds per row to skip unchanged areas.
+     * Borrow the view only in [write].
      */
     public fun uploadPacked(write: (x: Int, y: Int, columns: Int, count: Int, pixels: ByteBuffer) -> Unit) {
-        transfer(true) { x, y, columns, count, source ->
+        transfer(true, comparePixels) { x, y, columns, count, source ->
             if (columns == width || count == 1) {
                 write(x, y, columns, count, source)
             } else {
@@ -218,18 +227,32 @@ public class DirectAssSurface(
 
     private inline fun transfer(
         regions: Boolean,
+        compare: Boolean = false,
         write: (Int, Int, Int, Int, ByteBuffer) -> Unit,
     ) {
         if (!dirty) return
+        // A preview can be superseded without an upload. Compare against
+        // the GPU history only at transfer time. Switching paths invalidates
+        // the snapshot, while uploaded[] still describes the actual texture.
+        val valid = historyValid
+        historyValid = false
+        val changes = if (compare) {
+            val size = minOf(width * height * 4, 1024 * 1024) + height * 8
+            val snapshot = history ?: ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder()).also { history = it }
+            check(updateRows(rgba, rows, width, height, snapshot, valid))
+            snapshot
+        } else null
         val view = rgba.duplicate()
         var start = -1
         var left = width
         var right = 0
         try {
             for (y in 0..height) {
-                val current = if (y < height) rowSpan(y) else 0
-                val previous = if (y < height) uploaded[y] else 0
-                if (y < height) pending[y] = current
+                val span = if (y < height) rowSpan(y) else 0
+                if (y < height) pending[y] = span
+                val delta = if (changes != null && y < height) changes.getInt(y * 4) else -1
+                val current = if (delta == -1) span else delta
+                val previous = if (delta == -1 && y < height) uploaded[y] else 0
                 if (current != 0 || previous != 0) {
                     if (start == -1) start = y
                     if (current != 0) left = minOf(left, current ushr 16)
@@ -256,6 +279,7 @@ public class DirectAssSurface(
         val old = uploaded
         uploaded = pending
         pending = old
+        historyValid = changes != null
         dirty = false
     }
 

@@ -36,7 +36,9 @@ class DirectAssSurfaceTest {
             }
             val actual = IntArray(width * height) { -1 }
             val expected = IntArray(actual.size)
-            val candidate = DirectAssSurface(width, height)
+            // This rectangle exceeds the pixel history. The lower rows
+            // must still erase correctly when the entire image moves.
+            val candidate = DirectAssSurface(width, height, false, true)
             val reference = DirectAssSurface(width, height)
             var batches = 0
             for (ms in listOf(0L, 1000L, 2000L, 3000L, 4000L, 1000L)) {
@@ -62,6 +64,56 @@ class DirectAssSurfaceTest {
         } finally {
             renderer.release()
             control.release()
+        }
+    }
+
+    @Test
+    fun packedHistoryTracksSubmissionsAcrossClearPreviewAndFailedWrite() {
+        assumeTrue(DirectAssSurface.available)
+        val surface = DirectAssSurface(320, 180, false, true)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        try {
+            renderer.storageSize(320, 180)
+            renderer.frameSize(320, 180)
+            val shape = skeletonAss().substringBefore("Dialogue:") +
+                """Dialogue: 1,0:00:00.00,0:00:03.00,Skeleton,,0,0,0,,{\an7\pos(10,10)\p1\1c&HFF0000&}m 0 0 l 700 0 700 400 0 400"""
+            renderer.loadTrack(shape)
+            assertTrue(surface.prepare(renderer, 1000))
+            var pixels = 0
+            surface.uploadPacked { _, _, w, h, _ -> pixels += w * h }
+            assertTrue(pixels == 320 * 180)
+            assertTrue(surface.prepare(null, 1200))
+            assertTrue(surface.prepare(renderer, 1400))
+            surface.uploadPacked { _, _, _, _, _ -> error("Identical image uploaded again") }
+            renderer.loadTrack(shape.replace("FF0000", "00FF00"))
+            assertTrue(surface.prepare(renderer, 1500))
+            var attempted = false
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                surface.uploadPacked { _, _, _, _, _ ->
+                    attempted = true
+                    error("Interrupted colour update")
+                }
+            }
+            assertTrue(attempted)
+            assertTrue(surface.prepare(null, 1600))
+            var erased = 0
+            surface.uploadPacked { x, y, w, h, buffer ->
+                assertTrue(x == 0 && y == 0)
+                assertFalse(ByteArray(buffer.remaining()).also { buffer.get(it) }.any { it != 0.toByte() })
+                erased += w * h
+            }
+            assertTrue(erased == 320 * 180)
+            assertTrue(surface.prepare(null, 1700))
+            surface.uploadPacked { _, _, _, _, _ -> error("Repeated clear") }
+            assertTrue(surface.prepare(renderer, 1800))
+            surface.upload { _, _, _ -> }
+            assertTrue(surface.prepare(null, 1900))
+            var changed = false
+            surface.uploadPacked { _, _, _, _, _ -> changed = true }
+            assertTrue(changed)
+        } finally {
+            renderer.release()
         }
     }
 

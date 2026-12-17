@@ -307,3 +307,69 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_copyUpload(
     }
     return JNI_TRUE;
 }
+
+// Remember only submitted pixels. Keep exact RGBA values, so a change of
+// colour or alpha with identical geometry cannot be mistaken for a hit.
+// The first two arrays are changed bounds and previous coverage. The rest
+// stores consecutive covered rows. Overflow rows take the full union path.
+static uint32_t coverage(const uint8_t *rows, int height, int width, int y) {
+    if (!rows[y]) return 0;
+    if (rows[y] != 2) return (uint32_t)width;
+    uint32_t span;
+    memcpy(&span, rows + height + 4 * y, sizeof span);
+    return span;
+}
+
+static int update_rows(const uint32_t *pixels, const uint8_t *rows, int width, int height,
+                       uint32_t *bounds, int capacity, int valid) {
+    uint32_t *previous = bounds + height, *saved = previous + height;
+    int offset = 0;
+    for (int y = 0; y < height; ++y) {
+        uint32_t old = valid ? previous[y] : 0;
+        uint32_t now = coverage(rows, height, width, y);
+        int a = (int)(old >> 16), b = (int)(old & 65535);
+        int c = (int)(now >> 16), d = (int)(now & 65535);
+        if (a > b || b > width || c > d || d > width) return 0;
+        previous[y] = now;
+        bounds[y] = UINT32_MAX;
+        if (!valid || b - a > capacity - offset) {
+            offset += b - a;
+            continue;
+        }
+        int left = !old || (now && c < a) ? c : a;
+        int right = b > d ? b : d;
+        const uint32_t *src = pixels + y * width;
+        const uint32_t *prior = saved + offset;
+        while (left < right && src[left] == (left >= a && left < b ? prior[left - a] : 0)) ++left;
+        while (right > left && src[right - 1] == (right > a && right <= b ? prior[right - 1 - a] : 0)) --right;
+        bounds[y] = left == right ? 0 : ((uint32_t)left << 16) | (uint32_t)right;
+        offset += b - a;
+    }
+    // A row can grow into the following row's storage. Copy only after
+    // all comparisons have finished. The caller invalidates on failure.
+    offset = 0;
+    for (int y = 0; y < height; ++y) {
+        if (!previous[y]) continue;
+        int x = (int)(previous[y] >> 16);
+        int length = (int)(previous[y] & 65535) - x;
+        if (length > capacity - offset) break;
+        memcpy(saved + offset, pixels + y * width + x, (size_t)length * 4);
+        offset += length;
+    }
+    return 1;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_tv_nomercy_player_video_ass_DirectAssSurface_updateRows(
+    JNIEnv *env, jobject self, jobject source, jobject occupied, jint width, jint height,
+    jobject snapshot, jboolean valid) {
+    (void) self;
+    if (width < 1 || width > 1920 || height < 1 || height > 1080) return JNI_FALSE;
+    const uint32_t *pixels = (const uint32_t *)region(env, source, 0, width * height * 4);
+    const uint8_t *rows = region(env, occupied, 0, height * 5);
+    uint32_t *bounds = (uint32_t *)region(env, snapshot, 0, height * 8);
+    if (!pixels || !rows || !bounds || (((uintptr_t)pixels | (uintptr_t)bounds) & 3)) return JNI_FALSE;
+    jlong capacity = (*env)->GetDirectBufferCapacity(env, snapshot) / 4 - 2 * height;
+    if (capacity > 1920 * 1080) return JNI_FALSE;
+    return update_rows(pixels, rows, width, height, bounds, (int)capacity, valid) ? JNI_TRUE : JNI_FALSE;
+}
