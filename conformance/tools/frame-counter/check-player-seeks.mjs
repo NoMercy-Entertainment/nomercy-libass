@@ -255,19 +255,28 @@ const server = await createServer({
     },
   }],
 });
-try {
-  await server.listen();
+async function withBrowser(test) {
   const browser = values.browser === 'chrome'
     ? await chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome' })
     : await firefox.launch({ firefoxUserPrefs });
   try {
-    const open = () => browser.newPage({ viewport, ...(values.resume && { screen: viewport }) });
-    const url = server.resolvedUrls.local[0];
-    if (values.resume) {
-      const runs = [];
-      for (const start of [5, 8, 12]) {
+    await test(browser);
+  } finally {
+    await browser.close();
+  }
+}
+
+try {
+  await server.listen();
+  const url = server.resolvedUrls.local[0];
+  if (values.resume) {
+    const runs = [];
+    // Isolate each seek position. A warm decoder, browser profile or
+    // pending callback from the previous position must not carry over.
+    for (const start of [5, 8, 12]) {
+      await withBrowser(async browser => {
         for (const suppress of [false, true]) {
-          const page = await open();
+          const page = await browser.newPage({ viewport, screen: viewport });
           try {
             await page.addInitScript(monitorCallbacks, suppress);
             const run = await measure(page, url, { start, suppress });
@@ -281,13 +290,13 @@ try {
             await page.close();
           }
         }
-      }
-      if (!runs.every(r => r.passed)) process.exitCode = 1;
-    } else {
-      await measure(await open(), url);
+      });
     }
-  } finally {
-    await browser.close();
+    if (!runs.every(r => r.passed)) process.exitCode = 1;
+  } else {
+    await withBrowser(async browser => {
+      await measure(await browser.newPage({ viewport }), url);
+    });
   }
 } finally {
   await server.close();

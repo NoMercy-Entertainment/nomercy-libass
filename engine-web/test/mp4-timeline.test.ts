@@ -608,6 +608,25 @@ function timedVideo() {
   return fixture;
 }
 
+it('offers a retry clock only for a current timestamped video packet', async () => {
+  const { presenter, video } = timedVideo();
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(time, video);
+  expect(presenter.packetTimeMs(video)).toBe(40);
+  expect(presenter.packetTimeMs(source())).toBeUndefined();
+  video.playbackRate = 2;
+  expect(presenter.packetTimeMs(video)).toBeUndefined();
+  video.playbackRate = 1;
+  presenter.seek();
+  expect(presenter.packetTimeMs(video)).toBeUndefined();
+  presenter.reset();
+  const rgb = countedVideo(0.04);
+  rgb.video.playbackRate = 1;
+  await rgb.presenter.present(time, rgb.video);
+  expect(rgb.presenter.packetTimeMs(rgb.video)).toBeUndefined();
+  rgb.presenter.reset();
+});
+
 it.each(['callback', 'recovery'])('coalesces a repeated timestamped %s and closes both packets', async first => {
   const { presenter, video, renderer, paint, closed } = timedVideo();
   const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };

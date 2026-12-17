@@ -112,6 +112,15 @@ export class FramePresenter {
     return this.callbackClock && last?.source === video && !last.seeking ? last.count : undefined;
   }
 
+  // Some decoders count a submitted packet before it is readable.
+  // The monitor can stop retrying as soon as its timestamp changes.
+  packetTimeMs(video: HTMLVideoElement): number | undefined {
+    const last = this.paired;
+    if (last?.timestamped && last.source === video && last.url === video.currentSrc &&
+        !last.seeking && !this.overlayOnly && !video.mediaKeys && video.playbackRate === 1)
+      return last.time.mediaTimeMs;
+  }
+
   queueStats(): { queued: number; replaced: number } {
     return { queued: this.queued, replaced: this.replaced };
   }
