@@ -13,6 +13,8 @@ interface Sample {
   leadMs: number;
   clockOffsetMs: number;
   wait: boolean;
+  displayTime: number;
+  schedule?: { submitAt: number; required: boolean };
 }
 
 // An encrypted picture cannot be paired on our canvas. Some browsers expose
@@ -56,7 +58,8 @@ export class OverlayCounter {
     // playback clock advances. Its next tick still belongs to this frame.
     const clockOffsetMs = video.currentTime * 1000 - at;
     const wait = leadMs > 0 && observed === count - 1 && clockOffsetMs < 0;
-    this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait };
+    const displayTime = display.expectedDisplayTime;
+    this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait, displayTime };
     if (!adjacent) {
       // The confirmed seek mask and the first video callback name the same
       // picture. A seek can also bump the count during decoding. Require
@@ -76,7 +79,17 @@ export class OverlayCounter {
       : leadMs > 0 && leadMs <= 20 && leadMs < next - at && Math.abs(last.leadMs - leadMs) <= 1 &&
         last.clockOffsetMs <= last.leadMs && clockOffsetMs <= leadMs &&
         Math.abs(clockOffsetMs - last.clockOffsetMs) <= leadMs;
-    if (consistent && !last.wait && observed === last.count + 1) return this.previous;
+    if (last.wait || observed !== last.count + 1) return;
+    // A callback can arrive one refresh late even as playback stays
+    // smooth. Use the submission clock only if adjacent display times
+    // follow the indexed PTS delta to within one millisecond.
+    if (leadMs > 0 && leadMs <= 20 && leadMs * 2 < next - at && last.leadMs > 0 &&
+        Math.abs(last.leadMs - leadMs) <= 1 && Math.abs(displayTime - performance.now()) <= leadMs + 1 &&
+        Math.abs((displayTime - last.displayTime) - (at - last.at)) <= 1 &&
+        Math.abs(clockOffsetMs) <= next - at && Math.abs(last.clockOffsetMs) <= at - last.at) {
+      this.previous.schedule = { submitAt: display.presentationTime + (next - at), required: !consistent };
+    }
+    if (consistent || this.previous.schedule) return this.previous;
   }
 
   // Firefox can schedule a second picture before the first has been
@@ -126,6 +139,10 @@ export class OverlayCounter {
 
   follow(sample: Sample, paint: () => void): void {
     const { video, at, next, url, keys, count, dropped } = sample;
+    // A media clock that advances in whole pictures can leave the
+    // counter on the next number while the old picture is still visible.
+    let previousClock = video.currentTime;
+    let schedule = sample.schedule;
     const deadline = performance.now() + Math.min(125, 3 * (next - at));
     const check = () => {
       this.request = undefined;
@@ -134,11 +151,19 @@ export class OverlayCounter {
           performance.now() > deadline) return;
       const quality = video.getVideoPlaybackQuality();
       if (quality.droppedVideoFrames !== dropped) return;
-      const remaining = next - video.currentTime * 1000;
+      const clock = video.currentTime;
+      if (clock <= previousClock) {
+        if (schedule?.required) return;
+        schedule = undefined;
+      }
+      previousClock = clock;
+      const remaining = next - clock * 1000;
       // A scheduled submission may count a picture a whole refresh early.
       // Keep the confirmed mask until the browser's own display window.
-      if (quality.totalVideoFrames === count ||
-          (quality.totalVideoFrames === count + 1 && sample.leadMs > 0 && remaining > sample.leadMs)) {
+      const tooSoon = schedule
+        ? performance.now() + 1 < schedule.submitAt
+        : sample.leadMs > 0 && remaining > sample.leadMs;
+      if (quality.totalVideoFrames === count || (quality.totalVideoFrames === count + 1 && tooSoon)) {
         this.request = requestAnimationFrame(check);
       } else if (quality.totalVideoFrames === count + 1 && Math.abs(remaining) <= next - at &&
           mediaSourceSample(video, at, true) === next) paint();

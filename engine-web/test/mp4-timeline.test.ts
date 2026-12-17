@@ -1378,6 +1378,102 @@ it.each(['seek', 'discontinuity', 'key', 'drop', 'count', 'clock', 'rate', 'buff
   },
 );
 
+function scheduledPlayback() {
+  vi.useFakeTimers();
+  const playback = encryptedPlayback();
+  const { presenter, video, quality } = playback;
+  const report = async (ms: number, offset: number, count: number, presentationTime = ms + 60) => {
+    video.currentTime = (ms + offset) / 1000;
+    quality.totalVideoFrames = count;
+    const display = { presentationTime, expectedDisplayTime: presentationTime + 7, presentedFrames: count };
+    await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1, display }, video);
+  };
+  vi.advanceTimersByTime(100);
+  return { ...playback, report };
+}
+
+it.each([[-10, -3], [18, 25]])(
+  'uses the indexed submission window across protected callback offsets %i and %i',
+  async (first, second) => {
+    const { presenter, paint, video, quality, tick, callbacks, forbidden, report } = scheduledPlayback();
+    await report(40, first, 1);
+    vi.advanceTimersByTime(47);
+    await report(80, second, 2);
+    paint.mockClear();
+    expect(callbacks.size).toBe(1);
+    quality.totalVideoFrames++;
+    video.currentTime = (120 + first - 7) / 1000;
+    vi.advanceTimersByTime(26);
+    tick();
+    expect(paint).not.toHaveBeenCalled();
+    video.currentTime = (120 + first) / 1000;
+    vi.advanceTimersByTime(7);
+    tick();
+    expect(paint).toHaveBeenCalledOnce();
+    await report(120, second, 3);
+    expect(paint).toHaveBeenCalledOnce();
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+    expect(callbacks.size).toBe(0);
+  },
+);
+
+it('discards the submission window when the clock stops after running ahead', async () => {
+  const { presenter, paint, video, quality, tick, callbacks, report } = scheduledPlayback();
+  await report(40, 18, 1);
+  vi.advanceTimersByTime(40);
+  await report(80, 18, 2);
+  paint.mockClear();
+  expect(callbacks.size).toBe(1);
+  vi.advanceTimersByTime(7);
+  tick();
+  expect(callbacks.size).toBe(0);
+  quality.totalVideoFrames++;
+  video.currentTime = 0.138;
+  vi.advanceTimersByTime(33);
+  tick();
+  expect(paint).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('keeps waiting when a protected clock freezes between animation frames', async () => {
+  const { presenter, paint, video, quality, tick, report } = scheduledPlayback();
+  await report(40, -10, 1);
+  vi.advanceTimersByTime(40);
+  await report(80, -10, 2);
+  paint.mockClear();
+  quality.totalVideoFrames++;
+  vi.advanceTimersByTime(7);
+  tick();
+  video.currentTime = 0.110;
+  vi.advanceTimersByTime(33);
+  tick();
+  expect(paint).not.toHaveBeenCalled();
+  await report(120, -10, 3);
+  expect(paint).toHaveBeenCalledOnce();
+  presenter.reset();
+});
+
+it.each(['old', 'irregular', 'counter', 'drop', 'source', 'missing'])(
+  'requires fresh adjacent encrypted submissions and a confirmed next frame (%s)',
+  async change => {
+    const { presenter, paint, video, quality, tick, forbidden, report } = scheduledPlayback();
+    await report(40, 16, 1);
+    vi.advanceTimersByTime(change === 'old' ? 65 : 40);
+    await report(80, 16, change === 'counter' ? 3 : 2, change === 'irregular' ? 135 : 140);
+    paint.mockClear();
+    vi.advanceTimersByTime(41);
+    if (change !== 'missing') quality.totalVideoFrames++;
+    if (change === 'drop') quality.droppedVideoFrames++;
+    if (change === 'source') Object.assign(video, { currentSrc: 'blob:replacement' });
+    video.currentTime = 0.13;
+    tick();
+    expect(paint).not.toHaveBeenCalled();
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
 it('waits for the scheduled refresh window after the protected count advances early', async () => {
   const { video, presenter, paint, quality, tick, show, callbacks, forbidden } = encryptedPlayback();
   await show(40, 1, 7);

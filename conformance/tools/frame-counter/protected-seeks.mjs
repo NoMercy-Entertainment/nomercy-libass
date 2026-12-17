@@ -140,6 +140,7 @@ export function summarizeProtected(metrics, targets, rows) {
       paintFromSeekedMs: done < 0 || paint < 0 ? null : group[paint][1] - group[done][1] };
   });
   const distinct = new Set();
+  const mismatches = new Set();
   const reversals = [];
   let previous;
   const counts = { matching: 0, late: 0, early: 0, missingVideo: 0, missingOverlay: 0 };
@@ -149,6 +150,9 @@ export function summarizeProtected(metrics, targets, rows) {
     if (metrics.continuous && video < previous) reversals.push(Number(index));
     previous = video;
     distinct.add(video);
+    // Chrome can capture a mismatched picture and a correction a refresh
+    // later. Count the picture once and preserve that first mismatch.
+    if (video !== overlay) mismatches.add(video);
     if (!Number.isSafeInteger(overlay) || overlay <= 0) counts.missingOverlay++;
     else if (video === overlay) counts.matching++;
     else if (video < overlay) counts.early++;
@@ -209,5 +213,7 @@ export function summarizeProtected(metrics, targets, rows) {
   const passed = completed && aligned && !reversals.length && !missingFrames.length && observed.every(Boolean) && metrics.droppedVideoFrames === 0 &&
     captured > 100 && distinct.size > 50 && !errors.length &&
     usable && reads === 0 && paired === 0 && frames > 0 && history.length > 0;
-  return { seeks, completed, observed, observations, retainedOverlays, reversals, missingFrames, distinct: distinct.size, ...counts, aligned, passed };
+  return { seeks, completed, observed, observations, retainedOverlays, reversals, missingFrames,
+    distinct: distinct.size, alwaysAligned: distinct.size - mismatches.size,
+    mismatchedFrames: [...mismatches], ...counts, aligned, passed };
 }

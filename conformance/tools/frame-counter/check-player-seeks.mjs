@@ -213,6 +213,7 @@ async function measureProtected(page, errors) {
   console.log(values.browser, continuous ? 'continuous' : 'seeking', assessment.matching + '/' + metrics.captured, 'matching,',
     assessment.late, 'late,', assessment.early, 'early,', assessment.missingOverlay, 'blank,',
     assessment.missingVideo, 'unreadable video,', metrics.droppedVideoFrames, 'reported drops');
+  console.log(assessment.alwaysAligned + '/' + assessment.distinct, 'distinct video codes matching in every capture');
   if (continuous) console.log(assessment.missingFrames.length, 'uncaptured video frames');
   else console.log(assessment.retainedOverlays.length, 'unchanged overlay codes across video jumps');
   if (!assessment.passed) {

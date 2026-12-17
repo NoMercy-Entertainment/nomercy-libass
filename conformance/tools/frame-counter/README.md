@@ -149,6 +149,13 @@ node conformance/tools/frame-counter/check-player-seeks.mjs build/seek-detail \
   --browser firefox --clip clear.mp4 --clearkey-clip protected.mp4 --ass counter.ass
 ~~~
 
+Compare `matching` with `captured` for screenshots and `alwaysAligned`
+with `distinct` for video codes. A code in `mismatchedFrames` had a blank
+or wrong overlay at least once, even if a later screenshot matched. The
+continuous test lists unseen codes separately in `missingFrames`. During
+seeks the same code can appear on more than one visit. A mismatch on
+either visit fails that code. All original samples count toward the verdict.
+
 The actual ASS plugin runs with ten transport seeks spaced 500 ms apart.
 A separate playback starts at 5 seconds and runs continuously for six
 seconds of media time. Use `--continuous` with the Node command for this

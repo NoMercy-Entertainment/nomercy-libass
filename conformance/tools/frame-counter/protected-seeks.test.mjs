@@ -42,6 +42,21 @@ function fixture() {
   return { calls, metrics, rows, check: () => summarizeProtected(metrics, [8], rows) };
 }
 
+test('counts distinct pictures that match in every sample, including after correction', () => {
+  const { metrics } = fixture();
+  const input = { ...metrics, continuous: true, finalTime: 11, calls: [], captured: 148 };
+  const rows = Array.from({ length: 145 }, (_, i) => [i, i / 24, String(i + 119), String(i + 119), '0']);
+  rows.splice(1, 0, [1, 0.02, '120', '119', '-1'], [2, 0.03, '120', '119', '-1']);
+  rows.splice(5, 0, [5, 0.1, '121', '0', '-121']);
+  const result = summarizeProtected(input, [], rows);
+  assert.equal(result.matching, 145);
+  assert.equal(result.distinct, 145);
+  assert.equal(result.alwaysAligned, 143);
+  assert.deepEqual(result.mismatchedFrames, [120, 121]);
+  assert.deepEqual(result.missingFrames, []);
+  assert.equal(result.passed, false);
+});
+
 test('requires every visible picture in the continuous 5 to 11 second interval', () => {
   const { metrics } = fixture();
   const continuous = { ...metrics, continuous: true, finalTime: 11, calls: [], captured: 145 };
