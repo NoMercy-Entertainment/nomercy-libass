@@ -138,7 +138,7 @@ static inline void cover(uint8_t *rows, uint8_t *columns, uint8_t *tiles, int y,
         uint8_t *dst = tiles + 8 * y;
         uint64_t bits = 0;
         if (rows[y]) memcpy(&bits, dst, 8);
-        if (w) bits |= (UINT64_C(1) << ((x + w + 31) / 32)) - (UINT64_C(1) << (x / 32));
+        bits |= (UINT64_C(1) << ((x + w + 31) / 32)) - (UINT64_C(1) << (x / 32));
         memcpy(dst, &bits, 8);
     }
     if (!columns) {
@@ -148,16 +148,13 @@ static inline void cover(uint8_t *rows, uint8_t *columns, uint8_t *tiles, int y,
     uint32_t previous = 0;
     uint8_t *address = columns + y * sizeof previous;
     if (rows[y] == 2) memcpy(&previous, address, sizeof previous);
-    // Keep an empty packed row occupied for clearing, without widening it.
-    if (w) {
-        int left = x, right = x + w;
-        if (previous) {
-            int old_left = (int)(previous >> 16), old_right = (int)(previous & 65535);
-            if (old_left < left) left = old_left;
-            if (old_right > right) right = old_right;
-        }
-        previous = ((uint32_t)left << 16) | (uint32_t)right;
+    int left = x, right = x + w;
+    if (previous) {
+        int old_left = (int)(previous >> 16), old_right = (int)(previous & 65535);
+        if (old_left < left) left = old_left;
+        if (old_right > right) right = old_right;
     }
+    previous = ((uint32_t)left << 16) | (uint32_t)right;
     memcpy(address, &previous, sizeof previous);
     rows[y] = 2;
 }
@@ -165,7 +162,8 @@ static inline void cover(uint8_t *rows, uint8_t *columns, uint8_t *tiles, int y,
 // The previous row bounds cover every pixel written by composeLayer
 // and replayMasks, including appended layers. The first draw and legacy
 // row-only buffers may lack bounds, so retain the full-row fallback.
-static void clear_rows(uint32_t *pixels, uint8_t *rows, const uint8_t *columns, int width, int height) {
+static void clear_rows(uint32_t *pixels, uint8_t *rows, const uint8_t *columns,
+                       const uint8_t *tiles, int width, int height) {
     for (int y = 0; y < height; ++y) {
         if (!rows[y]) continue;
         int left = 0, right = width;
@@ -176,11 +174,45 @@ static void clear_rows(uint32_t *pixels, uint8_t *rows, const uint8_t *columns, 
             if (start < end && end <= width) {
                 left = start;
                 right = end;
+                if (tiles && right - left > 64) {
+                    // Skip gaps between separate drawings. The first and last
+                    // tiles intersect the exact span. At most 60 bits are set,
+                    // so adding the lowest set bit cannot overflow.
+                    uint64_t bits;
+                    memcpy(&bits, tiles + y * 8, 8);
+                    bits &= (UINT64_C(1) << ((right + 31) / 32)) - (UINT64_C(1) << (left / 32));
+                    while (bits) {
+                        uint64_t after = bits + (bits & -bits);
+                        bits &= after;
+                        if (!bits) break;
+                        int stop = __builtin_ctzll(after) * 32;
+                        memset(pixels + y * width + left, 0, (size_t)(stop - left) * sizeof *pixels);
+                        left = __builtin_ctzll(bits) * 32;
+                    }
+                }
             }
         }
         memset(pixels + y * width + left, 0, (size_t)(right - left) * sizeof *pixels);
         rows[y] = 0;
     }
+}
+
+// Skip transparent margins without touching stride padding. libass only
+// guarantees the visible bytes of the final row, and clipping can unalign it.
+static inline int empty8(const uint8_t *src) {
+    uint64_t word;
+    memcpy(&word, src, sizeof word);
+    return word == 0;
+}
+
+static inline int trim(const uint8_t *src, int width, int *left) {
+    int l = 0, r = width;
+    while (r - l >= 8 && empty8(src + l)) l += 8;
+    while (l < r && !src[l]) l++;
+    while (r - l >= 8 && empty8(src + r - 8)) r -= 8;
+    while (r > l && !src[r - 1]) r--;
+    *left = l;
+    return r - l;
 }
 
 // Return the clipped sum of mask areas, saturated at one frame. A negative
@@ -199,7 +231,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
 
     uint8_t *columns = column_storage(env, occupied, rows, height);
     uint8_t *tiles = (*env)->GetDirectBufferCapacity(env, occupied) >= height * 13 ? rows + height * 5 : NULL;
-    if (!append) clear_rows(pixels, rows, columns, width, height);
+    if (!append) clear_rows(pixels, rows, columns, tiles, width, height);
     int area = 0;
     uint32_t table[256], color = 255;
     for (const Image *p = (const Image *)(uintptr_t)address; p; p = p->next) {
@@ -209,16 +241,19 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
         if (area > width * height) area = width * height;
         if (color != p->color) palette(table, color = p->color);
         for (int row = y; row < y + h; ++row) {
-            const uint8_t *src = p->bitmap + (size_t)(row - p->dst_y) * p->stride;
-            blend(pixels + row * width + x, src + (x - p->dst_x), w, table, color);
-            cover(rows, columns, tiles, row, x, w);
+            const uint8_t *src = p->bitmap + (size_t)(row - p->dst_y) * p->stride + (x - p->dst_x);
+            int left;
+            int length = trim(src, w, &left);
+            if (!length) continue;
+            blend(pixels + row * width + x + left, src + left, length, table, color);
+            cover(rows, columns, tiles, row, x + left, length);
         }
     }
     return area;
 }
 
 // The preview producer runs under the libass lock. Retain the nonzero
-// extent of each row, including empty rows for exact upload invalidation.
+// extent of each row. Zero widths preserve gaps between visible rows.
 // All records may be unaligned. A one-byte prefix also represents a clear.
 typedef struct {
     uint32_t color;
@@ -234,14 +269,6 @@ static uint8_t *region(JNIEnv *env, jobject buffer, jint offset, jint size) {
         (*env)->GetDirectBufferCapacity(env, buffer) < (jlong)offset + size) return NULL;
     uint8_t *bytes = (*env)->GetDirectBufferAddress(env, buffer);
     return bytes ? bytes + offset : NULL;
-}
-
-// Skip transparent margins without touching stride padding. libass only
-// guarantees the visible bytes of the final row, and clipping can unalign it.
-static inline int empty8(const uint8_t *src) {
-    uint64_t word;
-    memcpy(&word, src, sizeof word);
-    return word == 0;
 }
 
 // Rows are at most 1920 pixels. Bit 15 in the width marks a lossless
@@ -361,12 +388,9 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_packMasks(
         pos += sizeof layer;
         for (int j = y; j < y + h; j++) {
             const uint8_t *src = p->bitmap + (size_t)(j - p->dst_y) * p->stride + (x - p->dst_x);
-            int l = 0, r = w;
-            while (r - l >= 8 && empty8(src + l)) l += 8;
-            while (l < r && !src[l]) l++;
-            while (r - l >= 8 && empty8(src + r - 8)) r -= 8;
-            while (r > l && !src[r - 1]) r--;
-            RowHeader row = { (uint16_t)(x + l), (uint16_t)(r - l) };
+            int l;
+            int length = trim(src, w, &l);
+            RowHeader row = { (uint16_t)(x + l), (uint16_t)length };
             if (cap - pos < sizeof row) return 0;
             size_t room = cap - pos - sizeof row;
             uint8_t *payload = out + pos + sizeof row;
@@ -396,7 +420,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
     if (!data || !pixels || !rows || *data != 1) return JNI_FALSE;
     uint8_t *columns = column_storage(env, occupied, rows, height);
     uint8_t *tiles = (*env)->GetDirectBufferCapacity(env, occupied) >= height * 13 ? rows + height * 5 : NULL;
-    clear_rows(pixels, rows, columns, width, height);
+    clear_rows(pixels, rows, columns, tiles, width, height);
     uint32_t table[256], color = 255;
     const size_t len = (size_t)size;
     size_t pos = 1;
@@ -412,9 +436,12 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
             if (len - pos < sizeof row) return JNI_FALSE;
             memcpy(&row, data + pos, sizeof row);
             pos += sizeof row;
+            if (row.x + (row.width & ~RUN_ROW) > width || row.width == RUN_ROW) return JNI_FALSE;
+            // A fully clipped row preserves the layer's vertical position
+            // without contributing any pixels to this frame.
+            if (!row.width) continue;
             int encoded = row.width & RUN_ROW;
             row.width &= ~RUN_ROW;
-            if (row.x + row.width > width) return JNI_FALSE;
             // Account for writes even if a later packet is malformed.
             cover(rows, columns, tiles, y, row.x, row.width);
             const uint8_t *mask = data + pos;
@@ -424,7 +451,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
                 pos += used;
             } else {
                 if (row.width > len - pos) return JNI_FALSE;
-                if (row.width) blend(pixels + y * width + row.x, mask, row.width, table, color);
+                blend(pixels + y * width + row.x, mask, row.width, table, color);
                 pos += row.width;
             }
         }

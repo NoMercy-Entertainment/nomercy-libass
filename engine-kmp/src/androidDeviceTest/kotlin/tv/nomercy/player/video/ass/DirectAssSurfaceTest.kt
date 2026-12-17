@@ -12,6 +12,54 @@ import kotlin.test.assertFalse
 
 class DirectAssSurfaceTest {
     @Test
+    fun fullyClippedMotionClearsBothEdgesAndReportsNoVisibleMask() {
+        assumeTrue(DirectAssSurface.available)
+        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
+        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        try {
+            renderer.storageSize(1920, 1080)
+            renderer.frameSize(1920, 1080)
+            renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") + buildString {
+                repeat(8) { i ->
+                    val x = if (i % 2 == 0) 2 else 1886
+                    appendLine("Dialogue: 1,0:00:00.00,0:00:02.00,Skeleton,,0,0,0,," +
+                        """{\an7\move($x,100,940,100,0,1000)\bord0\shad0\iclip(m 100 0 l 1800 0 1800 500 100 500)\p1}m 0 0 l 31 0 31 50 0 50""")
+                }
+            })
+            val inputs = AssInputTimes()
+            val surface = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead(inputs) }
+            val image = IntArray(1920 * 1080)
+            for (i in 0..6) inputs.offer(i * 1_001_000L / 24)
+            for (i in 0..6) {
+                val ms = i * 1001L / 24
+                assertTrue(surface.prepare(renderer, ms))
+                assertTrue(surface.replayed == (i > 0), "Expected replay after the first frame at $ms")
+                surface.preparePackedUpload()
+                surface.uploadPacked { x, y, columns, rows, buffer ->
+                    val data = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
+                    repeat(rows) { j -> data.get(image, (y + j) * 1920 + x, columns) }
+                }
+                if (i == 0) {
+                    assertTrue(image[120 * 1920 + 7] != 0 && image[120 * 1920 + 1910] != 0)
+                }
+                if (i >= 3) {
+                    assertTrue(image.all { it == 0 }, "Stale image at $ms")
+                    assertFalse(surface.visible, "Fully clipped frame marked visible at $ms")
+                }
+                surface.cachePreview(ms)?.invoke()
+            }
+            surface.cancelReadAhead()
+            val direct = DirectAssSurface(1920, 1080)
+            assertTrue(direct.prepare(renderer, 0))
+            assertTrue(direct.visible)
+            assertTrue(direct.prepare(renderer, 125))
+            assertFalse(direct.visible)
+        } finally {
+            renderer.release()
+        }
+    }
+
+    @Test
     fun packedRectanglesSplitAtTheLimitAndEraseBothEdgesAfterASkippedPreview() {
         assumeTrue(DirectAssSurface.available)
         val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
