@@ -164,7 +164,46 @@ export class FramePresenter {
     // decoded picture. Reserve the full seek grace period at the start.
     const source = this.paired.source;
     this.watchPlayback(source.seeking ? 500 : 250, source);
+    if (target?.video === source && (this.callbackClock || this.paired.timestamped) &&
+        this.paired.url === source.currentSrc && this.paired.time.discontinuity !== target.discontinuity &&
+        source.seeking && !source.paused &&
+        !source.mediaKeys && source.playbackRate === 1) this.prepareClearSeek(source, target.discontinuity);
     return true;
+  }
+
+  // The clipped picture is already readable at seeked. The first video
+  // callback can be for its successor several refreshes later. Require
+  // either the packet timestamp or an indexed RGB sample to identify it.
+  private prepareClearSeek(video: HTMLVideoElement, discontinuity: number): void {
+    const serial = this.serial;
+    const position = video.currentTime * 1000;
+    const next = nextVideoSample(video, position);
+    if (this.callbackClock && next === undefined) return;
+    const show = () => {
+      this.cancelPreview = undefined;
+      if (serial !== this.serial || !this.paired?.seeking || video.seeking || video.paused || video.error ||
+          video.readyState < 2 || video.playbackRate !== 1 || video.mediaKeys || this.running ||
+          video.currentSrc !== this.paired.url || !this.current(this.paired.frame) ||
+          Math.abs(video.currentTime * 1000 - position) > 1 ||
+          (this.callbackClock && nextVideoSample(video, video.currentTime * 1000) !== next)) return;
+      const time = { mediaTimeMs: position, rate: 1, discontinuity };
+      if (this.callbackClock) {
+        // Keep the stabilization turn for a decoder tick arriving after capture.
+        void this.present(time, video).catch(() => { /* The next callback retries. */ });
+        return;
+      }
+      const packet = this.capture(video, position);
+      if (!packet) return;
+      if (this.callbackClock || trackRgb(packet) || untimedNv12(packet) ||
+          Math.abs(packet.timestamp / 1000 - video.currentTime * 1000) > 250) {
+        packet.close();
+        return;
+      }
+      void this.start(time, video, { packet, deferred: false, url: video.currentSrc,
+        keys: video.mediaKeys, count: undefined }).catch(() => { /* The next callback retries. */ });
+    };
+    this.cancelPreview = () => video.removeEventListener('seeked', show);
+    video.addEventListener('seeked', show, { once: true });
   }
 
   // A protected picture stays on the native video plane. While the decoder
@@ -280,6 +319,10 @@ export class FramePresenter {
   }
 
   private releaseVideo(): void {
+    if (this.paired?.seeking) {
+      this.cancelPreview?.();
+      this.cancelPreview = undefined;
+    }
     clearTimeout(this.expiry);
     this.pending?.close();
     this.pending = undefined;

@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
+import { playSeeks, summarizeSeeks } from './clear-seeks.mjs';
 import { monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
 import { createCapture } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
@@ -110,47 +111,21 @@ async function measure(page, url, resume) {
     fs.writeFileSync(path.join(output, 'shots', 's' + String(captured++).padStart(5, '0') + '.png'), image);
   };
   await sample();
-  const playback = page.evaluate(async ({ targets, interval }) => {
-    const video = window.player.videoElement;
-    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-    const seeks = [];
-    let start;
-    let started = 0;
-    video.addEventListener('seeking', () => { started++; start = performance.now(); });
-    video.addEventListener('seeked', () => {
-      seeks.push({ seconds: video.currentTime, elapsedMs: Math.round(performance.now() - start) });
-    });
-    await video.play();
-    await wait(1200);
-    video.pause();
-    await wait(350);
-    video.currentTime = 20;
-    await wait(350);
-    await video.play();
-    await wait(600);
-    for (const target of targets) {
-      video.currentTime = target;
-      await wait(interval);
-    }
-    await wait(800);
-    video.pause();
-    await wait(300);
-    return { started, seeks, finalTime: video.currentTime };
-  }, { targets: jumps, interval: intervalMs }).finally(() => { playing = false; });
-  const [, { started, seeks, finalTime }] = await Promise.all([
+  const playback = page.evaluate(playSeeks, { targets: jumps, interval: intervalMs }).finally(() => { playing = false; });
+  const [, measurement] = await Promise.all([
     (async () => { while (playing) await sample(); })(), playback,
   ]);
   await page.evaluate(() => window.player.dispose());
   const rows = decodeCounters(false);
   const matching = rows.filter(row => Number(row[2]) > 0 && row[2] === row[3] && row[4] === '0').length;
   const distinct = new Set(rows.map(row => row[2])).size;
-  const completed = seeks.length;
   const requested = [20, ...jumps];
-  const onTarget = seeks.every((seek, i) => Math.abs(seek.seconds - requested[i]) < 0.5);
+  const assessment = summarizeSeeks(measurement, requested);
   const aligned = rows.length === captured && matching === captured;
-  const passed = !errors.length && started === requested.length && completed === requested.length &&
-    onTarget && finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
-  const report = { browser: page.context().browser().version(), firefoxUserPrefs, jumps: requested, intervalMs, started, completed, seeks, finalTime,
+  const passed = !errors.length && assessment.confirmed &&
+    measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
+  const report = { browser: page.context().browser().version(), firefoxUserPrefs, jumps: requested, intervalMs,
+    ...measurement, ...assessment,
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
   if (!passed) throw Error('Player seek timing failed. See ' + output);

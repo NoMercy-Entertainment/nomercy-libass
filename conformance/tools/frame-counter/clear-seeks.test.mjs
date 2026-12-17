@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { summarizeSeeks } from './clear-seeks.mjs';
+
+function run() {
+  const targets = [20, 45, 20];
+  const events = fn => targets.map((target, request) => ({ request, ...fn(target, request * 350) }));
+  const requests = events((target, at) => ({ target, at }));
+  const starts = events((seconds, at) => ({ seconds, at: at + 1 }));
+  const seeks = events((seconds, at) => ({ seconds, at: at + 300 }));
+  const paints = events((seconds, at) => ({ mediaTimeMs: seconds * 1000 - 20, at: at + 315, seeking: false }));
+  return { requests, starts, seeks, paints, targets };
+}
+
+test('requires a new paired submission on each visit to the same position', () => {
+  const trial = run();
+  assert.equal(summarizeSeeks(trial, trial.targets).confirmed, true);
+  trial.paints.pop();
+  const result = summarizeSeeks(trial, trial.targets);
+  assert.equal(result.confirmed, false);
+  assert.equal(result.onTarget, 3);
+  assert.equal(result.submitted, 2);
+  assert.equal(result.observations[2].firstPaintMs, null);
+});
+
+test('rejects a completion after the next request even with the right number of events', () => {
+  const trial = run();
+  trial.seeks[0] = { request: 1, at: 353, seconds: 45 };
+  const result = summarizeSeeks(trial, trial.targets);
+  assert.equal(result.completed, 3);
+  assert.equal(result.confirmed, false);
+  assert.deepEqual(result.observations.map(x => x.onTarget), [false, false, true]);
+});
+
+test('rejects a stale first submission even if a later one is on time', () => {
+  const trial = run();
+  trial.paints.unshift({ request: 0, at: 304, mediaTimeMs: 5300, seeking: false });
+  const result = summarizeSeeks(trial, trial.targets);
+  assert.equal(result.confirmed, false);
+  assert.equal(result.observations[0].firstMediaTimeMs, 5300);
+});
+
+for (const reason of ['before', 'after', 'clock', 'missing', 'seeking', 'timestamp', 'wrong']) {
+  test('rejects invalid seek evidence (' + reason + ')', () => {
+    const trial = run();
+    switch (reason) {
+      case 'before': trial.paints[0].at = 0; break;
+      case 'after': trial.paints[0].at = 350; break;
+      case 'clock': trial.seeks[0].seconds += 0.5; break;
+      case 'missing': trial.starts.splice(1, 1); break;
+      case 'seeking': trial.paints[0].seeking = true; break;
+      case 'timestamp': trial.paints[0].mediaTimeMs = NaN; break;
+      case 'wrong': trial.requests[0].target = 45; break;
+    }
+    assert.equal(summarizeSeeks(trial, trial.targets).confirmed, false);
+  });
+}

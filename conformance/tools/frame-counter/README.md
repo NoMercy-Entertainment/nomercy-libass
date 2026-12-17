@@ -6,6 +6,31 @@ private. Use a new directory for each run. Python 3, FFmpeg and ffprobe are
 required for the reference video. Install numpy and fonttools in your Python
 environment.
 
+## Check native seeks and the first paired picture
+
+Use the clear counter and adjacent player described below. To exercise
+ten live jumps at 350 ms intervals after the initial paused seek, run
+
+```sh
+node conformance/tools/frame-counter/check-player-seeks.mjs build/clear-seeks --browser firefox --interval-ms 350
+```
+
+Repeat with Chrome and a fresh output directory. For an alternative
+generated clip with the same bars, supply both `--clip` and `--ass`.
+The capture viewport is 1280 × 720 even for a 1080p source.
+
+In `timing.json`, `requests`, `starts`, `seeks` and `paints` use the page
+clock in milliseconds. Each event has a zero-based request number.
+`onTarget` counts requests with exactly one native seeking and seeked
+event and a final position within half a second of the target.
+`submitted` counts requests whose first paired canvas submission lies
+within the same tolerance after seeking starts and before another request.
+A late event cannot satisfy two visits to the same position. Both counts
+must cover every request. `observations` reports the first media timestamp
+and the delay from the request to that submission. A submission does
+not prove a display refresh. The screenshot comparison still checks
+every captured pair, including during seeks.
+
 ## Inspect every composite after resuming in Firefox or Chrome
 
 Use the generated clear 1280 × 720, 24000/1001 counter at

@@ -372,6 +372,61 @@ it('reanchors the RGB counter after a live seek and ignores an early callback on
   presenter.reset();
 });
 
+it.each(['ready', 'paused', 'buffering', 'switched', 'moved', 'keys', 'replaced', 'reset', 'rate',
+  'error', 'pending', 'expired', 'callback', 'unindexed', 'cancelled'])(
+  'pairs an indexed clipped RGB seek before the next video callback (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, renderer } = countedVideo(0.14);
+    Object.assign(video, { paused: false, playbackRate: 1 });
+    const initial = presenter.present({ mediaTimeMs: 140, discontinuity: 0, rate: 1 }, video);
+    await vi.advanceTimersByTimeAsync(1);
+    await initial;
+    Object.assign(video, { seeking: true, currentTime: mode === 'unindexed' ? 1 : 0.055 });
+    presenter.seek({ video, discontinuity: 1 });
+    Object.assign(video, { seeking: false, frames: 30 });
+    switch (mode) {
+      case 'paused': Object.assign(video, { paused: true }); break;
+      case 'buffering': Object.assign(video, { readyState: 1 }); break;
+      case 'switched': Object.assign(video, { currentSrc: 'other.mp4' }); break;
+      case 'moved': video.currentTime = 0.086; break;
+      case 'keys': Object.assign(video, { mediaKeys: {} }); break;
+      case 'replaced': presenter.seek(); break;
+      case 'reset': presenter.reset(); break;
+      case 'rate': video.playbackRate = 2; break;
+      case 'error': Object.assign(video, { error: {} }); break;
+      case 'pending': Object.assign(video, { seeking: true }); break;
+      case 'expired': await vi.advanceTimersByTimeAsync(510); break;
+      case 'callback': {
+        const first = presenter.present({ mediaTimeMs: 55, discontinuity: 1, rate: 1 }, video);
+        await vi.advanceTimersByTimeAsync(1);
+        await first;
+        break;
+      }
+    }
+    paint.mockClear();
+    renderer.render.mockClear();
+    video.dispatchEvent(new Event('seeked'));
+    if (mode === 'cancelled') presenter.seek();
+    await vi.advanceTimersByTimeAsync(5);
+    expect(paint).toHaveBeenCalledTimes(mode === 'ready' ? 1 : 0);
+    if (mode === 'ready') {
+      expect(renderer.render.mock.calls[0]![0]).toEqual({ mediaTimeMs: 40, rate: 1, discontinuity: 1 });
+      expect(presenter.indexedFrameCount(video)).toBe(30);
+      const time = { mediaTimeMs: 55, discontinuity: 1, rate: 1, display: submission(true) };
+      await presenter.present(time, video);
+      expect(paint).toHaveBeenCalledOnce();
+      video.frames++;
+      video.currentTime = 0.086;
+      const next = presenter.present({ ...time, mediaTimeMs: 80, display: submission(true, 2) }, video);
+      await vi.advanceTimersByTimeAsync(1);
+      await next;
+      expect(renderer.render.mock.calls.map(args => args[0].mediaTimeMs)).toEqual([40, 80]);
+    }
+    presenter.reset();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
 function submission(due: boolean, presentedFrames = 1) {
   const presentationTime = performance.now();
   return { presentationTime, expectedDisplayTime: presentationTime + (due ? 0 : 7), presentedFrames };
@@ -650,6 +705,49 @@ function timedVideo() {
   });
   return fixture;
 }
+
+it.each(['confirmed', 'stale', 'untimed', 'keys', 'new seek', 'moved', 'wrong source', 'expired', 'nearby'])(
+  'identifies a timestamped picture as soon as the browser finishes seeking (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, renderer, closed } = timedVideo();
+    await presenter.present({ mediaTimeMs: 40, rate: 1, discontinuity: 0 }, video);
+    const remove = vi.spyOn(video, 'removeEventListener');
+    Object.assign(video, { seeking: true, currentTime: 8 });
+    presenter.seek({ video, discontinuity: 1 });
+    Object.assign(video, { seeking: false });
+    const close = vi.fn();
+    vi.stubGlobal('VideoFrame', class {
+      timestamp = mode === 'stale' ? 40000 : mode === 'untimed' ? 0 : 7966292;
+      format = 'NV12';
+      colorSpace = { transfer: 'bt709' };
+      close = close;
+    });
+    if (mode === 'keys') Object.assign(video, { mediaKeys: {} });
+    if (mode === 'wrong source') Object.assign(video, { currentSrc: 'other.mp4' });
+    if (mode === 'moved') video.currentTime = 20;
+    if (mode === 'nearby') video.currentTime = 8.035;
+    if (mode === 'expired') {
+      await vi.advanceTimersByTimeAsync(510);
+      expect(remove).toHaveBeenCalledWith('seeked', expect.any(Function));
+    }
+    paint.mockClear();
+    renderer.render.mockClear();
+    video.dispatchEvent(new Event('seeked'));
+    if (mode === 'new seek') presenter.seek();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(paint).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0);
+    if (mode === 'confirmed') {
+      expect(renderer.render.mock.calls[0]![0]).toEqual({ mediaTimeMs: 7966.292, rate: 1, discontinuity: 1 });
+      await presenter.present({ mediaTimeMs: 8000, rate: 1, discontinuity: 1, display: submission(true) }, video);
+      expect(paint).toHaveBeenCalledOnce();
+    }
+    presenter.reset();
+    expect(closed).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledTimes(mode === 'confirmed' ? 2 :
+      ['stale', 'untimed', 'new seek'].includes(mode) ? 1 : 0);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 it('offers a retry clock only for a current timestamped video packet', async () => {
   const { presenter, video } = timedVideo();
@@ -1787,6 +1885,49 @@ it.each(['confirmed', 'unchanged', 'jump', 'drop', 'source', 'key', 'seek', 'rat
       vi.advanceTimersByTime(8);
       video.currentTime = 0.163;
       await report(160, 4);
+      expect(paint).toHaveBeenCalledOnce();
+    }
+    presenter.reset();
+    expect(callbacks.size).toBe(0);
+    expect(forbidden).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['confirmed', 'single', 'skip', 'drift', 'clock', 'drop', 'key', 'changed', 'stalled', 'late', 'buffer'])(
+  'counts a tick included in the preceding protected callback only once (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, quality, clock, tick, forbidden, callbacks } = encryptedPlayback();
+    const report = async (ms: number, due: number, presentedFrames: number) => {
+      const display = { presentationTime: due - 16, expectedDisplayTime: due, presentedFrames };
+      await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1, display }, video);
+    };
+    vi.advanceTimersByTime(101);
+    quality.totalVideoFrames = mode === 'single' ? 21 : 20;
+    video.currentTime = 0.04;
+    await report(40, 100, 1);
+    // The browser has counted both PTS 80 and 120 by the time it
+    // reports PTS 80. The second callback arrives with the same count.
+    vi.advanceTimersByTime(50);
+    video.currentTime = 0.09;
+    quality.totalVideoFrames = 22;
+    await report(80, 150, 2);
+    vi.advanceTimersByTime(mode === 'late' ? 46 : 35);
+    video.currentTime = mode === 'clock' ? 0.138 : mode === 'drift' ? 0.12 : 0.125;
+    await report(120, 185, mode === 'skip' ? 4 : 3);
+    paint.mockClear();
+    if (mode === 'drop') quality.droppedVideoFrames++;
+    if (mode === 'key') video.mediaKeys = {} as MediaKeys;
+    if (mode === 'changed') clock.remove(0.15, 0.17);
+    if (mode === 'buffer') video.readyState = 2;
+    quality.totalVideoFrames++;
+    vi.advanceTimersByTime(24);
+    if (mode !== 'stalled') video.currentTime = 0.149;
+    tick();
+    expect(paint).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0);
+    if (mode === 'confirmed') {
+      vi.advanceTimersByTime(16);
+      video.currentTime = 0.165;
+      await report(160, 225, 4);
       expect(paint).toHaveBeenCalledOnce();
     }
     presenter.reset();

@@ -17,6 +17,7 @@ interface Sample {
   submitted?: boolean;
   pendingFrom?: number;
   rebased?: boolean;
+  extraTick?: boolean;
   submissionWindowMs?: number;
   paintedCount?: number;
   schedule?: { submitAt: number; required: boolean };
@@ -105,7 +106,14 @@ export class OverlayCounter {
     // and only once the next sample is closer than the current one.
     if (due && !correction && clockOffsetMs <= leadMs && Math.abs(elapsed - (at - last.at)) <= leadMs)
       this.previous.submissionWindowMs = Math.min(leadMs + age, (next - at) / 2);
-    if (due && (painted || (wait && observed === last.count))) {
+    // A due callback can already include the tick for its successor.
+    // If the next callback confirms exactly that picture and the counter
+    // has not advanced again, do not charge the same tick a second time.
+    if (!correction && observed === last.count + 2 && leadMs > 0 && leadMs <= 20 &&
+        display.presentedFrames === last.display.presentedFrames + 1)
+      this.previous.extraTick = true;
+    const caughtUp = last.extraTick && !correction && clockOffsetMs <= leadMs;
+    if (due && (painted || ((wait || caughtUp) && observed === last.count))) {
       this.previous.count = painted ? observed - 1 : observed;
       this.previous.wait = false;
       this.previous.rebased = true;
