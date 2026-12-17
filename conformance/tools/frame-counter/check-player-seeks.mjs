@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
 import { serveFile } from './media-range.mts';
 
 const tools = path.dirname(fileURLToPath(import.meta.url));
@@ -17,6 +18,7 @@ const { values, positionals: [output] } = parseArgs({
   options: {
     browser: { type: 'string', default: 'firefox' },
     clip: { type: 'string' },
+    'clearkey-clip': { type: 'string' },
     ass: { type: 'string' },
     'player-root': { type: 'string' },
     'interval-ms': { type: 'string', default: '500' },
@@ -36,6 +38,12 @@ const { createServer } = await import(pathToFileURL(fromPlayer.resolve('vite')).
 const fixtures = path.join(root, 'build/counter');
 const clip = values.clip ?? path.join(fixtures, 'fixture.mp4');
 const track = values.ass ?? path.join(fixtures, 'counter.ass');
+const protectedClip = values['clearkey-clip'];
+if (protectedClip !== undefined) {
+  if (!values.clip || !protectedClip) throw Error('Provide both generated counter clips and their ASS');
+  fs.accessSync(protectedClip);
+}
+const encryptedSamplesPerFragment = protectedClip ? inspectCounter(fs.readFileSync(protectedClip)) : [];
 fs.accessSync(clip);
 fs.accessSync(track);
 const intervalMs = Number(values['interval-ms']);
@@ -63,6 +71,7 @@ async function measure(page, url) {
     await p.ready();
   });
   await page.waitForFunction(() => window.player.videoElement.readyState >= 2);
+  if (protectedClip) return measureProtected(page, errors);
   await page.evaluate(async () => {
     const p = window.player;
     p.videoElement.pause();
@@ -109,13 +118,8 @@ async function measure(page, url) {
     (async () => { while (playing) await sample(); })(), playback,
   ]);
   await page.evaluate(() => window.player.dispose());
-  const pairs = path.join(output, 'pairs.txt');
-  execFileSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [
-    path.join(tools, 'read-offsets.py'), path.join(output, 'shots/s%05d.png'),
-    '--crop-left', '20,130,512,32', '--crop-right', '748,130,512,32', '--quiet', '--pairs', pairs,
-  ], { stdio: 'inherit' });
-  const rows = fs.readFileSync(pairs, 'utf8').trim().split(/\r?\n/).slice(1).map(row => row.split(' '));
-  const matching = rows.filter(row => row[4] === '0').length;
+  const rows = decodeCounters(false);
+  const matching = rows.filter(row => Number(row[2]) > 0 && row[2] === row[3] && row[4] === '0').length;
   const distinct = new Set(rows.map(row => row[2])).size;
   const completed = seeks.length;
   const requested = [20, ...jumps];
@@ -129,6 +133,64 @@ async function measure(page, url) {
   if (!passed) throw Error('Player seek timing failed. See ' + output);
 }
 
+function decodeCounters(timed) {
+  const pairs = path.join(output, 'pairs.txt');
+  execFileSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [
+    path.join(tools, 'read-offsets.py'), path.join(output, 'shots/s%05d.png'),
+    ...(timed ? ['--timing', path.join(output, 'timing.json')] : []),
+    '--crop-left', '20,130,512,32', '--crop-right', '748,130,512,32', '--quiet', '--pairs', pairs,
+  ], { stdio: 'inherit' });
+  return fs.readFileSync(pairs, 'utf8').trim().split(/\r?\n/).slice(1).map(row => row.split(/\s+/));
+}
+
+async function measureProtected(page, errors) {
+  const targets = [8, 2, 11, 4, 9, 7, 3, 10, 5, 12];
+  const receipt = [];
+  let running = true;
+  let timeout;
+  const deadline = new Promise((_, reject) => {
+    timeout = setTimeout(() => reject(Error('Protected player timed out')), 30000 + targets.length * intervalMs);
+  });
+  const capture = async () => {
+    await page.evaluate(setupProtectedCounter);
+    const playback = page.evaluate(options => window.runCounter(options), { targets, interval: intervalMs })
+      .finally(() => { running = false; });
+    const shots = async () => {
+      while (running) {
+        const image = await page.screenshot();
+        const name = 's' + String(receipt.length).padStart(5, '0') + '.png';
+        receipt.push(performance.now());
+        fs.writeFileSync(path.join(output, 'shots', name), image);
+      }
+    };
+    const [measurement] = await Promise.all([playback, shots()]);
+    // Keep both planes alive until the last screenshot has been received.
+    await page.evaluate(() => window.closeCounter());
+    return measurement;
+  };
+  let measurement;
+  try {
+    measurement = await Promise.race([capture(), deadline]);
+  } finally {
+    clearTimeout(timeout);
+    running = false;
+  }
+  const metrics = { ...measurement, encryptedSamplesPerFragment, browser: page.context().browser().version(), firefoxUserPrefs,
+    targets, intervalMs, errors, captured: receipt.length, receiptSeconds: receipt.map(t => (t - receipt[0]) / 1000) };
+  const save = report => fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
+  save({ ...metrics, passed: false });
+  const rows = decodeCounters(true);
+  const assessment = summarizeProtected(metrics, targets, rows);
+  save({ ...metrics, ...assessment });
+  console.log(values.browser, assessment.matching + '/' + metrics.captured, 'matching,',
+    assessment.late, 'late,', assessment.early, 'early,', assessment.missingOverlay, 'blank,',
+    assessment.missingVideo, 'unreadable video,', metrics.droppedVideoFrames, 'reported drops');
+  if (!assessment.passed) {
+    console.error('Protected seek timing failed');
+    process.exitCode = 1;
+  }
+}
+
 // Serve large clips as byte ranges. Loading a whole movie into a Playwright
 // route would defeat the bounded MP4 metadata requests made by the player.
 const server = await createServer({
@@ -136,9 +198,20 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 5503 },
   plugins: [{
     name: 'local-frame-counters',
+    enforce: 'pre',
+    transform(code, id) {
+      // Observe the same module instance used by the plugin. A second
+      // import could register a different MediaSource timing table.
+      if (protectedClip && id.replaceAll('\\', '/').endsWith('/src/plugins/ass-subtitles/index.ts'))
+        return code + '\nwindow.counterClasses = { FramePresenter, MaskCompositor };\n';
+    },
     configureServer(vite) {
       vite.middlewares.use((req, res, next) => {
         if (req.headers.host !== '127.0.0.1:' + req.socket.localPort) return next();
+        if (protectedClip && req.url === '/counter-source.mjs')
+          return serveFile(req, res, path.join(tools, 'media-source-fixture.mjs'), 'text/javascript');
+        if (protectedClip && req.url === '/counter.cenc.mp4')
+          return serveFile(req, res, protectedClip, 'video/mp4');
         if (req.url === '/clock.mp4') return serveFile(req, res, clip, 'video/mp4');
         if (req.url === '/clock.ass') return serveFile(req, res, track, 'text/plain');
         next();

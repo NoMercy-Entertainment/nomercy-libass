@@ -77,6 +77,44 @@ and report distinct video frames and dropped frames separately. A usable key and
 five colour checks alone do not establish frame alignment. Firefox screenshots sample
 the page and may miss intervening pictures.
 
+### Live seeks in the player with Clear Key
+
+Use the sibling `nomercy-player-web` checkout with its video player dependencies
+installed and the matching local engine and worker built. Use Node 22.23 or 24,
+Python 3 with NumPy, FFmpeg and ffprobe, Shaka Packager, Chrome and the engine's
+Playwright Firefox. From the libass repository run
+
+~~~sh
+python conformance/tools/frame-counter/check-protected-player.py build/seek-results --packager /path/to/packager
+~~~
+
+Use a fresh output directory for each run. Both browsers run even if the first
+one reports a mismatch. Add `--browser firefox` or `--browser chrome` to run
+one. The script generates a synthetic video-only 720p counter and its ASS,
+packages the same samples with and without encryption, then removes the
+temporary media and screenshots. Shaka must use `--clear_lead 0`. The checker
+verifies the encrypted byte counts of every sample in each fragment before
+playback. It expects this generated format only.
+
+To inspect screenshots with existing generated inputs, run
+
+~~~sh
+node conformance/tools/frame-counter/check-player-seeks.mjs build/seek-detail \
+  --browser firefox --clip clear.mp4 --clearkey-clip protected.mp4 --ass counter.ass
+~~~
+
+The actual ASS plugin runs with ten transport seeks spaced 500 ms apart.
+Send the generated `inputs.json`, both `*-timing.json` files and both
+`*-pairs.txt` files, along with the player and engine revisions. A mismatch,
+missing counter, unconfirmed target, reported drop, protected frame read or page error makes
+the command fail. The command keeps the numeric results on failure.
+`calls` records event name, page clock in milliseconds, playback seconds,
+seeking state and event detail. `paintFromSeekedMs` measures submission to
+the canvas against the native event. Only the screenshot pairs measure the
+visible difference. Page screenshots sample playback and can skip pictures.
+Report dropped frames separately. These synthetic tests do not establish
+commercial DRM compatibility or physical TV timing.
+
 ## Renderer replay on Android
 
 Use an authorized test device and the Android device test APK built from

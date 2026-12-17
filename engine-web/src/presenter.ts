@@ -44,6 +44,7 @@ export class FramePresenter {
   // libass compares against its last render, which can still be queued.
   // Keep this set across pauses, seeks and resets until a mask reaches paint.
   private unpaintedOverlay = false;
+  private cancelPreview: (() => void) | undefined;
   private serial = 0;
   private boundary: number | null = null;
   private pending: VideoFrame | undefined;
@@ -97,13 +98,16 @@ export class FramePresenter {
 
   // Hold the entire previous pair during a short seek. Clearing just its
   // video layer would expose new pixels under an old set of masks.
-  seek(): boolean {
+  seek(target?: { video: HTMLVideoElement; discontinuity: number }): boolean {
     this.cancelQueue();
     this.serial++;
     this.pending?.close();
     this.pending = undefined;
     this.resetPrediction();
-    if (!this.paired) return false;
+    if (!this.paired) {
+      if (target) this.prepareSeek(target.video, target.discontinuity);
+      return false;
+    }
     this.paired.pinned?.close();
     this.paired.pinned = undefined;
     this.paired.seeking = true;
@@ -112,6 +116,32 @@ export class FramePresenter {
     const source = this.paired.source;
     this.watchPlayback(source.seeking ? 500 : 250, source);
     return true;
+  }
+
+  // A protected picture stays on the native video plane. While the decoder
+  // seeks, render only the indexed mask. A new picture, source change or
+  // second seek invalidates the preview before it can touch the canvas.
+  private prepareSeek(video: HTMLVideoElement, discontinuity: number): void {
+    const { mediaKeys: keys, currentSrc: url } = video;
+    if (!keys || !video.seeking || video.paused || video.playbackRate !== 1) return;
+    const at = mediaSourceSample(video, video.currentTime * 1000);
+    if (at === undefined) return;
+    const time = { mediaTimeMs: at, rate: 1, discontinuity };
+    const serial = this.serial;
+    let ready: RenderedFrame | undefined;
+    const show = () => {
+      this.cancelPreview = undefined;
+      if (!ready || serial !== this.serial || video.seeking || video.paused || video.error ||
+          video.readyState < 2 || video.playbackRate !== 1 || video.mediaKeys !== keys ||
+          video.currentSrc !== url || mediaSourceSample(video, video.currentTime * 1000) !== at ||
+          !this.current(ready)) return;
+      this.commit(ready, at);
+    };
+    this.cancelPreview = () => video.removeEventListener('seeked', show);
+    video.addEventListener('seeked', show, { once: true });
+    void this.render(time, true).then(frame => {
+      if (frame.kind === 'frame' || frame.kind === 'empty') ready = frame;
+    }, () => { /* The regular presentation path retries and reports render errors. */ });
   }
 
   private watchPlayback(timeoutMs = 250, seeking?: HTMLVideoElement, playback?: HTMLVideoElement): void {
@@ -162,6 +192,8 @@ export class FramePresenter {
   }
 
   private resetPrediction(): void {
+    this.cancelPreview?.();
+    this.cancelPreview = undefined;
     this.counter.reset();
     this.steps = [];
     this.previous = this.prepared = undefined;
@@ -630,9 +662,15 @@ export class FramePresenter {
     // The worker passes integer milliseconds to ass_render_frame.
     const valid = queued && this.current(queued.frame) && Math.round(queued.at) === Math.round(at);
     if (queued && valid && !queued.painted) this.commit(queued.frame, at);
-    const lead = queued && !valid ? 0 : this.presentationLeadFrames * interval;
-    if (lead && !queued) {
-      // The first measured interval has no prepared mask for this frame.
+    // A missed callback would otherwise cost two round trips: one for
+    // the new sample and another at its successor. Use the buffered PTS
+    // for recovery, never a guess based on the length of the gap.
+    const next = video?.mediaKeys && rate === 1 && display && this.presentationLeadFrames && interval
+      ? mediaSourceSample(video, at, true) : undefined;
+    const lead = next !== undefined && next > at && next - at <= 250
+      ? next - at : queued && !valid ? 0 : this.presentationLeadFrames * interval;
+    if (lead && !valid) {
+      // The first interval or a missed callback can leave this mask unprepared.
       const current = await this.render(time, true);
       if (serial !== this.serial || !this.current(current)) return current;
       this.commit(current, at);
@@ -642,7 +680,8 @@ export class FramePresenter {
     if (!lead || frame.kind === 'held') this.commit(frame, at);
     else {
       this.prepared = { at: at + lead, frame };
-      if (signal?.due && Math.round(signal.next) === Math.round(this.prepared.at) && !this.waiting) {
+      if (signal?.due && !this.waiting && Math.round(interval) === Math.round(lead) &&
+          Math.round(signal.next) === Math.round(this.prepared.at)) {
         this.counter.follow(signal, () => {
           if (serial !== this.serial || this.prepared?.frame !== frame || !this.current(frame)) return;
           // If painting fails, leave the frame queued for its normal callback.

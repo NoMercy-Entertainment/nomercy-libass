@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { inspectCounter, summarizeProtected } from './protected-seeks.mjs';
+
+function box(type, ...children) {
+  const size = Buffer.alloc(4);
+  const body = Buffer.concat([Buffer.from(type), ...children]);
+  size.writeUInt32BE(body.length + 4);
+  return Buffer.concat([size, body]);
+}
+
+test('rejects a clear lead, missing encryption entries and samples with no encrypted bytes', () => {
+  const run = Buffer.alloc(8);
+  run.writeUInt32BE(1, 4);
+  const data = Buffer.alloc(24);
+  data.writeUInt32BE(2, 0);
+  data.writeUInt32BE(1, 4);
+  data.writeUInt16BE(1, 16);
+  data.writeUInt32BE(256, 20);
+  const fragment = (...other) => box('moof', box('traf', box('trun', run), ...other));
+  const protectedFrame = fragment(box('senc', data));
+  assert.deepEqual(inspectCounter(Buffer.concat([protectedFrame, protectedFrame])), [1, 1]);
+  assert.throws(() => inspectCounter(Buffer.concat([fragment(), protectedFrame])), /clear_lead/);
+  data.writeUInt32BE(0, 20);
+  assert.throws(() => inspectCounter(fragment(box('senc', data))), /Unencrypted/);
+  data.writeUInt32BE(0, 4);
+  assert.throws(() => inspectCounter(fragment(box('senc', data))), /encrypted/);
+  assert.throws(() => inspectCounter(Buffer.alloc(0)), /fragmented/);
+});
+
+function fixture() {
+  const calls = [
+    ['requested', 0, 5, false, 8], ['clear', 0.1, 5], ['set', 0.2, 5, false, 8],
+    ['seeking', 1, 8], ['seeked', 31, 8], ['paint', 32, 8, false, 'frame'],
+  ];
+  const metrics = {
+    captured: 120, droppedVideoFrames: 0, usable: true, reads: 0, paired: 0, errors: [], frames: 110,
+    finalTime: 9, history: [[32, 8000, 1, 2]], calls,
+  };
+  const rows = Array.from({ length: 120 }, (_, i) => [i, i / 24, String(i + 100), String(i + 100), '0']);
+  return { calls, metrics, rows, check: () => summarizeProtected(metrics, [8], rows) };
+}
+
+test('attributes transport, paint delay and counter alignment independently', () => {
+  const { check } = fixture();
+  const report = check();
+  assert.equal(report.passed, true);
+  assert.equal(report.matching, 120);
+  assert.deepEqual(report.seeks, [{ target: 8, valid: true, beforeSet: true, elapsedMs: 31, paintFromSeekedMs: 1 }]);
+});
+
+test('counts blanks, unreadable codes and opposite offsets, even when the diff column says zero', () => {
+  const { check, rows } = fixture();
+  rows[0][2] = rows[0][3] = '0';
+  rows[1][3] = '-';
+  rows[2][3] = '101';
+  rows[3][3] = '104';
+  rows[4][3] = '0';
+  const report = check();
+  assert.equal(report.completed, true);
+  assert.equal(report.matching, 115);
+  assert.equal(report.missingOverlay, 2);
+  assert.equal(report.missingVideo, 1);
+  assert.equal(report.late, 1);
+  assert.equal(report.early, 1);
+  assert.equal(report.passed, false);
+});
+
+for (const [name, change] of Object.entries({
+  'missing seek': ({ calls }) => calls.splice(4, 1),
+  'wrong target': ({ calls }) => { calls[4][2] = 4; },
+  'duplicate seek': ({ calls }) => calls.push(calls[4]),
+  'late clear': ({ calls }) => calls.splice(3, 0, calls.splice(1, 1)[0]),
+  'no paint': ({ calls }) => calls.pop(),
+  'absent picture': ({ rows }) => rows.pop(),
+  'frozen video': ({ rows }) => rows.fill(rows[0]),
+  'dropped frame': ({ metrics }) => { metrics.droppedVideoFrames++; },
+  'unobserved target': ({ rows }) => {
+    for (const row of rows) row[2] = row[3] = String(row[0] + 1);
+  },
+  'missing key': ({ metrics }) => { metrics.usable = false; },
+  'pixel access': ({ metrics }) => { metrics.reads++; },
+  'paired picture': ({ metrics }) => { metrics.paired++; },
+  'page error': ({ metrics }) => metrics.errors.push('failure'),
+})) {
+  test('rejects ' + name, () => {
+    const data = fixture();
+    change(data);
+    assert.equal(data.check().passed, false);
+  });
+}

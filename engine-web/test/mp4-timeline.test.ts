@@ -760,6 +760,91 @@ function encryptedPlayback() {
   return { video, presenter, renderer, paint, show, quality, clock, callbacks, tick, forbidden };
 }
 
+function startProtectedSeek() {
+  const playback = encryptedPlayback();
+  const { video, presenter } = playback;
+  Object.assign(video, { seeking: true, currentTime: 0.095 });
+  expect(presenter.seek({ video, discontinuity: 2 })).toBe(false);
+  const finish = () => {
+    Object.assign(video, { seeking: false });
+    video.dispatchEvent(new Event('seeked'));
+  };
+  return { ...playback, finish };
+}
+
+it('prepares the buffered protected mask and only paints on confirmation of that sample', async () => {
+  const { renderer, presenter, paint, finish, forbidden } = startProtectedSeek();
+  expect(renderer.render).toHaveBeenCalledWith({ mediaTimeMs: 80, rate: 1, discontinuity: 2 });
+  await Promise.resolve();
+  expect(paint).not.toHaveBeenCalled();
+  finish();
+  expect(paint).toHaveBeenCalledOnce();
+  finish();
+  expect(paint).toHaveBeenCalledOnce();
+  expect(forbidden).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it.each(['seek', 'reset', 'url', 'key', 'error', 'pause', 'rate', 'remove', 'font', 'track', 'waiting', 'different'])(
+  'does not reveal a prepared protected mask after %s', async reason => {
+    const { presenter, paint, video, clock, renderer, finish } = startProtectedSeek();
+    await Promise.resolve();
+    switch (reason) {
+      case 'seek': presenter.seek(); break;
+      case 'reset': presenter.reset(); break;
+      case 'url': Object.assign(video, { currentSrc: 'blob:two' }); break;
+      case 'key': Object.assign(video, { mediaKeys: {} }); break;
+      case 'error': Object.assign(video, { error: {} }); break;
+      case 'pause': video.paused = true; break;
+      case 'rate': video.playbackRate = 2; break;
+      case 'remove': clock.remove(0.06, 0.18); break;
+      case 'font': renderer.stats = () => ({ token: 1, generation: 2 }); break;
+      case 'track': renderer.stats = () => ({ token: 2, generation: 1 }); break;
+      case 'waiting': video.readyState = 1; break;
+      case 'different': video.currentTime = 0.136; break;
+    }
+    finish();
+    expect(paint).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
+it('lets the first protected video callback supersede an unconfirmed preview', async () => {
+  const { presenter, video, paint, show, finish, renderer } = startProtectedSeek();
+  Object.assign(video, { seeking: false });
+  await show(80, 2, 0, 2);
+  expect(renderer.render).toHaveBeenLastCalledWith({ mediaTimeMs: 80, rate: 1, discontinuity: 2 }, true);
+  finish();
+  expect(paint).toHaveBeenCalledOnce();
+  presenter.reset();
+});
+
+it('does not publish a late mask after the seek event has already passed', async () => {
+  const { presenter, finish, paint } = startProtectedSeek();
+  finish();
+  await Promise.resolve();
+  finish();
+  expect(paint).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
+it('skips seek previews without an encrypted, indexed, playing video', () => {
+  const { presenter, renderer, video, clock } = encryptedPlayback();
+  const seek = () => presenter.seek({ video, discontinuity: 2 });
+  video.currentTime = 0.07;
+  seek();
+  Object.assign(video, { seeking: true, paused: true });
+  seek();
+  Object.assign(video, { paused: false, mediaKeys: null });
+  seek();
+  Object.assign(video, { mediaKeys: {} });
+  clock.dispose();
+  seek();
+  expect(renderer.render).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
 it('paints the indexed protected successor once when the counter leads the next callback', async () => {
   const { presenter, paint, show, quality, callbacks, tick, forbidden, video } = encryptedPlayback();
   await show(0, 0);
@@ -860,6 +945,23 @@ it('cancels the protected display wait during a seek and retires the timer', asy
   expect(vi.getTimerCount()).toBe(0);
   await result;
   expect(paint).not.toHaveBeenCalled();
+});
+
+it('prepares the next indexed mask straight after a missed protected callback', async () => {
+  const { show, presenter, paint, renderer, forbidden } = encryptedPlayback();
+  await show(0, 0);
+  await show(40, 1);
+  paint.mockClear();
+  renderer.render.mockClear();
+  // No notification at 80 ms. The next mask belongs at 160, not 200 ms.
+  await show(120, 3);
+  expect(paint).toHaveBeenCalledOnce();
+  expect(renderer.render).toHaveBeenNthCalledWith(1, { mediaTimeMs: 120, rate: 1, discontinuity: 1 }, true);
+  expect(renderer.render).toHaveBeenNthCalledWith(2, { mediaTimeMs: 160, rate: 1, discontinuity: 1 });
+  await show(160, 4);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
 });
 
 it('does not predict across an irregular protected frame interval', async () => {
