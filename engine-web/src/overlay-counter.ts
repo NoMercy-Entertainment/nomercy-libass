@@ -1,6 +1,6 @@
 import { mediaSourceSample } from './media-source.js';
 
-type Display = Pick<VideoFrameCallbackMetadata, 'presentationTime' | 'expectedDisplayTime'>;
+type Display = Pick<VideoFrameCallbackMetadata, 'presentationTime' | 'expectedDisplayTime' | 'presentedFrames'>;
 
 interface Sample {
   video: HTMLVideoElement;
@@ -13,7 +13,10 @@ interface Sample {
   leadMs: number;
   clockOffsetMs: number;
   wait: boolean;
-  displayTime: number;
+  display: Display;
+  submitted?: boolean;
+  pendingFrom?: number;
+  rebased?: boolean;
   schedule?: { submitAt: number; required: boolean };
 }
 
@@ -37,7 +40,8 @@ export class OverlayCounter {
   }
 
   observe(video: HTMLVideoElement | undefined, at: number, display?: Display,
-          seek?: { count: number | undefined; dropped: number | undefined }): Sample | undefined {
+          seek?: { count: number | undefined; dropped: number | undefined },
+          correction?: { reported: number; count: number; dropped: number }): Sample | undefined {
     const last = this.previous;
     this.previous = undefined;
     if (!video?.mediaKeys || !display || video.paused || video.seeking || video.readyState < 3 ||
@@ -59,7 +63,7 @@ export class OverlayCounter {
     const clockOffsetMs = video.currentTime * 1000 - at;
     const wait = leadMs > 0 && observed === count - 1 && clockOffsetMs < 0;
     const displayTime = display.expectedDisplayTime;
-    this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait, displayTime };
+    this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait, display };
     if (!adjacent) {
       // The confirmed seek mask and the first video callback name the same
       // picture. A seek can also bump the count during decoding. Require
@@ -71,7 +75,39 @@ export class OverlayCounter {
           mediaSourceSample(video, video.currentTime * 1000) === at) return this.previous;
       return;
     }
-    if (wait) return this.previous;
+    // A corrected callback names the second of two indexed samples. The
+    // display timestamp belongs to that second sample. Its predecessor
+    // must stay visible until the scheduled time AND the next counter tick.
+    if (correction && Math.abs(correction.reported - next) <= 0.001 && leadMs > 0 && leadMs <= 20 &&
+        leadMs < next - at && observed === last.count + 1 && observed === correction.count &&
+        dropped === correction.dropped && clockOffsetMs >= -leadMs && clockOffsetMs < next - at) {
+      this.previous.submitted = true;
+      return this.previous;
+    }
+    // A counter may already include the next picture at submission. A
+    // permanent one-tick offset would block recovery on every later RAF.
+    // Re-anchor only on a due, adjacent submission when both clocks
+    // advanced together. Still require a fresh tick for the next mask.
+    const elapsed = displayTime - last.display.expectedDisplayTime;
+    const advanced = at + clockOffsetMs - (last.at + last.clockOffsetMs);
+    const age = performance.now() - displayTime;
+    if (wait && observed === last.count && display.presentedFrames === last.display.presentedFrames + 1 &&
+        leadMs <= 20 && leadMs * 2 < next - at && last.leadMs > 0 && Math.abs(leadMs - last.leadMs) <= 1 &&
+        clockOffsetMs >= -leadMs && Math.abs(last.clockOffsetMs) <= last.leadMs &&
+        age >= 0 && age <= leadMs / 2 && advanced > leadMs && Math.abs(elapsed - advanced) <= 3) {
+      this.previous.count = observed;
+      this.previous.wait = false;
+      this.previous.rebased = true;
+      return this.previous;
+    }
+    if (wait) {
+      // A pause can cancel the scheduled display before it reaches the
+      // counter. Keep only the immediately preceding, confirmed sample.
+      const current = mediaSourceSample(video, video.currentTime * 1000);
+      if (observed === last.count && current !== undefined && Math.abs(current - last.at) <= 0.001)
+        this.previous.pendingFrom = current;
+      return this.previous;
+    }
     // During decoder startup the playback clock can run ahead even when
     // both submissions have the same lead. Wait for a real callback until
     // the clock agrees with two submissions within one refresh window.
@@ -85,7 +121,7 @@ export class OverlayCounter {
     // follow the indexed PTS delta to within one millisecond.
     if (leadMs > 0 && leadMs <= 20 && leadMs * 2 < next - at && last.leadMs > 0 &&
         Math.abs(last.leadMs - leadMs) <= 1 && Math.abs(displayTime - performance.now()) <= leadMs + 1 &&
-        Math.abs((displayTime - last.displayTime) - (at - last.at)) <= 1 &&
+        Math.abs((displayTime - last.display.expectedDisplayTime) - (at - last.at)) <= 1 &&
         Math.abs(clockOffsetMs) <= next - at && Math.abs(last.clockOffsetMs) <= at - last.at) {
       this.previous.schedule = { submitAt: display.presentationTime + (next - at), required: !consistent };
     }
@@ -95,14 +131,24 @@ export class OverlayCounter {
   // Firefox can schedule a second picture before the first has been
   // reported. Both the counter and the media clock must identify the
   // intervening sample, and the callback must name its exact successor.
-  intervening(video: HTMLVideoElement, clock: number, reported: number): { at: number; count: number; dropped: number } | undefined {
+  intervening(video: HTMLVideoElement, clock: number, reported: number, display: Display): { at: number; count: number; dropped: number } | undefined {
     const last = this.previous;
     if (!last || video !== last.video || video.currentSrc !== last.url || video.mediaKeys !== last.keys ||
         video.seeking || video.paused || video.playbackRate !== 1 || video.readyState < 3 ||
-        clock < last.next || reported <= last.next) return;
+        reported <= last.next) return;
     const quality = video.getVideoPlaybackQuality?.();
-    if (quality?.totalVideoFrames !== last.count + 1 || quality.droppedVideoFrames !== last.dropped ||
-        mediaSourceSample(video, clock) !== last.next) return;
+    if (quality?.totalVideoFrames !== last.count + 1 || quality.droppedVideoFrames !== last.dropped) return;
+    const current = mediaSourceSample(video, clock);
+    if (clock < last.next) {
+      // The clock may trail the first of a pair by less than one refresh.
+      // Require the browser to have submitted both, with exactly one tick.
+      const lead = display.expectedDisplayTime - display.presentationTime;
+      const until = display.expectedDisplayTime - performance.now();
+      if (current === undefined || Math.abs(current - last.at) > 0.001 ||
+          display.presentedFrames !== last.display.presentedFrames + 2 ||
+          !(lead > 0 && lead <= 20 && lead < last.next - last.at && last.next - clock <= lead &&
+            until > 0 && until <= lead + 1)) return;
+    } else if (current !== last.next) return;
     const following = mediaSourceSample(video, last.next, true);
     if (following !== undefined && Math.abs(reported - following) <= 0.001)
       return { at: last.next, count: quality.totalVideoFrames, dropped: last.dropped };
@@ -146,27 +192,32 @@ export class OverlayCounter {
     const deadline = performance.now() + Math.min(125, 3 * (next - at));
     const check = () => {
       this.request = undefined;
-      if (this.previous !== sample || video.paused || video.seeking || video.readyState < 3 ||
+      if (this.previous !== sample || video.paused || video.seeking || video.error || video.readyState < 3 ||
           video.playbackRate !== 1 || video.currentSrc !== url || video.mediaKeys !== keys ||
           performance.now() > deadline) return;
       const quality = video.getVideoPlaybackQuality();
       if (quality.droppedVideoFrames !== dropped) return;
       const clock = video.currentTime;
       if (clock <= previousClock) {
-        if (schedule?.required) return;
+        if (sample.rebased || schedule?.required) return;
         schedule = undefined;
       }
       previousClock = clock;
       const remaining = next - clock * 1000;
       // A scheduled submission may count a picture a whole refresh early.
       // Keep the confirmed mask until the browser's own display window.
-      const tooSoon = schedule
+      const tooSoon = sample.submitted ? performance.now() < sample.display.expectedDisplayTime : schedule
         ? performance.now() + 1 < schedule.submitAt
         : sample.leadMs > 0 && remaining > sample.leadMs;
       if (quality.totalVideoFrames === count || (quality.totalVideoFrames === count + 1 && tooSoon)) {
         this.request = requestAnimationFrame(check);
       } else if (quality.totalVideoFrames === count + 1 && Math.abs(remaining) <= next - at &&
-          mediaSourceSample(video, at, true) === next) paint();
+          mediaSourceSample(video, at, true) === next) {
+        // Anchor the next pair to the actual submission, not its corrected
+        // predecessor. A repeated callback cannot reuse this same tick.
+        if (sample.submitted) this.observe(video, next, sample.display);
+        paint();
+      }
     };
     this.request = requestAnimationFrame(check);
   }

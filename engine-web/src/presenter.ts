@@ -13,7 +13,7 @@ type VideoTime = PresentationTime & {
   recoveredCount?: number | undefined;
 };
 type BufferedTime = VideoTime & {
-  correction?: { source: HTMLVideoElement; url: string; keys: MediaKeys; reported: number; count: number; dropped: number };
+  correction?: { source: HTMLVideoElement; url: string; keys: MediaKeys; at: number; reported: number; count: number; dropped: number };
 };
 
 // WebKit's GStreamer backend exposes an explicit "unspecified" transfer
@@ -164,6 +164,9 @@ export class FramePresenter {
     if (at === undefined) return;
     const time = { mediaTimeMs: at, rate: 1, discontinuity };
     const serial = this.serial;
+    const before = video.getVideoPlaybackQuality?.();
+    const count = before?.totalVideoFrames;
+    const dropped = before?.droppedVideoFrames;
     let ready: RenderedFrame | undefined;
     const show = () => {
       this.cancelPreview = undefined;
@@ -175,8 +178,23 @@ export class FramePresenter {
       if (this.presentationLeadFrames && serial === this.serial) {
         const quality = video.getVideoPlaybackQuality?.();
         const { token, generation, nextChangeAtMs } = ready;
-        this.confirmedSeek = { video, keys, url, discontinuity, at, token, generation, nextChangeAtMs,
+        const seek = { video, keys, url, discontinuity, at, token, generation, nextChangeAtMs,
           count: quality?.totalVideoFrames, dropped: quality?.droppedVideoFrames };
+        this.confirmedSeek = seek;
+        // A seek near the end of a sample can skip its video callback.
+        // Prepare the full successor now, but keep the clipped mask on
+        // screen until the browser identifies the next picture.
+        const next = mediaSourceSample(video, at, true);
+        // Decoding an entire GOP during the seek can advance this
+        // counter without advancing the visible picture.
+        if (count !== undefined && count > 0 && count === seek.count && dropped === seek.dropped &&
+            next !== undefined && next > at && next - at <= 250 &&
+            video.currentTime * 1000 >= (at + next) / 2 && this.sameSeek(seek, video, discontinuity)) {
+          void this.render({ ...time, mediaTimeMs: next }, true).then(frame => {
+            if (serial === this.serial && this.confirmedSeek === seek && this.current(frame) &&
+                (frame.kind === 'frame' || frame.kind === 'empty')) this.prepared = { at: next, frame, seek };
+          }, () => { /* The callback retries. */ });
+        }
       }
     };
     this.cancelPreview = () => video.removeEventListener('seeked', show);
@@ -436,12 +454,12 @@ export class FramePresenter {
       ? video.currentTime * 1000 : undefined;
     const lead = time.display ? Math.max(0, time.display.expectedDisplayTime - time.display.presentationTime) : 0;
     const future = clock !== undefined && time.mediaTimeMs - clock > (125 + lead) * Math.max(1, time.rate);
-    if (video?.mediaKeys && clock !== undefined && !future && lead > 0 && time.rate === 1 &&
+    if (video?.mediaKeys && time.display && clock !== undefined && !future && lead > 0 && time.rate === 1 &&
         time.mediaTimeMs - clock > lead && previous?.discontinuity === time.discontinuity) {
-      const confirmed = this.counter.intervening(video, clock, time.mediaTimeMs);
+      const confirmed = this.counter.intervening(video, clock, time.mediaTimeMs, time.display);
       if (confirmed !== undefined) {
         const correction = { source: video, url: video.currentSrc, keys: video.mediaKeys,
-          reported: time.mediaTimeMs, count: confirmed.count, dropped: confirmed.dropped };
+          reported: time.mediaTimeMs, ...confirmed };
         time = { ...time, correction, mediaTimeMs: confirmed.at };
       }
     }
@@ -450,11 +468,11 @@ export class FramePresenter {
     const correction = this.previous?.correction;
     if (video && redraw && clock !== undefined && correction?.source === video &&
         correction.url === video.currentSrc && correction.keys === video.mediaKeys &&
-        correction.reported === time.mediaTimeMs && this.previous &&
-        mediaSourceSample(video, clock) === this.previous.mediaTimeMs) {
+        correction.reported === time.mediaTimeMs && mediaSourceSample(video, clock) === correction.at &&
+        Math.abs((mediaSourceSample(video, correction.at, true) ?? NaN) - correction.reported) <= 0.001) {
       const quality = video.getVideoPlaybackQuality?.();
       if (quality?.totalVideoFrames === correction.count && quality.droppedVideoFrames === correction.dropped)
-        time = { ...time, correction, mediaTimeMs: this.previous.mediaTimeMs };
+        time = { ...time, correction, mediaTimeMs: correction.at };
     }
     if (video && (future || !time.rate || !previous?.rate || previous.discontinuity !== time.discontinuity)) {
       const pts = mediaSourceSample(video, future ? clock : time.mediaTimeMs);
@@ -763,8 +781,12 @@ export class FramePresenter {
     const seek = this.confirmedSeek;
     const repeated = seek && display && rate === 1 && Math.abs(at - seek.at) <= 0.001 &&
       this.sameSeek(seek, video, discontinuity) ? seek : undefined;
-    const step = at - (this.previous?.mediaTimeMs ?? at);
-    if (!rate || this.previous?.discontinuity !== discontinuity || rate !== this.previous?.rate ||
+    const first = !this.previous && seek && display && rate === 1 && this.prepared?.seek === seek &&
+      Math.abs(this.prepared.at - at) <= 0.001 && this.sameSeek(seek, video, discontinuity) &&
+      mediaSourceSample(seek.video, seek.at, true) === this.prepared.at;
+    const previous = first ? { ...time, mediaTimeMs: seek.at } : this.previous;
+    const step = at - (previous?.mediaTimeMs ?? at);
+    if (!rate || previous?.discontinuity !== discontinuity || rate !== previous?.rate ||
         step <= 0 || step > 250) this.resetPrediction();
     else {
       this.steps.push(step);
@@ -772,8 +794,13 @@ export class FramePresenter {
     }
     const serial = ++this.serial;
     this.previous = correction ? { ...time, correction } : time;
-    const signal = this.counter.observe(rate === 1 && this.presentationLeadFrames ? video : undefined, at, display, repeated);
+    const signal = this.counter.observe(rate === 1 && this.presentationLeadFrames ? video : undefined,
+      at, display, repeated, correction);
     if (signal?.wait && display) {
+      if (signal.pendingFrom !== undefined) {
+        this.previous.correction = { source: signal.video, url: signal.url, keys: signal.keys,
+          at: signal.pendingFrom, reported: at, count: signal.count - 1, dropped: signal.dropped };
+      }
       const wait = this.counter.wait(display.expectedDisplayTime);
       if (wait) {
         await wait;
@@ -799,6 +826,7 @@ export class FramePresenter {
     // for recovery, never a guess based on the length of the gap.
     const next = video?.mediaKeys && rate === 1 && display && this.presentationLeadFrames && (interval || repeated)
       ? mediaSourceSample(video, at, true) : undefined;
+    if (first && queued && valid && next === undefined) return queued.frame;
     const lead = next !== undefined && next > at && next - at <= 250
       ? next - at : queued && !valid ? 0 : this.presentationLeadFrames * interval;
     if (lead && repeated) this.boundary = repeated.nextChangeAtMs;
@@ -825,7 +853,8 @@ export class FramePresenter {
     if (!lead || frame.kind === 'held') this.commit(frame, at);
     else {
       this.prepared = repeated && next !== undefined ? { at: next, frame, seek: repeated } : { at: at + lead, frame };
-      if (signal && !signal.wait && !this.waiting && (repeated || Math.round(interval) === Math.round(lead)) &&
+      if (signal && !signal.wait && !this.waiting &&
+          (repeated || signal.submitted || Math.round(interval) === Math.round(lead)) &&
           Math.round(signal.next) === Math.round(this.prepared.at)) {
         this.counter.follow(signal, () => {
           if (serial !== this.serial || this.prepared?.frame !== frame || !this.current(frame) ||
