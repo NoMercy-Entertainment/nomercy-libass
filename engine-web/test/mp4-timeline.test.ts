@@ -510,6 +510,38 @@ it('keeps the sample index when the first playing callback precedes the counter 
   expect(closed).toHaveBeenCalledTimes(3);
 });
 
+it.each([
+  { confirmed: 21, immediate: true },
+  { confirmed: 20, immediate: false },
+  { confirmed: undefined, immediate: false },
+])('only captures the next RGB picture early for a confirmed recovery tick ($confirmed)', async ({ confirmed, immediate }) => {
+  const { presenter, video, renderer } = countedVideo(0.04);
+  video.playbackRate = 1;
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(time, video);
+  expect(presenter.indexedFrameCount(video)).toBe(20);
+  expect(presenter.indexedFrameCount(source())).toBeUndefined();
+  const acquired: number[] = [];
+  vi.stubGlobal('VideoFrame', class {
+    timestamp = 0;
+    format = 'BGRA';
+    constructor() { acquired.push(video.currentTime); }
+    close = vi.fn();
+  });
+  video.frames++;
+  video.currentTime = 0.06;
+  const pending = presenter.present({ ...time, mediaTimeMs: 60, recoveredCount: confirmed }, video);
+  expect(acquired).toEqual(immediate ? [0.06] : []);
+  video.currentTime = 0.08;
+  await pending;
+  expect(acquired).toEqual([immediate ? 0.06 : 0.08]);
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 80 });
+  expect(presenter.indexedFrameCount(video)).toBe(21);
+  presenter.seek();
+  expect(presenter.indexedFrameCount(video)).toBeUndefined();
+  presenter.reset();
+});
+
 it('waits for the indexed RGB picture if its counter advances before the media clock', async () => {
 	const { presenter, video } = countedVideo(0.04);
 	const time = { mediaTimeMs: 40, rate: 1, discontinuity: 1 };

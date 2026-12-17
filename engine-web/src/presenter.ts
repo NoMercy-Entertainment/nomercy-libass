@@ -7,7 +7,11 @@ import { OverlayCounter } from './overlay-counter.js';
 // A browser may submit an RGB frame before its intended display time.
 // Keep this hint out of the cross-platform rendering clock.
 type Display = Pick<VideoFrameCallbackMetadata, 'presentationTime' | 'expectedDisplayTime' | 'presentedFrames'>;
-type VideoTime = PresentationTime & { display?: Display | undefined };
+type VideoTime = PresentationTime & {
+  display?: Display | undefined;
+  // Stable decoder count seen on two monitor polls without a callback.
+  recoveredCount?: number | undefined;
+};
 type BufferedTime = VideoTime & {
   correction?: { source: HTMLVideoElement; url: string; keys: MediaKeys; reported: number; count: number; dropped: number };
 };
@@ -95,6 +99,13 @@ export class FramePresenter {
     const count = video.getVideoPlaybackQuality?.().totalVideoFrames;
     return count !== undefined && Number.isSafeInteger(count) && count >= last.count &&
       advanceVideoTime(video, last.time.mediaTimeMs, count - last.count) !== undefined;
+  }
+
+  // A callback can start before its counter advances. The count used by
+  // the completed RGB pair is the baseline for the next recovery poll.
+  indexedFrameCount(video: HTMLVideoElement): number | undefined {
+    const last = this.paired;
+    return this.callbackClock && last?.source === video && !last.seeking ? last.count : undefined;
   }
 
   queueStats(): { queued: number; replaced: number } {
@@ -615,7 +626,15 @@ export class FramePresenter {
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       }
       const delay = ((at ?? time.mediaTimeMs) - clock) / time.rate;
-      const due = displayDue && at !== undefined && Math.abs(at - time.mediaTimeMs) <= 0.001;
+      // A monitor-confirmed RGB tick can be readable while currentTime
+      // still reports the preceding frame. Waiting for the clock here
+      // lets the next tick replace this picture before we capture it.
+      const sampled = !display && !video.paused && time.recoveredCount === count && time.rate === 1 &&
+        video.playbackRate === 1 && last?.source === video &&
+        last.time.rate === 1 && last.time.discontinuity === time.discontinuity && !last.seeking &&
+        count !== undefined && last.count !== undefined && count === last.count + 1 &&
+        time.mediaTimeMs === clock && at !== undefined && nextVideoSample(video, clock) === at;
+      const due = sampled || (displayDue && at !== undefined && Math.abs(at - time.mediaTimeMs) <= 0.001);
       if (!due && delay > 0 && delay < 250) {
         const serial = ++this.serial;
         await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
