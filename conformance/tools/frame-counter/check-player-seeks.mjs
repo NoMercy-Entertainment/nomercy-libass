@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
+import { monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
 import { createCapture } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
 
@@ -21,6 +22,7 @@ const { values, positionals: [output] } = parseArgs({
     clip: { type: 'string' },
     'clearkey-clip': { type: 'string' },
     continuous: { type: 'boolean', default: false },
+    resume: { type: 'boolean', default: false },
     ass: { type: 'string' },
     'player-root': { type: 'string' },
     'interval-ms': { type: 'string', default: '500' },
@@ -42,6 +44,9 @@ const clip = values.clip ?? path.join(fixtures, 'fixture.mp4');
 const track = values.ass ?? path.join(fixtures, 'counter.ass');
 const protectedClip = values['clearkey-clip'];
 const continuous = values.continuous;
+if (values.resume && (values.clip || values.ass || protectedClip !== undefined || continuous || buffered ||
+    values.browser !== 'firefox' || values['interval-ms'] !== '500'))
+  throw Error('--resume requires Firefox and the default generated clear counter without seek options');
 if (continuous && !protectedClip) throw Error('--continuous requires --clearkey-clip');
 if (protectedClip !== undefined) {
   if (!values.clip || !protectedClip) throw Error('Provide both generated counter clips and their ASS');
@@ -56,7 +61,7 @@ const jumps = [8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
 if (!output || fs.existsSync(output)) throw Error('Supply a new output directory');
 fs.mkdirSync(path.join(output, 'shots'), { recursive: true });
 
-async function measure(page, url) {
+async function measure(page, url, resume) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/libass-worker/*', route => {
@@ -75,6 +80,15 @@ async function measure(page, url) {
     await p.ready();
   });
   await page.waitForFunction(() => window.player.videoElement.readyState >= 2);
+  if (resume) {
+    try {
+      const result = await page.evaluate(playResume, resume.start);
+      const data = { ...result, suppress: resume.suppress, errors };
+      return { ...data, ...summarizeResume(data) };
+    } finally {
+      await page.evaluate(() => window.player.dispose());
+    }
+  }
   if (protectedClip) return measureProtected(page, errors);
   await page.evaluate(async () => {
     const p = window.player;
@@ -241,8 +255,31 @@ try {
     ? await chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome' })
     : await firefox.launch({ firefoxUserPrefs });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-    await measure(page, server.resolvedUrls.local[0]);
+    const open = () => browser.newPage({ viewport: { width: 1280, height: 720 } });
+    const url = server.resolvedUrls.local[0];
+    if (values.resume) {
+      const runs = [];
+      for (const start of [5, 8, 12]) {
+        for (const suppress of [false, true]) {
+          const page = await open();
+          try {
+            await page.addInitScript(monitorCallbacks, suppress);
+            const run = await measure(page, url, { start, suppress });
+            runs.push(run);
+            console.log(start, suppress ? 'suppressed' : 'regular', run.matching + '/' + run.paints.length,
+              'matching,', run.missing.length, 'missing, longest interval', run.longestMs, 'ms');
+            const passed = runs.length === 6 && runs.every(r => r.passed);
+            fs.writeFileSync(path.join(output, 'timing.json'),
+              JSON.stringify({ browser: browser.version(), runs, passed }, null, 2) + '\n');
+          } finally {
+            await page.close();
+          }
+        }
+      }
+      if (!runs.every(r => r.passed)) process.exitCode = 1;
+    } else {
+      await measure(await open(), url);
+    }
   } finally {
     await browser.close();
   }

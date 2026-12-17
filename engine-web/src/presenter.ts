@@ -604,6 +604,15 @@ export class FramePresenter {
       this.releaseVideo();
       return this.presentOverlay(time);
     }
+    // Firefox can send a callback after recovery already painted this
+    // picture, or before the next counter tick. A second capture would
+    // upload the pinned picture again and delay the next monitor poll.
+    if (video && display && !snapshot && !video.paused && video.playbackRate === 1 && time.rate === 1 &&
+        last?.source === video && last.time.rate === 1 && last.pinned && !last.seeking &&
+        last.clippedSubmission === undefined && last.frame.kind !== 'held' &&
+        count !== undefined && count === last.count && at !== undefined &&
+        at === last.time.mediaTimeMs && this.current(last.frame))
+      return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: last.frame.nextChangeAtMs };
     if (video && this.callbackClock && !this.overlayOnly && time.rate > 0 &&
         (at === undefined || (time.rate <= 1 && at !== last?.time.mediaTimeMs))) {
       // Firefox may count the new picture a few milliseconds before it

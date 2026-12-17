@@ -542,6 +542,46 @@ it.each([
   presenter.reset();
 });
 
+it('does not upload the pinned RGB picture again on a callback between confirmed ticks', async () => {
+  const { presenter, video, renderer, paint, closed } = countedVideo(0.04);
+  video.playbackRate = 1;
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(time, video);
+  video.frames++;
+  video.currentTime = 0.08;
+  await presenter.present({ ...time, mediaTimeMs: 80, recoveredCount: 21 }, video);
+  const same = { ...time, mediaTimeMs: 80, display: submission(true) };
+  expect((await presenter.present(same, video)).kind).toBe('unchanged');
+  await presenter.present({ ...same, mediaTimeMs: 140, display: submission(false) }, video);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(renderer.render).toHaveBeenCalledTimes(2);
+  expect(closed).toHaveBeenCalledTimes(1);
+  video.frames++;
+  video.currentTime = 0.14;
+  await presenter.present({ ...same, mediaTimeMs: 140 }, video);
+  expect(paint).toHaveBeenCalledTimes(3);
+  expect(renderer.render).toHaveBeenLastCalledWith({ ...time, mediaTimeMs: 140 });
+  presenter.reset();
+  expect(closed).toHaveBeenCalledTimes(3);
+});
+
+it.each(['font', 'track', 'redraw', 'pause', 'jump'])('keeps an indexed redraw on %s', async reason => {
+  const { presenter, video, renderer } = countedVideo(0.04);
+  video.playbackRate = 1;
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(time, video);
+  if (reason === 'font') renderer.stats = () => ({ token: 1, generation: 2 });
+  if (reason === 'track') renderer.stats = () => ({ token: 2, generation: 1 });
+  await presenter.present({
+    mediaTimeMs: 40,
+    rate: reason === 'pause' ? 0 : 1,
+    discontinuity: reason === 'jump' ? 1 : 0,
+    display: reason === 'redraw' ? undefined : submission(true),
+  }, video);
+  expect(renderer.render).toHaveBeenCalledTimes(2);
+  presenter.reset();
+});
+
 it('waits for the indexed RGB picture if its counter advances before the media clock', async () => {
 	const { presenter, video } = countedVideo(0.04);
 	const time = { mediaTimeMs: 40, rate: 1, discontinuity: 1 };

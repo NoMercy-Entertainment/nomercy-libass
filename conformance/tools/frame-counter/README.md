@@ -6,6 +6,31 @@ private. Use a new directory for each run. Python 3, FFmpeg and ffprobe are
 required for the reference video. Install numpy and fonttools in your Python
 environment.
 
+## Inspect every composite after resuming in Firefox
+
+Use the generated clear 1280 × 720, 24000/1001 counter at
+`build/counter/fixture.mp4` and `build/counter/counter.ass`, a built web
+engine and the adjacent web player linked to that engine. With Playwright
+Firefox installed, run from the libass root into a new directory.
+
+```sh
+node conformance/tools/frame-counter/check-player-seeks.mjs build/resume --resume
+```
+
+The six runs start at 5, 8 and 12 seconds. Each position plays for six
+seconds with regular video callbacks and again with playing callbacks
+suppressed. The test reads a single row from the player's output canvas
+on every submission. It accepts only the default clear fixture. The
+protected playback tests use a separate path without canvas reads.
+
+Keep `timing.json`. It includes every picture number, ASS number, media
+time and elapsed time. Each run needs all 144 moving pictures after the
+paused sample, matching codes and timestamps, no reversals or browser
+drops, and no interval above 60 ms from play to the first change or
+between changes. Repeated submissions never restart this interval.
+Results measure the canvas under readback load. They cannot establish
+physical display timing. Keep the existing screenshot and device tests.
+
 ## Separate WebKit frame delivery from visible alignment
 
 Run `python3 check-web.py <new-output> --browser webkit --controls` on the Mac
