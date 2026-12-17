@@ -74,6 +74,7 @@ def main() -> None:
     parser.add_argument("--archives", type=Path, default=NATIVE / "build/dist")
     parser.add_argument("--version", help="Use the current build's archives instead of the bootstrap release")
     parser.add_argument("--without-apple", action="store_true", help="Local Linux/Windows builds only")
+    parser.add_argument("--wasm-only", action="store_true", help="Stage only the web worker, leaving native runtimes alone")
     args = parser.parse_args()
     pinned: dict[str, str] = json.loads((NATIVE / "bootstrap.json").read_text())
     archives = {}
@@ -83,6 +84,8 @@ def main() -> None:
         if not match:
             raise ValueError(name)
         bootstrap, target = match.groups()
+        if args.wasm_only and target != "wasm":
+            continue
         if target == "apple" and args.without_apple:
             continue
         version = args.version or bootstrap
@@ -98,6 +101,16 @@ def main() -> None:
         archives[target] = (archive, inspect(archive, target))
 
     version, = versions
+    # The current build preloads exactly fonts/default.ttf. The bootstrap
+    # release predates that font and has its own pinned archive digest.
+    font = NATIVE / "fonts/default.ttf"
+    web_archive, web_files = archives["wasm"]
+    if args.version:
+        entry = web_files[WORKER / "nomercy-libass-worker.data"]
+        with tarfile.open(web_archive, "r:gz") as payload, payload.extractfile(entry) as stream:
+            if stream.read() != font.read_bytes():
+                raise ValueError("Rebuild the Wasm worker with the current fallback font")
+
     # Preflight the complete set before replacing an installed runtime.
     checksums = []
     for target, (archive, entries) in archives.items():
@@ -107,10 +120,14 @@ def main() -> None:
                 checksum = hashlib.sha256(stream.read()).hexdigest()
                 checksums.append(f"{checksum}  {target.removeprefix('android-')}")
         stage(archive, target, entries)
-    shutil.copyfile(NATIVE / "fonts/default.ttf", WORKER / "default.ttf")
-    metadata = json.dumps({"version": version, "targets": sorted(archives)}) + "\n"
-    (WORKER / "payload.json").write_text(metadata)
-    (RUNTIME / "payload.json").write_text(metadata)
+    shutil.copyfile(font, WORKER / "default.ttf")
+    metadata = {"version": version, "targets": sorted(archives)}
+    worker_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                     for path in [*web_files, WORKER / "default.ttf"]}
+    (WORKER / "payload.json").write_text(json.dumps({**metadata, "sha256": worker_hashes}) + "\n")
+    if args.wasm_only:
+        return
+    (RUNTIME / "payload.json").write_text(json.dumps(metadata) + "\n")
     manifest = RUNTIME / "android.sha256"
     if args.version:
         manifest.write_text("\n".join(checksums) + "\n")

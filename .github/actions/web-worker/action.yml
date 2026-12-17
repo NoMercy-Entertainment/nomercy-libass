@@ -1,0 +1,55 @@
+name: Build the libass Wasm worker
+description: Use the same native sources, compiler and fallback font as the checked-out web engine
+inputs:
+  checkout:
+    description: Path to the libass checkout in the workspace
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: Identify the native source tree
+      id: native
+      working-directory: ${{ inputs.checkout }}/native
+      shell: bash
+      run: |
+        source versions.env
+        echo "version=$LIBASS_PAYLOAD_VERSION" >> "$GITHUB_OUTPUT"
+        echo "emsdk=$EMSCRIPTEN_VERSION" >> "$GITHUB_OUTPUT"
+        echo "tree=$(git rev-parse HEAD:native)" >> "$GITHUB_OUTPUT"
+
+    - name: Reuse the worker for these exact inputs
+      id: archive
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ inputs.checkout }}/native/build/dist/libass-${{ steps.native.outputs.version }}-wasm.tar.gz
+        key: libass-wasm-${{ runner.os }}-${{ runner.arch }}-${{ steps.native.outputs.tree }}
+
+    - name: Use the release compiler
+      if: steps.archive.outputs.cache-hit != 'true'
+      uses: mymindstorm/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
+      with:
+        version: ${{ steps.native.outputs.emsdk }}
+
+    - name: Build the source-pinned worker
+      if: steps.archive.outputs.cache-hit != 'true'
+      working-directory: ${{ inputs.checkout }}/native
+      shell: bash
+      run: |
+        tools="$RUNNER_TEMP/libass-tools"
+        python3 -m pip install --disable-pip-version-check --target "$tools" meson==1.3.2 ninja==1.11.1.1
+        export PATH="$tools/bin:$PATH:/opt/homebrew/bin"
+        export PYTHONPATH="$tools${PYTHONPATH:+:$PYTHONPATH}"
+        bash scripts/check-emsdk-pin.sh
+        bash scripts/fetch.sh
+        bash scripts/build-target.sh wasm
+        bash scripts/build-wasm-worker.sh
+        bash scripts/package.sh wasm wasm
+
+    - name: Stage and check the matching worker
+      working-directory: ${{ inputs.checkout }}/engine-web
+      shell: bash
+      env:
+        VERSION: ${{ steps.native.outputs.version }}
+      run: |
+        python3 ../native/scripts/stage.py --version "$VERSION" --wasm-only
+        node scripts/check-package.mjs

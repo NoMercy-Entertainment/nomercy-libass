@@ -33,7 +33,28 @@ For all seven newly built archives use `python3 native/scripts/stage.py --versio
 On a host without Xcode, add `--without-apple` to stage six targets for development.
 The local metadata lists only the targets staged in that run.
 That mode reads locally built archives under `native/build/dist`. Only use artifacts from the same trusted build.
-Run `bash native/scripts/check-emsdk-pin.sh` before rebuilding Wasm.
+
+The release 2 bootstrap worker lacks native pixel aspect and font scaling.
+Use the candidate worker for the full rendering checks, including inline
+ASS sizes and animated overrides. With the pinned Emscripten SDK, Meson,
+Ninja and pkg-config installed, build the worker from this checkout.
+
+```sh
+(
+  cd native
+  bash scripts/check-emsdk-pin.sh
+  bash scripts/fetch.sh
+  bash scripts/build-target.sh wasm
+  bash scripts/build-wasm-worker.sh
+  bash scripts/package.sh wasm wasm
+)
+python3 native/scripts/stage.py --wasm-only --version 0.17.5-3
+(cd engine-web && npm run build && node scripts/check-package.mjs)
+```
+
+Staging only Wasm also works with a matching archive in `native/build/dist`.
+It leaves Android, Apple and desktop runtimes alone. Packaging verifies the
+staged JavaScript, WebAssembly, preloaded data and fallback font digests.
 The build matrix and the individual commands are in [release.yml](.github/workflows/release.yml).
 
 ## Compare frames

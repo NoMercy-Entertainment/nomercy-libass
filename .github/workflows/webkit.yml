@@ -9,7 +9,8 @@ on:
       - 'engine-web/src/**'
       - 'engine-web/package*.json'
       - 'conformance/tools/frame-counter/**'
-      - 'native/bootstrap.json'
+      - '.github/actions/web-worker/**'
+      - 'native/**'
 
 permissions:
   contents: read
@@ -42,14 +43,7 @@ jobs:
           npm ci
           npm run build
           npx playwright install webkit
-      - name: Stage the checksum-pinned bootstrap worker
-        run: |
-          archive=libass-0.17.5-2-wasm.tar.gz
-          digest=$(node -p "require('./native/bootstrap.json')['$archive']")
-          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.17.5-2/$archive" -o "$RUNNER_TEMP/$archive"
-          echo "$digest  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/$archive" -C engine-web/dist/worker
-          cp native/fonts/default.ttf engine-web/dist/worker/
+      - uses: ./.github/actions/web-worker
       - name: Generate the clear H.264 counter and check every screenshot
         run: |
           sw_vers
