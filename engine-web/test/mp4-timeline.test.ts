@@ -662,6 +662,31 @@ it('restores a clipped MediaSource picture in Firefox on pause and resume', asyn
   presenter.reset();
 });
 
+it('maps a paused overlay to the displayed MP4 sample without VideoFrame support', async () => {
+  const { presenter, renderer } = untaggedVideo();
+  vi.stubGlobal('VideoFrame', undefined);
+  const video = Object.assign(source(), { readyState: 2, paused: true, currentTime: 0.065 });
+  await presenter.present({ mediaTimeMs: 65, rate: 0, discontinuity: 0 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(40);
+  presenter.seek();
+  await presenter.present({ mediaTimeMs: 145, rate: 0, discontinuity: 1 }, video);
+  expect(renderer.render.mock.calls.at(-1)![0].mediaTimeMs).toBe(140);
+  expect(fetch).toHaveBeenCalledOnce();
+  presenter.reset();
+});
+
+it('ignores a paused overlay lookup after another seek', async () => {
+  const { presenter, renderer, paint } = untaggedVideo();
+  vi.stubGlobal('VideoFrame', undefined);
+  const video = Object.assign(source(), { readyState: 2, paused: true });
+  const result = presenter.present({ mediaTimeMs: 65, rate: 0, discontinuity: 0 }, video);
+  presenter.seek();
+  await result;
+  expect(renderer.render).not.toHaveBeenCalled();
+  expect(paint).not.toHaveBeenCalled();
+  presenter.reset();
+});
+
 it('indexes reordered timestamps and never reads a protected picture', async () => {
   const { presenter, renderer } = untaggedVideo();
   const video = Object.assign(fragmentedVideo(), { mediaKeys: {} as MediaKeys });

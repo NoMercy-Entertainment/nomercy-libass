@@ -562,6 +562,16 @@ export class FramePresenter {
     if (video?.seeking || (last && video && video.readyState < 2))
       return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
     this.releaseVideo();
+    // Without VideoFrame a paused seek can report the requested position
+    // mid-sample. Resolve the visible MP4 picture before switching cues.
+    if (video && !video.mediaKeys && !time.rate && typeof VideoFrame === 'undefined') {
+      const serial = this.serial;
+      const url = video.currentSrc;
+      const at = await videoSampleTime(video, time.mediaTimeMs);
+      if (serial !== this.serial || video.seeking || video.currentSrc !== url || video.mediaKeys)
+        return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+      time = { ...time, mediaTimeMs: at + subtitleOffsetMs(video) };
+    }
     return this.presentOverlay(time);
   }
 
