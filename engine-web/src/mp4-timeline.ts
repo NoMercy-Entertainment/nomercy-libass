@@ -1,32 +1,11 @@
+import { box, child, children, readSpan, videoTrack, type Span } from './mp4-boxes.js';
+
 // A seek can trim the first decoded sample to the seek position in the
 // browser clock. For progressive MP4, recover its original presentation
 // time from the sample table using only bounded byte ranges.
 const maxMetadata = 4 * 1024 * 1024;
 const maxSamples = 1_000_000;
 const prefixSize = 64 * 1024;
-
-function box(view: DataView, offset: number) {
-  const size = view.getUint32(offset);
-  const type = String.fromCharCode(...new Uint8Array(view.buffer, view.byteOffset + offset + 4, 4));
-  const header = size === 1 ? 16 : 8;
-  const length = size === 1 ? Number(view.getBigUint64(offset + 8)) : size;
-  if (length < header || !Number.isSafeInteger(length + offset)) throw Error('Invalid box length');
-  return { type, length, header };
-}
-
-export function* children(parent: DataView, kind: string) {
-  let offset = 0;
-  while (offset < parent.byteLength) {
-    const { type, length, header } = box(parent, offset);
-    if (offset + length > parent.byteLength) throw Error('Truncated box');
-    if (type === kind) yield new DataView(parent.buffer, parent.byteOffset + offset + header, length - header);
-    offset += length;
-  }
-}
-
-export function child(parent: DataView, kind: string): DataView | undefined {
-  for (const found of children(parent, kind)) return found;
-}
 
 function table(stbl: DataView, scale: number, start: number): Float64Array | undefined {
   const times = child(stbl, 'stts');
@@ -151,7 +130,68 @@ export function sampleStart(pts: Float64Array, ms: number, after?: number): numb
   return start;
 }
 
-async function metadata(url: string, credentials: RequestCredentials, signal: AbortSignal) {
+// A direct MP4 URL may have an empty sample table and one global segment
+// index. Use offsets only to locate fragment headers. Actual sample times
+// come from the same tfdt/trun parser as SourceBuffer appends.
+async function indexedTimeline(
+  moov: DataView, prefix: DataView, pos: number, durationMs: number,
+  range: (start: number, length: number) => Promise<DataView>,
+): Promise<Timeline | undefined> {
+  const track = videoTrack(moov);
+  if (!track || !Number.isFinite(durationMs) || pos + 8 > prefix.byteLength) return;
+  const index = box(prefix, pos);
+  if (index.type !== 'sidx' || pos + index.length > prefix.byteLength) return;
+  const table = new DataView(prefix.buffer, prefix.byteOffset + pos + index.header, index.length - index.header);
+  const version = table.getUint8(0);
+  if (version > 1 || table.getUint32(4) !== track.id || table.getUint32(8) !== track.scale) return;
+  const time = (at: number) => version ? Number(table.getBigUint64(at)) : table.getUint32(at);
+  if (time(12) !== 0) return;
+  let start = pos + index.length + time(version ? 20 : 16);
+  let cursor = version ? 32 : 24;
+  const count = table.getUint16(cursor - 2);
+  // Limit requests even if the player is given a huge or corrupt index.
+  if (!count || count > 8 || cursor + count * 12 !== table.byteLength) return;
+  const refs = [];
+  let ticks = 0;
+  for (; cursor < table.byteLength; cursor += 12) {
+    const size = table.getUint32(cursor);
+    const duration = table.getUint32(cursor + 4);
+    if (size < 8 || size >= 0x80000000 || !duration || !Number.isSafeInteger(start + size)) return;
+    refs.push({ start, size, from: ticks * 1000 / track.scale, to: (ticks + duration) * 1000 / track.scale });
+    start += size;
+    ticks += duration;
+  }
+  if (Math.abs(ticks * 1000 / track.scale - durationMs) > 1) return;
+  const spans = await Promise.all(refs.map(async ({ start, size, from, to }) => {
+    const length = Math.min(size, 8192);
+    const view = start + length <= prefix.byteLength
+      ? new DataView(prefix.buffer, prefix.byteOffset + start, length)
+      : await range(start, length);
+    const fragment = box(view, 0);
+    if (fragment.type !== 'moof' || fragment.length > view.byteLength) return;
+    const moof = new DataView(view.buffer, view.byteOffset + fragment.header, fragment.length - fragment.header);
+    let span: Span | undefined;
+    for (const traf of children(moof, 'traf')) {
+      const part = readSpan(traf, track, 0, 8192);
+      if (!part) continue;
+      if (span) return;
+      span = part;
+    }
+    if (span?.pts[0] !== from || span.end !== to) return;
+    return span;
+  }));
+  const times: number[] = [];
+  for (const span of spans) {
+    if (!span) return;
+    for (const pts of span.pts) {
+      if (pts <= (times.at(-1) ?? -1)) return;
+      times.push(pts);
+    }
+  }
+  return { index: Float64Array.from(times), editMs: 0, gapMs: 0, segmentMs: durationMs };
+}
+
+async function metadata(url: string, credentials: RequestCredentials, signal: AbortSignal, durationMs: number) {
   async function range(from: number, length: number) {
     const response = await fetch(url, {
       signal, credentials, headers: { Range: 'bytes=' + from + '-' + (from + length - 1) },
@@ -179,6 +219,7 @@ async function metadata(url: string, credentials: RequestCredentials, signal: Ab
         const payload = length + pos <= data.byteLength
           ? new DataView(data.buffer, pos + header, length - header)
           : await range(from + pos + header, length - header);
+        if (!from && child(payload, 'mvex')) return indexedTimeline(payload, data, pos + length, durationMs, range);
         return timeline(payload);
       }
       pos += length;
@@ -232,7 +273,7 @@ async function readTimeline(video: HTMLVideoElement): Promise<Timeline | undefin
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 200);
     const credentials = video.crossOrigin === 'use-credentials' ? 'include' : 'same-origin';
-    const times = metadata(url, credentials, controller.signal).catch(() => undefined)
+    const times = metadata(url, credentials, controller.signal, video.duration * 1000).catch(() => undefined)
       .finally(() => clearTimeout(timeout));
     entry = { url, times };
     cache.set(video, entry);

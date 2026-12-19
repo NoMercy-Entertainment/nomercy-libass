@@ -1,5 +1,6 @@
 // Compare the visible video and subtitle counters in the actual player after live seeks.
 // Options: --browser firefox|chrome --clip movie.mp4 --ass counter.ass --player-root ../nomercy-player-web
+// Use --short-clear for the 25 s clear fragmented counter. The default checks seeks up to 45 s.
 // On Windows, --firefox-wmf-buffered disables low latency only in a temporary Firefox profile.
 // From nomercy-libass, run node conformance/tools/frame-counter/check-player-seeks.mjs <new output dir>.
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
-import { playSeeks, summarizeSeeks } from './clear-seeks.mjs';
+import { checkSeekDuration, playSeeks, summarizeSeeks } from './clear-seeks.mjs';
 import { monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
 import { createCapture } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
@@ -22,6 +23,7 @@ const { values, positionals: [output] } = parseArgs({
     browser: { type: 'string', default: 'firefox' },
     clip: { type: 'string' },
     'clearkey-clip': { type: 'string' },
+    'short-clear': { type: 'boolean', default: false },
     continuous: { type: 'boolean', default: false },
     resume: { type: 'boolean', default: false },
     'resume-height': { type: 'string' },
@@ -50,6 +52,8 @@ const clip = values.clip ?? path.join(fixtures, heightArg === '1080' ? 'fixture-
 const track = values.ass ?? path.join(fixtures, 'counter.ass');
 const protectedClip = values['clearkey-clip'];
 const continuous = values.continuous;
+if (values['short-clear'] && (values.resume || protectedClip !== undefined || !values.clip))
+  throw Error('--short-clear requires an explicit clear clip and track without --resume');
 if (values.resume && (values.clip || values.ass || protectedClip !== undefined || continuous || buffered ||
     values['interval-ms'] !== '500'))
   throw Error('--resume requires the generated clear counter without seek options');
@@ -63,7 +67,8 @@ fs.accessSync(clip);
 fs.accessSync(track);
 const intervalMs = Number(values['interval-ms']);
 if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) throw Error('Expected a positive interval in milliseconds');
-const jumps = [8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
+const shortJumps = [8, 2, 11, 4, 9, 7, 3, 10, 5, 12];
+const jumps = values['short-clear'] ? shortJumps : [8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
 if (!output || fs.existsSync(output)) throw Error('Supply a new output directory');
 fs.mkdirSync(path.join(output, 'shots'), { recursive: true });
 
@@ -96,6 +101,17 @@ async function measure(page, url, resume) {
     }
   }
   if (protectedClip) return measureProtected(page, errors);
+  const requested = [20, ...jumps];
+  try {
+    const duration = await page.evaluate(() => window.player.videoElement.duration);
+    checkSeekDuration(duration, requested);
+    await measureClear(page, errors, requested, duration);
+  } finally {
+    await page.evaluate(() => window.player.dispose());
+  }
+}
+
+async function measureClear(page, errors, requested, duration) {
   await page.evaluate(async () => {
     const p = window.player;
     p.videoElement.pause();
@@ -115,16 +131,14 @@ async function measure(page, url, resume) {
   const [, measurement] = await Promise.all([
     (async () => { while (playing) await sample(); })(), playback,
   ]);
-  await page.evaluate(() => window.player.dispose());
   const rows = decodeCounters(false);
   const matching = rows.filter(row => Number(row[2]) > 0 && row[2] === row[3] && row[4] === '0').length;
   const distinct = new Set(rows.map(row => row[2])).size;
-  const requested = [20, ...jumps];
   const assessment = summarizeSeeks(measurement, requested);
   const aligned = rows.length === captured && matching === captured;
   const passed = !errors.length && assessment.confirmed &&
     measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
-  const report = { browser: page.context().browser().version(), firefoxUserPrefs, jumps: requested, intervalMs,
+  const report = { browser: page.context().browser().version(), firefoxUserPrefs, duration, jumps: requested, intervalMs,
     ...measurement, ...assessment,
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
@@ -142,7 +156,7 @@ function decodeCounters(timed) {
 }
 
 async function measureProtected(page, errors) {
-  const targets = continuous ? [] : [8, 2, 11, 4, 9, 7, 3, 10, 5, 12];
+  const targets = continuous ? [] : shortJumps;
   const sampling = !continuous || values.browser !== 'chrome';
   let running = true;
   const recorder = await createCapture(page, path.join(output, 'shots'), errors, sampling);

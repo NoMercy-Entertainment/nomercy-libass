@@ -57,6 +57,47 @@ function partial(data: number[], start = 0) {
 
 const file = [...box('ftyp', words(0, 0)), ...box('moov', clip())];
 
+function indexedFile(mode = 'valid') {
+  const size = mode === 'remote' ? 100000 : 128;
+  const first = fragment(0);
+  const second = fragment(mode === 'gap' ? 3004 : 3003);
+  const refs = words(mode === 'nested' ? size + 0x80000000 : size, 3003, 0,
+    second.length, mode === 'duration' ? 3004 : 3003, 0);
+  const index = box('sidx', mode === 'wide' ? words(1 << 24, 1, 24000, 0, 0, 0, 0, 2)
+    : words(0, mode === 'track' ? 2 : 1, 24000, 0, 0, mode === 'count' ? 500 : 2), refs);
+  const prefix = [...box('ftyp'), ...initFragment(), ...index];
+  const padding = box('mdat', Array(size - first.length - 8).fill(0));
+  return { bytes: [...prefix, ...first, ...padding, ...second], offset: prefix.length + size };
+}
+
+it.each(['valid', 'remote', 'wide'])('restores clipped times across indexed MP4 fragments (%s)', async mode => {
+  const { bytes, offset } = indexedFile(mode);
+  const request = vi.fn(async (_url: string, init: RequestInit) => {
+    const [, from, to] = /bytes=(\d+)-(\d+)/.exec((init.headers as Record<string, string>).Range!)!;
+    return partial(bytes.slice(Number(from), Number(to) + 1), Number(from));
+  });
+  vi.stubGlobal('fetch', request);
+  const video = Object.assign(source(), { currentTime: 0.13, duration: 6006 / 24000 });
+  expect(await videoSampleTime(video, 120)).toBeCloseTo(2002 / 24);
+  expect(await videoSampleTime(video, 130)).toBeCloseTo(3003 / 24);
+  expect(advanceVideoTime(video, 2002 / 24, 1)).toBeCloseTo(3003 / 24);
+  expect(request).toHaveBeenCalledTimes(mode === 'remote' ? 2 : 1);
+  if (mode === 'remote') expect(request.mock.calls[1]?.[1].headers).toEqual({
+    Range: 'bytes=' + offset + '-' + (bytes.length - 1),
+  });
+});
+
+it.each(['track', 'nested', 'count', 'duration', 'gap', 'truncated', 'partial index'])(
+  'keeps the original clock for unsupported fragment indexes (%s)', async mode => {
+    const { bytes } = indexedFile(mode);
+    if (mode === 'truncated') bytes.pop();
+    vi.stubGlobal('fetch', vi.fn(async () => partial(bytes)));
+    const video = Object.assign(source(), { duration: mode === 'partial index' ? 60 : 6006 / 24000 });
+    expect(await videoSampleTime(video, 120)).toBe(120);
+    expect(await videoSampleTime(video, 130)).toBe(130);
+  },
+);
+
 it('shares a bounded read for concurrent callbacks and invalidates on media replacement', async () => {
   const video = source();
   const request = vi.fn(async () => partial(file));

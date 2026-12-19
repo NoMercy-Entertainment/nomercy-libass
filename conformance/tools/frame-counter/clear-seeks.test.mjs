@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summarizeSeeks } from './clear-seeks.mjs';
+import { checkSeekDuration, summarizeSeeks } from './clear-seeks.mjs';
+
+test('rejects targets the browser would clamp to the end of the fixture', () => {
+  const targets = [20, 8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
+  assert.throws(() => checkSeekDuration(25.025, targets), /25\.025 s.*45 s/);
+  assert.throws(() => checkSeekDuration(45, targets), /45 s/);
+  assert.doesNotThrow(() => checkSeekDuration(60.018, targets));
+});
+
+test('requires a finite duration and time to play beyond the final target', () => {
+  for (const duration of [NaN, Infinity, 20.5])
+    assert.throws(() => checkSeekDuration(duration, [8, 20]));
+  assert.doesNotThrow(() => checkSeekDuration(20.51, [8, 20]));
+});
 
 function run() {
   const targets = [20, 45, 20];

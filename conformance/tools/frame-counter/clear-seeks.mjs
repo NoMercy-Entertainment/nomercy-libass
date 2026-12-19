@@ -1,3 +1,11 @@
+// A seek beyond the clip still fires seeked, but at the last picture.
+// The final target also needs the half second checked after playback.
+export function checkSeekDuration(duration, targets) {
+  const required = Math.max(...targets, targets.at(-1) + 0.5);
+  if (!Number.isFinite(duration) || duration <= required)
+    throw Error(`Invalid clear counter duration ${duration} s. This seek sequence requires more than ${required} s.`);
+}
+
 // Run in the real player. Assign events to the latest *request* so that
 // one delayed seeked event cannot silently shift every subsequent result.
 export async function playSeeks({ targets, interval }) {
