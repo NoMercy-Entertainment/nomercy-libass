@@ -14,9 +14,11 @@ interface Sample {
   clockOffsetMs: number;
   wait: boolean;
   display: Display;
+  received: number;
   submitted?: boolean;
   seekClockMs?: number;
   pendingFrom?: number;
+  checkRefresh?: boolean;
   rebased?: boolean;
   extraTick?: boolean;
   submissionWindowMs?: number;
@@ -68,14 +70,15 @@ export class OverlayCounter {
     const clockOffsetMs = video.currentTime * 1000 - at;
     const wait = leadMs > 0 && observed === count - 1 && clockOffsetMs < 0;
     const displayTime = display.expectedDisplayTime;
-    this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait, display };
+    const received = performance.now();
+    this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait, display, received };
     // After a late submission the browser can shorten consecutive intervals
     // while catching up. Do not let a decoder tick move the mask more than
     // one display lead ahead of that submission's timeline. A real video
     // callback still confirms its picture immediately.
     const submittedAt = display.presentationTime;
     if (!correction && leadMs > 0 && leadMs <= 20 && leadMs * 2 < next - at) {
-      const elapsed = performance.now() - submittedAt;
+      const elapsed = received - submittedAt;
       if (elapsed >= 0 && elapsed <= leadMs * 1.5 && clockOffsetMs > elapsed + 1 && clockOffsetMs < next - at)
         this.previous.lateOrigin = submittedAt - at;
       else if (adjacent && last.lateOrigin !== undefined && Math.abs(last.leadMs - leadMs) <= 1 &&
@@ -121,7 +124,7 @@ export class OverlayCounter {
     // the playback and display clocks advanced together.
     const elapsed = displayTime - last.display.expectedDisplayTime;
     const advanced = at + clockOffsetMs - (last.at + last.clockOffsetMs);
-    const age = performance.now() - displayTime;
+    const age = received - displayTime;
     const painted = !correction && last.paintedCount !== undefined && observed === last.paintedCount + 1 &&
       clockOffsetMs <= leadMs;
     const due = display.presentedFrames === last.display.presentedFrames + 1 &&
@@ -148,6 +151,19 @@ export class OverlayCounter {
       return this.previous;
     }
     if (wait) {
+      // Two successive callbacks can share a decoder tick. The second
+      // callback already names the picture submitted for this refresh.
+      // Require the playback clock to have advanced with both callbacks.
+      // As with a seek batch, never reuse that tick for a prediction.
+      if (!correction && display.presentedFrames === last.display.presentedFrames + 1 &&
+          Number.isSafeInteger(dropped) && dropped >= 0 && leadMs <= 20 && leadMs * 2 < next - at &&
+          Math.abs(leadMs - last.leadMs) <= 1 && Math.abs(received - submittedAt) <= 1 &&
+          Math.abs(last.received - last.display.expectedDisplayTime) <= last.leadMs + 1 &&
+          Math.abs(elapsed - (at - last.at)) <= leadMs && advanced >= leadMs &&
+          Math.abs(received - last.received - advanced) <= 1) {
+        this.previous.wait = false;
+        return;
+      }
       // A seek batch may have counted the second picture already. Its
       // own consecutive callback can confirm submission within one
       // refresh of the indexed PTS. Never use that count to predict a third.
@@ -163,8 +179,12 @@ export class OverlayCounter {
       // A pause can cancel the scheduled display before it reaches the
       // counter. Keep only the immediately preceding, confirmed sample.
       const current = mediaSourceSample(video, video.currentTime * 1000);
-      if (observed === last.count && current !== undefined && Math.abs(current - last.at) <= 0.001)
+      if (observed === last.count && current !== undefined && Math.abs(current - last.at) <= 0.001) {
         this.previous.pendingFrom = current;
+        this.previous.checkRefresh = !correction && advanced > 0 && leadMs <= 20 && leadMs < next - at &&
+          Number.isSafeInteger(dropped) && dropped >= 0 &&
+          display.presentedFrames === last.display.presentedFrames + 1;
+      }
       return this.previous;
     }
     // During decoder startup the playback clock can run ahead even when
@@ -227,18 +247,41 @@ export class OverlayCounter {
         mediaSourceSample(video, at, true) === last.next) return last.next;
   }
 
-  wait(expected: number): Promise<void> | undefined {
+  wait(expected: number, sample?: Sample): Promise<void> | undefined {
     // Limit this to an imminent display. Never block playback on a missing tick.
     const ms = expected - performance.now();
     if (!(ms > 0 && ms <= 20)) return;
     return new Promise(resolve => {
+      let refresh: number | undefined;
       const wake = () => {
         clearTimeout(timer);
+        if (refresh !== undefined) cancelAnimationFrame(refresh);
         this.wake = undefined;
         resolve();
       };
       const timer = setTimeout(wake, ms);
       this.wake = wake;
+      if (!sample?.checkRefresh || sample.pendingFrom === undefined) return;
+      // The display timer may run just after the refresh that paints the
+      // video. Accept its own counter tick inside that refresh, allowing
+      // for a rounded clock. Keep the timer if the tick never arrives.
+      const { video, at, next, pendingFrom } = sample;
+      const check = () => {
+        refresh = undefined;
+        if (this.previous !== sample || video.paused || video.seeking || video.error || video.readyState < 3 ||
+            video.playbackRate !== 1 || video.mediaKeys !== sample.keys || video.currentSrc !== sample.url) return;
+        if (expected - performance.now() > 2) {
+          refresh = requestAnimationFrame(check);
+          return;
+        }
+        const quality = video.getVideoPlaybackQuality();
+        const clock = video.currentTime * 1000;
+        if (quality.totalVideoFrames === sample.count && quality.droppedVideoFrames === sample.dropped &&
+            clock >= at + sample.clockOffsetMs && clock < next &&
+            Math.abs((mediaSourceSample(video, pendingFrom, true) ?? NaN) - at) <= 0.001)
+          wake();
+      };
+      refresh = requestAnimationFrame(check);
     });
   }
 

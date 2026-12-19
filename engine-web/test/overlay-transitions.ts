@@ -1,4 +1,4 @@
-import { initFragment, fragment } from './mp4-fixture.ts';
+import { initFragment, fragment, words } from './mp4-fixture.ts';
 import { readFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
 
@@ -140,6 +140,36 @@ export async function checkOverlayTransitions(page: Page) {
         await pending;
         if (stale || ink()) throw Error('Previous cue visible on picture 97');
         checks += 3;
+        // Replay the first three Chrome callbacks from the encrypted
+        // counter. The decoder reported count 13 twice. The second time
+        // it was already submitting picture 122 for the next refresh.
+        clipped.reset();
+        await engine.loadTrack({ id: 'scheduled', source: { kind: 'text',
+          text: text.replace('0:00:00.28', '0:00:05.08') } });
+        const ownClock = Object.getOwnPropertyDescriptor(performance, 'now');
+        let now = 0;
+        try {
+          Object.defineProperty(performance, 'now', { configurable: true, value: () => now });
+          const replay = (received: number, mediaTimeMs: number, clock: number, presentationTime: number,
+            expectedDisplayTime: number, presentedFrames: number, count: number) => {
+            now = received;
+            video.currentTime = clock;
+            quality.totalVideoFrames = count;
+            const display = { presentationTime, expectedDisplayTime, presentedFrames };
+            return clipped.present({ mediaTimeMs, rate: 1, discontinuity: 8, display }, video);
+          };
+          await replay(1192.2, 5005, 5.0022, 1189.8, 1189.8, 3, 11);
+          await replay(1246.1, 5046.708, 5.0562, 1227.9, 1244.6, 4, 13);
+          if (!ink()) throw Error('Cue on picture 121 disappeared early');
+          const scheduled = replay(1264.1, 5088.416, 5.0742, 1264, 1280.6, 5, 13);
+          const retained = ink();
+          await scheduled;
+          if (retained || ink()) throw Error('Expired cue on scheduled picture 122');
+          checks += 3;
+        } finally {
+          if (ownClock) Object.defineProperty(performance, 'now', ownClock);
+          else Reflect.deleteProperty(performance, 'now');
+        }
       } finally {
         clipped.reset();
         timeline.dispose();
@@ -149,6 +179,6 @@ export async function checkOverlayTransitions(page: Page) {
       overlay.dispose();
       await engine.close();
     }
-  }, { text: script.replace('0:00:10.00', '0:00:00.28'), samples: [...initFragment(), ...fragment(95 * 1001)] });
+  }, { text: script.replace('0:00:10.00', '0:00:00.28'), samples: [...initFragment(), ...fragment(95 * 1001), ...fragment(120 * 1001, words(0, 4))] });
   console.log(result, 'overlay transition checks passed');
 }

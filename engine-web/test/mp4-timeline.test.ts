@@ -2690,6 +2690,88 @@ it('retires a scheduled protected mask if a newer callback arrives during the wa
   presenter.reset();
 });
 
+it.each(['confirmed', 'unchanged', 'jump', 'drop', 'unknown', 'early', 'paused', 'rate', 'seek', 'keys',
+  'url', 'evicted', 'stalled', 'backwards', 'past', 'buffering', 'reset'])(
+  'checks the imminent protected refresh before the display timer (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, show, video, paint, callbacks, quality, clock, forbidden, tick } = encryptedPlayback();
+    await show(0, 0);
+    await show(40, 1);
+    paint.mockClear();
+    vi.advanceTimersByTime(40);
+    video.currentTime = mode === 'stalled' ? 0.04 : 0.064;
+    const display = { presentationTime: 40, expectedDisplayTime: 56.7, presentedFrames: 2 };
+    const pending = presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 1, display }, video);
+    tick();
+    await Promise.resolve();
+    expect(paint).not.toHaveBeenCalled();
+    if (mode === 'drop') quality.droppedVideoFrames++;
+    if (mode === 'unknown') quality.droppedVideoFrames = -1;
+    if (mode !== 'unchanged') quality.totalVideoFrames += mode === 'jump' ? 2 : 1;
+    if (mode === 'paused') video.paused = true;
+    if (mode === 'seek') Object.assign(video, { seeking: true });
+    if (mode === 'rate') video.playbackRate = 2;
+    if (mode === 'keys') video.mediaKeys = {} as MediaKeys;
+    if (mode === 'url') Object.assign(video, { currentSrc: 'blob:other' });
+    if (mode === 'evicted') clock.remove(0.08, 0.12);
+    if (mode === 'backwards') video.currentTime = 0.06;
+    if (mode === 'past') video.currentTime = 0.12;
+    if (mode === 'buffering') video.readyState = 2;
+    if (mode === 'reset') presenter.reset();
+    vi.advanceTimersByTime(mode === 'early' ? 14 : 15);
+    tick();
+    await Promise.resolve();
+    expect(paint).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0);
+    await vi.advanceTimersByTimeAsync(4);
+    await pending;
+    if (mode === 'confirmed' || mode === 'unchanged' || mode === 'early') expect(paint).toHaveBeenCalledOnce();
+    expect(callbacks.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
+it.each(['confirmed', 'tick later', 'clock paused', 'late', 'slow', 'past', 'skip', 'different lead', 'unknown',
+  'too early', 'early clock', 'jump'])(
+  'checks a scheduled protected callback against the preceding playback clock (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, quality, tick, forbidden } = encryptedPlayback();
+    if (mode === 'unknown') quality.droppedVideoFrames = -1;
+    const submit = (ms: number, time: number, lead: number, count: number) =>
+      presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1,
+        display: { presentationTime: time, expectedDisplayTime: time + lead, presentedFrames: count } }, video);
+    video.currentTime = 0;
+    await submit(0, 0, 16, 1);
+    vi.advanceTimersByTime(54);
+    video.currentTime = 0.045;
+    quality.totalVideoFrames++;
+    await submit(40, mode === 'slow' ? 18 : 36, 16, 2);
+    paint.mockClear();
+    const advance = mode === 'too early' ? 8 : 18;
+    vi.advanceTimersByTime(advance);
+    const now = performance.now();
+    video.currentTime += (mode === 'clock paused' ? 0 : mode === 'early clock' ? 12 :
+      mode === 'jump' ? 24 : advance) / 1000;
+    const submitted = mode === 'late' ? now - 4 : mode === 'past' ? now - 2 : now;
+    const pending = submit(80, submitted, mode === 'different lead' ? 12 : 16, mode === 'skip' ? 4 : 3);
+    const immediate = mode === 'confirmed' || mode === 'tick later';
+    expect(paint).toHaveBeenCalledTimes(immediate ? 1 : 0);
+    if (mode === 'tick later') {
+      await pending;
+      quality.totalVideoFrames++;
+      video.currentTime = 0.105;
+      tick();
+      expect(paint).toHaveBeenCalledOnce();
+    }
+    await vi.advanceTimersByTimeAsync(20);
+    await pending;
+    expect(paint).toHaveBeenCalledOnce();
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
 it('waits for the imminent display when a scheduled protected callback precedes both clocks', async () => {
   vi.useFakeTimers();
   const { show, presenter, video, paint, callbacks } = encryptedPlayback();

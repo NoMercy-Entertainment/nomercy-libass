@@ -941,7 +941,7 @@ export class FramePresenter {
         this.previous.correction = { source: signal.video, url: signal.url, keys: signal.keys,
           at: signal.pendingFrom, reported: at, count: signal.count - 1, dropped: signal.dropped };
       }
-      const wait = this.counter.wait(display.expectedDisplayTime);
+      const wait = this.counter.wait(display.expectedDisplayTime, signal);
       if (wait) {
         await wait;
         if (expired() || this.waiting || signal.video.playbackRate !== 1 || signal.video.readyState < 3)
