@@ -1,3 +1,4 @@
+import { initFragment, fragment } from './mp4-fixture.ts';
 import { readFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
 
@@ -5,7 +6,7 @@ import type { Page } from 'playwright';
 // subtitle pixels are read, with no video or protected surface attached.
 export async function checkOverlayTransitions(page: Page) {
   const script = await readFile('../conformance/cases/fallback-size.ass', 'utf8');
-  const result = await page.evaluate(async text => {
+  const result = await page.evaluate(async ({ text, samples }) => {
     const entry = '/index.js';
     const api: typeof import('../src/index.js') = await import(entry);
     const parent = document.createElement('div');
@@ -68,11 +69,58 @@ export async function checkOverlayTransitions(page: Page) {
       } finally {
         queued.reset();
       }
+      // In the protected counter the seek to 4 s clips picture 95.
+      // Picture 96 starts at 4004 ms, after the cue has disappeared.
+      // Reproduce the two native clocks while rendering real Wasm masks.
+      Object.defineProperties(video, {
+        currentSrc: { value: 'blob:counter' }, seeking: { value: false, writable: true },
+        getVideoPlaybackQuality: { value: () => ({ totalVideoFrames: 7, droppedVideoFrames: 0 }) },
+      });
+      const timeline = api.FramePresenter.mediaSource(video);
+      timeline.append(Uint8Array.from(samples));
+      const renders: Promise<unknown>[] = [];
+      const clipped = new api.FramePresenter({
+        ...engine,
+        render(time, force) {
+          const result = engine.render(time, force);
+          renders.push(result);
+          return result;
+        },
+      }, frame => overlay.paint(frame));
+      const ink = () => context.getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean);
+      try {
+        for (const [position, callback, late, hold] of [
+          [4, 4.0005, 0, true], [4, 4.0009, 0.1, true], [4.00049, 4.000504, 0, false],
+        ] as const) {
+          clipped.reset();
+          renders.length = 0;
+          await engine.loadTrack({ id: String(callback), source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:04.00') } });
+          Object.assign(video, { seeking: true, currentTime: position });
+          clipped.seek({ video, discontinuity: 6 });
+          await renders[0];
+          Object.assign(video, { seeking: false });
+          video.dispatchEvent(new Event('seeked'));
+          await renders[1];
+          if (renders.length !== 2 || !ink()) throw Error('Missing clipped cue or prepared successor');
+          const display = { presentationTime: 100 + late, expectedDisplayTime: 100, presentedFrames: 3 };
+          video.currentTime = callback;
+          const pending = clipped.present({ mediaTimeMs: 4004, rate: 1, discontinuity: 6, display }, video);
+          const retained = ink();
+          video.currentTime = 4.004;
+          await pending;
+          if (retained !== hold || ink()) throw Error('Incorrect clipped cue transition at ' + callback);
+          checks += 3;
+        }
+      } finally {
+        clipped.reset();
+        timeline.dispose();
+      }
       return checks;
     } finally {
       overlay.dispose();
       await engine.close();
     }
-  }, script.replace('0:00:10.00', '0:00:00.28'));
+  }, { text: script.replace('0:00:10.00', '0:00:00.28'), samples: [...initFragment(), ...fragment(95 * 1001)] });
   console.log(result, 'overlay transition checks passed');
 }

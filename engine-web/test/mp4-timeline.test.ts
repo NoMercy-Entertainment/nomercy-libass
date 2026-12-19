@@ -1,3 +1,4 @@
+import { words, box, initFragment, fragment } from './mp4-fixture.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TrackRenderer } from '../src/contract.js';
 import { mediaSourceSample } from '../src/media-source.js';
@@ -8,17 +9,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-
-function words(...values: number[]) {
-  const view = new DataView(new ArrayBuffer(values.length * 4));
-  values.forEach((value, i) => view.setUint32(i * 4, value));
-  return [...new Uint8Array(view.buffer)];
-}
-
-function box(type: string, ...data: number[][]) {
-  const body = data.flat();
-  return [...words(8 + body.length), ...new TextEncoder().encode(type), ...body];
-}
 
 function clip(count = 4, list = words(0, 1, 200, 80, 65536)) {
   // Decode order 0, 2, 1, 3. The last display interval starts at 140 ms.
@@ -1095,18 +1085,6 @@ function fragmentedVideo() {
   return Object.assign(source(), { currentSrc: 'blob:one', currentTime: 5, paused: true, readyState: 2 });
 }
 
-function initFragment(scale = 24000) {
-  return box('moov', box('trak',
-    box('tkhd', words(7, 0, 0, 1, 0)),
-    box('mdia', box('mdhd', words(0, 0, 0, scale, 0)), box('hdlr', words(0, 0, 0x76696465)))),
-    box('mvex', box('trex', words(0, 1, 1, 1001, 0, 0))));
-}
-
-function fragment(start: number, trun = words(0, 3), track = 1) {
-  return box('moof', box('traf', box('tfhd', words(0x020000, track)),
-    box('tfdt', words(1 << 24, 0, start)), box('trun', trun)));
-}
-
 it('restores a clipped MediaSource picture in Firefox on pause and resume', async () => {
   const { presenter, renderer } = untaggedVideo();
   const video = fragmentedVideo();
@@ -1380,6 +1358,36 @@ it.each(['confirmed', 'decoded ahead', 'pause', 'seek', 'eviction', 'key', 'erro
     presenter.reset();
   },
 );
+
+it.each([
+  { position: 4, callback: 4.0005, delay: true },
+  { position: 4.0001, callback: 4.0006, delay: true },
+  { position: 4, callback: 4.0009, delay: true, submittedLate: true },
+  { position: 4.00049, callback: 4.000504, delay: false },
+  { position: 4, callback: 4.000014, delay: false },
+])('uses elapsed clock progress for a clipped seek from $position to $callback', async ({ position, callback, delay, submittedLate }) => {
+  vi.useFakeTimers();
+  const { video, clock, presenter, paint, forbidden } = encryptedPlayback();
+  clock.append(Uint8Array.from(fragment(3964, words(0x100, 3, 40, 40, 40))));
+  Object.assign(video, { seeking: true, currentTime: position });
+  presenter.seek({ video, discontinuity: 2 });
+  await Promise.resolve();
+  Object.assign(video, { seeking: false });
+  video.dispatchEvent(new Event('seeked'));
+  expect(paint).toHaveBeenCalledOnce();
+  video.currentTime = callback;
+  const display = { presentationTime: submittedLate ? 100.1 : 100, expectedDisplayTime: 100, presentedFrames: 3 };
+  const pending = presenter.present({ mediaTimeMs: 4004, rate: 1, discontinuity: 2, display }, video);
+  await vi.advanceTimersByTimeAsync(3);
+  expect(paint).toHaveBeenCalledTimes(delay ? 1 : 2);
+  video.currentTime = 4.004;
+  await vi.advanceTimersByTimeAsync(1);
+  await pending;
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(forbidden).not.toHaveBeenCalled();
+  presenter.reset();
+});
 
 it('does not delay a protected callback on a clock that steps once per picture', async () => {
   vi.useFakeTimers();

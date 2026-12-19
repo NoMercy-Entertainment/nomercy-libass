@@ -906,11 +906,14 @@ export class FramePresenter {
     // can already name the successor. Leave the confirmed mask in place
     // until the media clock reaches it. A decoder count can include the
     // whole GOP that was decoded during the seek.
-    if (seek && !repeated && display && rate === 1 && display.expectedDisplayTime === display.presentationTime &&
+    if (seek && !repeated && display && rate === 1 && display.expectedDisplayTime <= display.presentationTime &&
         this.sameSeek(seek, video, discontinuity) && mediaSourceSample(seek.video, seek.at, true) === at) {
       const clock = seek.video.currentTime * 1000;
-      // A stepped media clock cannot predict when the next picture starts.
-      const wait = Math.round(clock) > Math.round(seek.positionMs) && mediaSourceSample(seek.video, clock) === seek.at
+      // Measure progress in microseconds before applying the half-ms threshold.
+      // Rounding absolute positions can hide a 500 µs step or promote a
+      // 14 µs fluctuation on a stepped media clock to a whole millisecond.
+      const elapsedUs = Math.round((clock - seek.positionMs) * 1000);
+      const wait = elapsedUs >= 500 && mediaSourceSample(seek.video, clock) === seek.at
         ? this.counter.wait(performance.now() + Math.ceil(at - clock)) : undefined;
       if (wait) {
         const quality = seek.video.getVideoPlaybackQuality?.();
