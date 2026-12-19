@@ -15,6 +15,7 @@ interface Sample {
   wait: boolean;
   display: Display;
   submitted?: boolean;
+  seekClockMs?: number;
   pendingFrom?: number;
   rebased?: boolean;
   extraTick?: boolean;
@@ -44,7 +45,7 @@ export class OverlayCounter {
   }
 
   observe(video: HTMLVideoElement | undefined, at: number, display?: Display,
-          seek?: { count: number | undefined; dropped: number | undefined },
+          seek?: { at: number; positionMs: number; count: number | undefined; dropped: number | undefined },
           correction?: { reported: number; count: number; dropped: number }): Sample | undefined {
     const last = this.previous;
     this.previous = undefined;
@@ -84,14 +85,25 @@ export class OverlayCounter {
         this.previous.lateOrigin = last.lateOrigin;
     }
     if (!adjacent) {
-      // The confirmed seek mask and the first video callback name the same
-      // picture. A seek can also bump the count during decoding. Require
-      // the same count in both observations and wait for an independent
-      // increment only if the clock is already nearer the next sample.
-      if (!last && seek && observed > 0 && seek.count === observed && seek.dropped === dropped &&
-          Number.isSafeInteger(dropped) && dropped >= 0 && leadMs === 0 &&
-          clockOffsetMs >= (next - at) / 2 && clockOffsetMs < next - at &&
-          mediaSourceSample(video, video.currentTime * 1000) === at) return this.previous;
+      if (last || !seek || leadMs !== 0 || !Number.isSafeInteger(dropped) || dropped < 0 ||
+          dropped !== seek.dropped || seek.count === undefined || !Number.isSafeInteger(seek.count) || seek.count <= 0 ||
+          mediaSourceSample(video, video.currentTime * 1000) !== at) return;
+      if (Math.abs(seek.at - at) <= 0.001) {
+        // The confirmation and first callback name the same picture.
+        // Do not mistake a decoder batch for a new frame.
+        if (observed === seek.count && clockOffsetMs >= (next - at) / 2 && clockOffsetMs < next - at)
+          return this.previous;
+        return;
+      }
+      // A seek can finish on a short clipped sample. Its successor has
+      // already been submitted when the first callback arrives. Anchor
+      // the media clock to that submission before following a new tick.
+      if (!correction && observed > seek.count && clockOffsetMs >= 0 && clockOffsetMs < (next - at) / 2 &&
+          mediaSourceSample(video, seek.at, true) === at &&
+          Math.abs(performance.now() - display.presentationTime - (at + clockOffsetMs - seek.positionMs)) <= 1) {
+        this.previous.seekClockMs = seek.positionMs;
+        return this.previous;
+      }
       return;
     }
     // A corrected callback names the second of two indexed samples. The
@@ -136,6 +148,18 @@ export class OverlayCounter {
       return this.previous;
     }
     if (wait) {
+      // A seek batch may have counted the second picture already. Its
+      // own consecutive callback can confirm submission within one
+      // refresh of the indexed PTS. Never use that count to predict a third.
+      if (!correction && last.seekClockMs !== undefined && observed === last.count &&
+          display.presentedFrames === last.display.presentedFrames + 1 &&
+          leadMs <= 20 && leadMs * 2 < next - at && clockOffsetMs >= -leadMs &&
+          Math.abs(performance.now() - display.presentationTime) <= 1 &&
+          Math.abs(display.presentationTime - last.display.presentationTime -
+            (at + clockOffsetMs - last.seekClockMs)) <= 2) {
+        this.previous.wait = false;
+        return;
+      }
       // A pause can cancel the scheduled display before it reaches the
       // counter. Keep only the immediately preceding, confirmed sample.
       const current = mediaSourceSample(video, video.currentTime * 1000);
@@ -235,7 +259,7 @@ export class OverlayCounter {
       if (quality.droppedVideoFrames !== dropped) return;
       const clock = video.currentTime;
       if (clock <= previousClock) {
-        if (sample.rebased || schedule?.required) return;
+        if (sample.rebased || schedule?.required || sample.seekClockMs !== undefined) return;
         schedule = undefined;
         windowMs = undefined;
       }
@@ -245,11 +269,14 @@ export class OverlayCounter {
       // Keep the confirmed mask until the browser's own display window.
       const now = performance.now();
       const elapsed = now - sample.display.expectedDisplayTime;
+      if (sample.seekClockMs !== undefined &&
+          Math.abs(now - sample.display.presentationTime - (clock * 1000 - sample.seekClockMs)) > 2) return;
       const lead = windowMs !== undefined && elapsed > sample.leadMs &&
         Math.abs(clock * 1000 - at - sample.clockOffsetMs - elapsed) <= 3 ? windowMs : sample.leadMs;
+      const allowedLead = sample.seekClockMs === undefined ? lead : (next - at) / 2;
       const tooSoon = sample.submitted ? now < sample.display.expectedDisplayTime : schedule
         ? now + 1 < schedule.submitAt
-        : (lead > 0 && remaining > lead) ||
+        : (allowedLead > 0 && remaining > allowedLead) ||
           (sample.lateOrigin !== undefined && now < sample.lateOrigin + next - sample.leadMs);
       if (quality.totalVideoFrames === count || (quality.totalVideoFrames === count + 1 && tooSoon)) {
         this.request = requestAnimationFrame(check);

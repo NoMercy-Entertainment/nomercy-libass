@@ -72,9 +72,10 @@ export async function checkOverlayTransitions(page: Page) {
       // In the protected counter the seek to 4 s clips picture 95.
       // Picture 96 starts at 4004 ms, after the cue has disappeared.
       // Reproduce the two native clocks while rendering real Wasm masks.
+      const quality = { totalVideoFrames: 7, droppedVideoFrames: 0 };
       Object.defineProperties(video, {
         currentSrc: { value: 'blob:counter' }, seeking: { value: false, writable: true },
-        getVideoPlaybackQuality: { value: () => ({ totalVideoFrames: 7, droppedVideoFrames: 0 }) },
+        getVideoPlaybackQuality: { value: () => quality },
       });
       const timeline = api.FramePresenter.mediaSource(video);
       timeline.append(Uint8Array.from(samples));
@@ -112,6 +113,33 @@ export async function checkOverlayTransitions(page: Page) {
           if (retained !== hold || ink()) throw Error('Incorrect clipped cue transition at ' + callback);
           checks += 3;
         }
+        // The decoder counted a group of pictures during the seek. Cue
+        // 95 remains visible on 96, then expires before 97. The empty
+        // mask must be ready synchronously when callback 97 arrives.
+        clipped.reset();
+        renders.length = 0;
+        await engine.loadTrack({ id: 'batch', source: { kind: 'text',
+          text: text.replace('0:00:00.28', '0:00:04.04') } });
+        Object.assign(video, { seeking: true, currentTime: 4 });
+        clipped.seek({ video, discontinuity: 7 });
+        await renders[0];
+        quality.totalVideoFrames += 6;
+        Object.assign(video, { seeking: false });
+        video.dispatchEvent(new Event('seeked'));
+        if (!ink()) throw Error('Missing cue on clipped picture');
+        const submit = (picture: number) => {
+          const mediaTimeMs = picture * 1001 / 24;
+          video.currentTime = mediaTimeMs / 1000;
+          const display = { presentationTime: 100, expectedDisplayTime: 100, presentedFrames: picture };
+          return clipped.present({ mediaTimeMs, rate: 1, discontinuity: 7, display }, video);
+        };
+        await submit(96);
+        if (!ink()) throw Error('Cue disappeared a picture early');
+        const pending = submit(97);
+        const stale = ink();
+        await pending;
+        if (stale || ink()) throw Error('Previous cue visible on picture 97');
+        checks += 3;
       } finally {
         clipped.reset();
         timeline.dispose();

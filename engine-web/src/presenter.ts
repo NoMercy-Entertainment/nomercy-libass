@@ -872,6 +872,12 @@ export class FramePresenter {
     const first = !this.previous && seek && display && rate === 1 && this.prepared?.seek === seek &&
       Math.abs(this.prepared.at - at) <= 0.001 && this.sameSeek(seek, video, discontinuity) &&
       mediaSourceSample(seek.video, seek.at, true) === this.prepared.at;
+    // A seek can decode a whole GOP before seeked. Its count cannot
+    // identify the visible sample. Once the first callback confirms the
+    // indexed successor, queue the next mask without delaying that callback.
+    const clipped = !first && !this.previous && seek && display && rate === 1 && at > seek.at && at - seek.at <= 250 &&
+      seek.positionMs >= (seek.at + at) / 2 && this.sameSeek(seek, video, discontinuity) &&
+      mediaSourceSample(seek.video, seek.at, true) === at;
     const previous = first ? { ...time, mediaTimeMs: seek.at } : this.previous;
     const step = at - (previous?.mediaTimeMs ?? at);
     if (!rate || previous?.discontinuity !== discontinuity || rate !== previous?.rate ||
@@ -929,7 +935,7 @@ export class FramePresenter {
       }
     }
     const signal = this.counter.observe(rate === 1 && this.presentationLeadFrames ? video : undefined,
-      at, display, repeated, correction);
+      at, display, repeated ?? (clipped ? seek : undefined), correction);
     if (signal?.wait && display) {
       if (signal.pendingFrom !== undefined) {
         this.previous.correction = { source: signal.video, url: signal.url, keys: signal.keys,
@@ -956,7 +962,7 @@ export class FramePresenter {
     // A missed callback would otherwise cost two round trips: one for
     // the new sample and another at its successor. Use the buffered PTS
     // for recovery, never a guess based on the length of the gap.
-    const next = video?.mediaKeys && rate === 1 && display && this.presentationLeadFrames && (interval || repeated)
+    const next = video?.mediaKeys && rate === 1 && display && this.presentationLeadFrames && (interval || repeated || clipped)
       ? mediaSourceSample(video, at, true) : undefined;
     if (first && queued && valid && next === undefined) return queued.frame;
     const lead = next !== undefined && next > at && next - at <= 250
@@ -985,13 +991,14 @@ export class FramePresenter {
     if (!this.current(frame)) return frame;
     if (!lead || frame.kind === 'held') paintCurrent(frame);
     else {
-      this.prepared = repeated && next !== undefined ? { at: next, frame, seek: repeated } : { at: at + lead, frame };
+      const origin = clipped ? { ...seek, at } : repeated;
+      this.prepared = origin && next !== undefined ? { at: next, frame, seek: origin } : { at: at + lead, frame };
       if (signal && !signal.wait && !this.waiting &&
-          (repeated || signal.submitted || Math.round(interval) === Math.round(lead)) &&
+          (origin || signal.submitted || Math.round(interval) === Math.round(lead)) &&
           Math.round(signal.next) === Math.round(this.prepared.at)) {
         this.counter.follow(signal, () => {
           if (serial !== this.serial || this.prepared?.frame !== frame || !this.current(frame) ||
-              (repeated && !this.sameSeek(repeated, video, discontinuity))) return false;
+              (origin && !this.sameSeek(origin, video, discontinuity))) return false;
           // If painting fails, leave the frame queued for its normal callback.
           const pending = this.prepared;
           try {

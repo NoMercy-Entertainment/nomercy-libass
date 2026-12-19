@@ -1306,6 +1306,115 @@ it.each(['advanced', 'dropped', 'unknown'])(
   },
 );
 
+it.each(['confirmed', 'seek', 'keys', 'url', 'pause', 'eviction', 'font', 'rate', 'missing callback', 'discontinuity'])(
+  'prepares the second full mask after a decoder batch and checks its callback (%s)', async mode => {
+    const { presenter, paint, video, renderer, quality, clock, forbidden, tick, show, finish } = startProtectedSeek(7);
+    video.currentTime = 0.116;
+    quality.totalVideoFrames += 6;
+    await Promise.resolve();
+    finish();
+    expect(paint).toHaveBeenCalledOnce();
+    expect(renderer.render).toHaveBeenCalledOnce();
+    const first = show(120, 14, 0, 2);
+    expect(paint).toHaveBeenCalledOnce();
+    await first;
+    expect(renderer.render.mock.calls.map(args => args[0].mediaTimeMs)).toEqual([80, 120, 160]);
+    const staged = await renderer.render.mock.results[2]!.value;
+    video.currentTime = 0.155;
+    quality.totalVideoFrames++;
+    tick();
+    expect(paint).toHaveBeenCalledTimes(2);
+    if (mode === 'keys') video.mediaKeys = {} as MediaKeys;
+    if (mode === 'url') Object.assign(video, { currentSrc: 'blob:other' });
+    if (mode === 'pause') video.paused = true;
+    if (mode === 'seek') presenter.seek();
+    if (mode === 'eviction') clock.remove(0.13, 0.18);
+    if (mode === 'font') renderer.stats = () => ({ token: 1, generation: 2 });
+    if (mode === 'rate') video.playbackRate = 2;
+    const display = mode === 'missing callback' ? undefined
+      : { presentationTime: 150, expectedDisplayTime: 150, presentedFrames: 15 };
+    video.currentTime = 0.160;
+    const second = presenter.present({ mediaTimeMs: 160, rate: 1,
+      discontinuity: mode === 'discontinuity' ? 3 : 2, display }, video);
+    const used = () => paint.mock.calls.some(args => args[0] === staged);
+    expect(used()).toBe(mode === 'confirmed');
+    await second;
+    expect(used()).toBe(mode === 'confirmed');
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
+it.each(['confirmed', 'unchanged', 'moved', 'stalled', 'dropped', 'jump', 'before midpoint', 'skew',
+  'new seek', 'eviction', 'keys', 'missed', 'paused', 'same count late', 'unknown drops'])(
+  'checks the second full picture against the protected seek clock (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, quality, clock, tick, forbidden, finish } = startProtectedSeek(7);
+    video.currentTime = 0.116;
+    if (mode === 'unknown drops') quality.droppedVideoFrames = -1;
+    quality.totalVideoFrames += 6;
+    await Promise.resolve();
+    finish();
+    vi.advanceTimersByTime(110);
+    video.currentTime = mode === 'same count late' ? 0.146 : 0.126;
+    if (mode !== 'unchanged' && mode !== 'same count late') quality.totalVideoFrames++;
+    const display = { presentationTime: 100, expectedDisplayTime: 100, presentedFrames: 5 };
+    if (mode === 'moved') display.presentationTime = display.expectedDisplayTime = 106;
+    await presenter.present({ mediaTimeMs: 120, rate: 1, discontinuity: 2, display }, video);
+    expect(paint).toHaveBeenCalledTimes(2);
+    paint.mockClear();
+    if (mode === 'new seek') presenter.seek();
+    if (mode === 'eviction') clock.remove(0.13, 0.18);
+    if (mode === 'keys') video.mediaKeys = {} as MediaKeys;
+    if (mode === 'paused') video.paused = true;
+    if (mode === 'dropped') quality.droppedVideoFrames++;
+    if (mode !== 'missed') quality.totalVideoFrames += mode === 'jump' ? 2 : 1;
+    const advance = mode === 'before midpoint' ? 12 : 18;
+    vi.advanceTimersByTime(advance);
+    if (mode !== 'stalled') video.currentTime += (mode === 'skew' ? 23 : advance) / 1000;
+    tick();
+    expect(paint).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0);
+    if (mode === 'confirmed') {
+      video.currentTime = 0.16;
+      await presenter.present({ mediaTimeMs: 160, rate: 1, discontinuity: 2,
+        display: { presentationTime: 128, expectedDisplayTime: 144, presentedFrames: 6 } }, video);
+      expect(paint).toHaveBeenCalledOnce();
+    }
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
+it.each(['confirmed', 'unchanged seek', 'stalled', 'too far', 'skipped', 'late clock', 'different clock'])(
+  'uses a scheduled second callback when the decoder already counted the seek batch (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, quality, forbidden, finish } = startProtectedSeek(7);
+    video.currentTime = 0.116;
+    quality.totalVideoFrames += 6;
+    await Promise.resolve();
+    finish();
+    vi.advanceTimersByTime(114);
+    video.currentTime = 0.130;
+    if (mode !== 'unchanged seek') quality.totalVideoFrames += 5;
+    await presenter.present({ mediaTimeMs: 120, rate: 1, discontinuity: 2,
+      display: { presentationTime: 100, expectedDisplayTime: 100, presentedFrames: 5 } }, video);
+    paint.mockClear();
+    vi.advanceTimersByTime(17);
+    video.currentTime = mode === 'stalled' ? 0.130 : mode === 'too far' ? 0.143 : mode === 'late clock' ? 0.153 : 0.147;
+    const submitted = mode === 'different clock' ? 127 : 131;
+    const next = presenter.present({ mediaTimeMs: 160, rate: 1, discontinuity: 2, display: {
+      presentationTime: submitted, expectedDisplayTime: submitted + 16, presentedFrames: mode === 'skipped' ? 7 : 6,
+    } }, video);
+    expect(paint).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0);
+    video.currentTime = 0.163;
+    await vi.advanceTimersByTimeAsync(16);
+    await next;
+    expect(paint).toHaveBeenCalledOnce();
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
 async function clippedSeek() {
   const playback = startProtectedSeek(7);
   playback.video.currentTime = 0.116;
