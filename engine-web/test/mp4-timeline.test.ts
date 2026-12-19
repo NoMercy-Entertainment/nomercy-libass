@@ -1933,6 +1933,103 @@ it.each([[-10, -3], [18, 25]])(
   },
 );
 
+it.each(['confirmed', 'seek', 'pause', 'drop', 'stale', 'replacement', 'jump', 'source', 'key', 'late'])(
+  'prepares the successor after a skipped callback has been confirmed (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, quality, tick, forbidden, callbacks } = encryptedPlayback();
+    const report = async (ms: number, when: number, count: number, clock: number) => {
+      vi.advanceTimersByTime(when - performance.now());
+      quality.totalVideoFrames = count;
+      video.currentTime = clock / 1000;
+      const display = { presentationTime: when, expectedDisplayTime: when + 16, presentedFrames: ms / 40 };
+      await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1, display }, video);
+    };
+    await report(40, 100, 10, 20);
+    await report(80, 140, 10, 59);
+    paint.mockClear();
+    await report(160, 220, 12, 138);
+    expect(paint).toHaveBeenCalledOnce(); // 120 ms
+    quality.totalVideoFrames++;
+    vi.advanceTimersByTime(mode === 'late' ? 65 : 16);
+    tick();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(paint).toHaveBeenCalledTimes(2); // 160 ms
+    if (mode === 'seek') presenter.seek();
+    if (mode === 'pause') video.paused = true;
+    if (mode === 'drop') quality.droppedVideoFrames++;
+    if (mode === 'replacement') presenter.reset();
+    if (mode === 'source') Object.assign(video, { currentSrc: 'blob:other' });
+    if (mode === 'key') video.mediaKeys = {} as MediaKeys;
+    if (mode !== 'stale') video.currentTime = 0.177;
+    quality.totalVideoFrames += mode === 'jump' ? 2 : 1;
+    vi.advanceTimersByTime(44);
+    tick();
+    expect(paint).toHaveBeenCalledTimes(mode === 'confirmed' ? 3 : 2);
+    presenter.reset();
+    expect(callbacks.size).toBe(0);
+    expect(forbidden).not.toHaveBeenCalled();
+  },
+);
+
+for (const skipped of [false, true]) {
+  it.each(['confirmed', 'immediate', 'no first tick', 'early', 'clock', 'frozen', 'backwards', 'overshoot',
+    'different source', 'key', 'seek', 'rate', 'paused', 'dropped', 'unknown', 'evicted', 'jump', 'too late',
+    'buffering', 'different lead', 'unrelated', 'irregular'])(
+    'waits for two independent ticks on a stepped video clock (skipped callback ' + skipped + ', %s)', async mode => {
+      vi.useFakeTimers();
+      const { presenter, paint, video, quality, clock, tick, forbidden, callbacks } = encryptedPlayback();
+      const send = (ms: number, when: number, presentedFrames: number, lead = 16) =>
+        presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1,
+          display: { presentationTime: when, expectedDisplayTime: when + lead, presentedFrames } }, video);
+      const step = skipped ? 2 : 1;
+      const at = 40 + step * 40;
+      const submission = 100 + step * 40;
+      vi.advanceTimersByTime(100);
+      quality.totalVideoFrames = 20;
+      if (mode === 'unknown') quality.droppedVideoFrames = -1;
+      video.currentTime = mode === 'irregular' ? 0.032 : 0.019;
+      await send(40, 100, 4, mode === 'different lead' ? 9 : 16);
+      vi.advanceTimersByTime(step * 40);
+      video.currentTime = (at - 22) / 1000;
+      quality.totalVideoFrames += step;
+      const pending = send(at, submission, mode === 'unrelated' ? 9 : 4 + step);
+      await vi.advanceTimersByTimeAsync(16);
+      await pending;
+      paint.mockClear();
+      vi.advanceTimersByTime(16);
+      if (mode !== 'no first tick') quality.totalVideoFrames++;
+      if (mode === 'immediate') video.currentTime = (at + 17) / 1000;
+      tick();
+      expect(paint).not.toHaveBeenCalled();
+      if (mode === 'different source') Object.assign(video, { currentSrc: 'blob:other' });
+      if (mode === 'key') video.mediaKeys = {} as MediaKeys;
+      if (mode === 'seek') presenter.seek();
+      if (mode === 'rate') video.playbackRate = 2;
+      if (mode === 'paused') video.paused = true;
+      if (mode === 'buffering') video.readyState = 2;
+      if (mode === 'dropped') quality.droppedVideoFrames++;
+      if (mode === 'evicted') clock.remove((at + 30) / 1000, (at + 50) / 1000);
+      vi.advanceTimersByTime(mode === 'early' ? 23 : mode === 'too late' ? 45 : 28);
+      if (mode !== 'frozen') video.currentTime = (at + (mode === 'clock' ? 5 :
+        mode === 'overshoot' ? 42 : mode === 'backwards' ? -23 : 17)) / 1000;
+      quality.totalVideoFrames = 20 + step + (mode === 'jump' ? 3 : 2);
+      tick();
+      const confirmed = mode === 'confirmed' || mode === 'immediate';
+      expect(paint, mode).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+      if (confirmed) {
+        vi.advanceTimersByTime(12);
+        video.currentTime = (at + 55) / 1000;
+        await send(at + 40, submission + 72, 5 + step, 0);
+        expect(paint).toHaveBeenCalledOnce();
+      }
+      presenter.reset();
+      expect(callbacks.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(forbidden).not.toHaveBeenCalled();
+    },
+  );
+}
+
 for (const kind of ['tick', 'batch']) {
   it.each(['confirmed', 'skip', 'late', 'scheduled', 'drift', 'same side', 'different lead', 'dropped', 'unknown',
     'extra', 'stalled', 'backwards', 'early', 'url', 'key', 'seek', 'eviction', 'paused', 'rate'])(

@@ -9,6 +9,9 @@ interface Sample {
   at: number;
   next: number;
   count: number;
+  observed: number;
+  stepped?: boolean;
+  resume?: boolean;
   dropped: number;
   leadMs: number;
   clockOffsetMs: number;
@@ -72,7 +75,7 @@ export class OverlayCounter {
     const wait = leadMs > 0 && observed === count - 1 && clockOffsetMs < 0;
     const displayTime = display.expectedDisplayTime;
     const received = performance.now();
-    this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait, display, received };
+    this.previous = { video, url, keys, at, next, count, observed, dropped, leadMs, clockOffsetMs, wait, display, received };
     // After a late submission the browser can shorten consecutive intervals
     // while catching up. Do not let a decoder tick move the mask more than
     // one display lead ahead of that submission's timeline. A real video
@@ -88,7 +91,41 @@ export class OverlayCounter {
           submittedAt > last.lateOrigin + at - leadMs)
         this.previous.lateOrigin = last.lateOrigin;
     }
+    // Firefox sometimes advances currentTime in whole pictures. The
+    // counter can then tick once for this submission and again for the
+    // next picture before its callback. Require a stable indexed cadence
+    // even if the browser skipped one callback.
+    const interval = next - at;
+    // A corrected submission first displays the intervening picture.
+    // Once its own tick arrives, keep the original clock and counter
+    // for the next step, even if currentTime has already advanced.
+    if (adjacent && last.resume && last.display === display && observed === last.observed + 1 &&
+        received >= displayTime && received < displayTime + interval &&
+        Math.abs(last.next - last.at - interval) <= 0.01) {
+      this.previous.observed = last.observed;
+      this.previous.clockOffsetMs = last.clockOffsetMs - (at - last.at);
+      this.previous.stepped = true;
+      return this.previous;
+    }
+    const reported = correction?.reported ?? at;
+    const offset = clockOffsetMs - (reported - at);
+    if (last && last.video === video && last.url === url && last.keys === keys &&
+        Number.isSafeInteger(dropped) && dropped >= 0 && dropped === last.dropped &&
+        leadMs > 0 && leadMs <= 20 && leadMs * 2 < interval && Math.abs(leadMs - last.leadMs) <= 1 &&
+        received >= submittedAt - 1 && received < displayTime &&
+        offset < -leadMs && offset > -interval && last.clockOffsetMs < 0 &&
+        Math.abs(offset - last.clockOffsetMs) <= 3) {
+      const steps = display.presentedFrames - last.display.presentedFrames;
+      if ((steps === 1 || steps === 2) && observed === last.observed + steps &&
+          Math.abs(reported - last.at - interval * steps) <= 0.01 &&
+          Math.abs(displayTime - last.display.expectedDisplayTime - (reported - last.at)) <= leadMs &&
+          (steps === 1 ? adjacent : Math.abs((mediaSourceSample(video, last.next, true) ?? NaN) - reported) <= 0.001)) {
+        if (correction) this.previous.resume = true;
+        else this.previous.stepped = true;
+      }
+    }
     if (!adjacent) {
+      if (this.previous.stepped) return this.previous;
       if (last || !seek || leadMs !== 0 || !Number.isSafeInteger(dropped) || dropped < 0 ||
           dropped !== seek.dropped || seek.count === undefined || !Number.isSafeInteger(seek.count) || seek.count <= 0 ||
           mediaSourceSample(video, video.currentTime * 1000) !== at) return;
@@ -209,6 +246,7 @@ export class OverlayCounter {
       : leadMs > 0 && leadMs <= 20 && leadMs < next - at && Math.abs(last.leadMs - leadMs) <= 1 &&
         last.clockOffsetMs <= last.leadMs && clockOffsetMs <= leadMs &&
         Math.abs(clockOffsetMs - last.clockOffsetMs) <= leadMs;
+    if (this.previous.stepped) return this.previous;
     if (last.wait || observed !== last.count + 1) return;
     // A callback can arrive one refresh late even as playback stays
     // smooth. Use the submission clock only if adjacent display times
@@ -305,6 +343,7 @@ export class OverlayCounter {
     // A media clock that advances in whole pictures can leave the
     // counter on the next number while the old picture is still visible.
     let previousClock = video.currentTime;
+    let firstTick = sample.stepped && video.getVideoPlaybackQuality().totalVideoFrames === sample.observed + 1;
     let schedule = sample.schedule;
     let windowMs = sample.submissionWindowMs;
     const deadline = performance.now() + Math.min(125, 3 * (next - at));
@@ -316,6 +355,25 @@ export class OverlayCounter {
       const quality = video.getVideoPlaybackQuality();
       if (quality.droppedVideoFrames !== dropped) return;
       const clock = video.currentTime;
+      if (sample.stepped) {
+        const elapsed = performance.now() - sample.display.expectedDisplayTime;
+        const ticks = quality.totalVideoFrames - sample.observed;
+        const interval = next - at;
+        if (clock < previousClock || ticks < (firstTick ? 1 : 0) || ticks > 2 ||
+            (ticks === 2 && !firstTick) || elapsed > interval + sample.leadMs) return;
+        previousClock = clock;
+        // A batch of two is ambiguous. Observe the first increment on
+        // its own, then require a full picture of both clocks.
+        if (ticks === 1) firstTick = true;
+        if (ticks < 2 || elapsed < interval) {
+          this.request = requestAnimationFrame(check);
+        } else if (clock * 1000 >= at && clock * 1000 < next &&
+            Math.abs(clock * 1000 - at - sample.clockOffsetMs - interval) <= 3 &&
+            mediaSourceSample(video, at, true) === next && paint()) {
+          sample.paintedCount = quality.totalVideoFrames;
+        }
+        return;
+      }
       if (clock <= previousClock) {
         if (sample.rebased || schedule?.required || sample.seekClockMs !== undefined) return;
         schedule = undefined;
@@ -342,8 +400,10 @@ export class OverlayCounter {
           mediaSourceSample(video, at, true) === next) {
         // Anchor the next pair to the actual submission, not its corrected
         // predecessor. A repeated callback cannot reuse this same tick.
-        if (sample.submitted) this.observe(video, next, sample.display);
-        if (paint() && !sample.submitted) sample.paintedCount = count + 1;
+        const painted = paint();
+        if (sample.submitted) {
+          if (!painted || !sample.resume) this.observe(video, next, sample.display);
+        } else if (painted) sample.paintedCount = count + 1;
       }
     };
     this.request = requestAnimationFrame(check);

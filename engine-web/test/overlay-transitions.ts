@@ -181,6 +181,56 @@ export async function checkOverlayTransitions(page: Page) {
           await replay(1404.1, 5130.125, 5.132, 1386.4, 1402.8, 6, 15);
           if (ink()) throw Error('Expired cue returned at callback 123');
           checks += 3;
+          // In Firefox the playback clock advanced once between two
+          // counter ticks. Picture 142 was visible before its callback.
+          clipped.reset();
+          await engine.loadTrack({ id: 'stepped', source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:05.92') } });
+          await replay(3050, 5839.166, 5.812883, 3050.18, 3066.84, 24, 20);
+          await replay(3084, 5880.875, 5.853859, 3083.78, 3100.44, 25, 21);
+          if (!ink()) throw Error('Cue on picture 141 disappeared early');
+          now = 3116;
+          video.currentTime = 5.894589;
+          quality.totalVideoFrames = 22;
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          if (!ink()) throw Error('First tick already cleared picture 141');
+          now = 3148;
+          quality.totalVideoFrames = 23;
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          if (ink()) throw Error('Expired cue on stepped picture 142');
+          await replay(3164, 5922.583, 5.935546, 3163.9, 3163.9, 26, 23);
+          if (ink()) throw Error('Expired cue returned at callback 142');
+          checks += 4;
+          // Consecutive callbacks for 138 and 140 skipped 137 and 139.
+          // The mask for 139 expires before the callback for 140.
+          clipped.reset();
+          await engine.loadTrack({ id: 'skipped', source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:05.79') } });
+          await replay(2376, 5338.666, 5.325254, 2373.38, 2390.04, 12, 9);
+          await replay(2407, 5380.375, 5.365799, 2406.38, 2423.04, 13, 9);
+          await replay(2457, 5422.083, 5.406027, 2455.62, 2472.3, 14, 10);
+          await replay(2490, 5463.791, 5.447025, 2489.62, 2506.28, 15, 11);
+          await replay(2539, 5505.5, 5.487602, 2538.2, 2554.86, 16, 12);
+          await replay(2571, 5547.208, 5.528613, 2571.2, 2587.86, 17, 13);
+          await replay(2621, 5588.916, 5.569609, 2620.78, 2637.44, 18, 14);
+          await replay(2653, 5630.625, 5.609776, 2653.36, 2670.04, 19, 15);
+          await replay(2702, 5672.333, 5.650781, 2702.36, 2719.02, 20, 16);
+          await replay(2783, 5755.75, 5.732806, 2783.36, 2800.04, 22, 18);
+          const refresh = async (ms: number, clock: number, count: number) => {
+            now = ms;
+            video.currentTime = clock;
+            quality.totalVideoFrames = count;
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+            await Promise.all(renders);
+          };
+          await refresh(2801, 5.732806, 19);
+          await refresh(2819, 5.773798, 19);
+          if (!ink()) throw Error('Cue on picture 138 disappeared early');
+          await refresh(2849, 5.773798, 20);
+          if (ink()) throw Error('Expired cue on skipped picture 139');
+          await replay(2875, 5839.166, 5.814776, 2866.14, 2882.82, 24, 20);
+          if (ink()) throw Error('Expired cue returned at callback 140');
+          checks += 3;
         } finally {
           if (ownClock) Object.defineProperty(performance, 'now', ownClock);
           else Reflect.deleteProperty(performance, 'now');
@@ -194,6 +244,7 @@ export async function checkOverlayTransitions(page: Page) {
       overlay.dispose();
       await engine.close();
     }
-  }, { text: script.replace('0:00:10.00', '0:00:00.28'), samples: [...initFragment(), ...fragment(95 * 1001), ...fragment(120 * 1001, words(0, 4))] });
+  }, { text: script.replace('0:00:10.00', '0:00:00.28'), samples: [...initFragment(), ...fragment(95 * 1001), ...fragment(120 * 1001, words(0, 4)),
+    ...fragment(128 * 1001, words(0, 16))] });
   console.log(result, 'overlay transition checks passed');
 }

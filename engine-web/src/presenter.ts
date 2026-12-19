@@ -993,8 +993,8 @@ export class FramePresenter {
     else {
       const origin = clipped ? { ...seek, at } : repeated;
       this.prepared = origin && next !== undefined ? { at: next, frame, seek: origin } : { at: at + lead, frame };
-      if (signal && !signal.wait && !this.waiting &&
-          (origin || signal.submitted || Math.round(interval) === Math.round(lead)) &&
+      if (signal && (!signal.wait || signal.stepped) && !this.waiting &&
+          (origin || signal.submitted || signal.stepped || Math.round(interval) === Math.round(lead)) &&
           Math.round(signal.next) === Math.round(this.prepared.at)) {
         this.counter.follow(signal, () => {
           if (serial !== this.serial || this.prepared?.frame !== frame || !this.current(frame) ||
@@ -1004,6 +1004,13 @@ export class FramePresenter {
           try {
             this.commit(frame, signal.next);
             pending.painted = true;
+            // A skipped callback used this worker turn for the intervening
+            // picture. The submitted picture is now confirmed. Consume its
+            // prepared mask once and prepare the following indexed sample.
+            if (signal.submitted && signal.resume) {
+              void this.start({ ...time, mediaTimeMs: signal.next, display: signal.display }, video)
+                .catch(() => { /* The next real callback can retry. */ });
+            }
             return true;
           } catch { return false; }
         });
