@@ -19,6 +19,7 @@ interface Sample {
   rebased?: boolean;
   extraTick?: boolean;
   submissionWindowMs?: number;
+  lateOrigin?: number;
   paintedCount?: number;
   schedule?: { submitAt: number; required: boolean };
 }
@@ -67,6 +68,21 @@ export class OverlayCounter {
     const wait = leadMs > 0 && observed === count - 1 && clockOffsetMs < 0;
     const displayTime = display.expectedDisplayTime;
     this.previous = { video, url, keys, at, next, count, dropped, leadMs, clockOffsetMs, wait, display };
+    // After a late submission the browser can shorten consecutive intervals
+    // while catching up. Do not let a decoder tick move the mask more than
+    // one display lead ahead of that submission's timeline. A real video
+    // callback still confirms its picture immediately.
+    const submittedAt = display.presentationTime;
+    if (!correction && leadMs > 0 && leadMs <= 20 && leadMs * 2 < next - at) {
+      const elapsed = performance.now() - submittedAt;
+      if (elapsed >= 0 && elapsed <= leadMs * 1.5 && clockOffsetMs > elapsed + 1 && clockOffsetMs < next - at)
+        this.previous.lateOrigin = submittedAt - at;
+      else if (adjacent && last.lateOrigin !== undefined && Math.abs(last.leadMs - leadMs) <= 1 &&
+          display.presentedFrames === last.display.presentedFrames + 1 && submittedAt > last.display.presentationTime &&
+          submittedAt - last.display.presentationTime < at - last.at &&
+          submittedAt > last.lateOrigin + at - leadMs)
+        this.previous.lateOrigin = last.lateOrigin;
+    }
     if (!adjacent) {
       // The confirmed seek mask and the first video callback name the same
       // picture. A seek can also bump the count during decoding. Require
@@ -233,7 +249,8 @@ export class OverlayCounter {
         Math.abs(clock * 1000 - at - sample.clockOffsetMs - elapsed) <= 3 ? windowMs : sample.leadMs;
       const tooSoon = sample.submitted ? now < sample.display.expectedDisplayTime : schedule
         ? now + 1 < schedule.submitAt
-        : lead > 0 && remaining > lead;
+        : (lead > 0 && remaining > lead) ||
+          (sample.lateOrigin !== undefined && now < sample.lateOrigin + next - sample.leadMs);
       if (quality.totalVideoFrames === count || (quality.totalVideoFrames === count + 1 && tooSoon)) {
         this.request = requestAnimationFrame(check);
       } else if (quality.totalVideoFrames === count + 1 && Math.abs(remaining) <= next - at &&

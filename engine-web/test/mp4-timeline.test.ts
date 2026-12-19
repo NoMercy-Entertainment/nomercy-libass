@@ -1987,6 +1987,110 @@ it.each(['confirmed', 'unchanged', 'jump', 'drop', 'before midpoint', 'outside l
   },
 );
 
+it.each(['early', 'due', 'on time', 'new source', 'dropped', 'skipped', 'other lead', 'recovered'])(
+  'limits counter prediction during recovery from a late protected submission (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, quality, tick, forbidden } = encryptedPlayback();
+    const submit = async (ms: number, when: number, count: number) => {
+      vi.advanceTimersByTime(when - performance.now());
+      quality.totalVideoFrames = count;
+      video.currentTime = when === 140 ? 0.080 : (when - 57) / 1000;
+      const lead = mode === 'other lead' && count === 1 ? 12 : 16;
+      const offset = count === 1 && mode === 'on time' ? 5 : 0;
+      const display = { presentationTime: when - offset, expectedDisplayTime: when - offset + lead,
+        presentedFrames: count === 1 && mode === 'skipped' ? 0 : count };
+      await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1, display }, video);
+    };
+    // A picture was submitted three ms after its PTS. The next two
+    // submissions each gained six ms. The next counter tick alone would
+    // put the mask 17 ms ahead of the first submission's timeline.
+    await submit(40, 100, 1);
+    if (mode === 'new source') video.mediaKeys = {} as MediaKeys;
+    if (mode === 'dropped') quality.droppedVideoFrames++;
+    await submit(80, mode === 'recovered' ? 140 : 134, 2);
+    await submit(120, 168, 3);
+    paint.mockClear();
+    quality.totalVideoFrames++;
+    vi.advanceTimersByTime(35);
+    video.currentTime = 0.146;
+    tick();
+    const hold = mode === 'early' || mode === 'due';
+    expect(paint).toHaveBeenCalledTimes(hold ? 0 : 1);
+    if (mode === 'due') {
+      vi.advanceTimersByTime(1);
+      video.currentTime = 0.147;
+      tick();
+      expect(paint).toHaveBeenCalledOnce();
+    }
+    await submit(160, 220, 4);
+    expect(paint).toHaveBeenCalledOnce();
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
+it('releases the protected deadline once submissions regain a full refresh', async () => {
+  vi.useFakeTimers();
+  const { presenter, paint, video, quality, tick } = encryptedPlayback();
+  for (const [i, submitted] of [100, 134, 168, 202].entries()) {
+    vi.advanceTimersByTime(submitted - performance.now());
+    video.currentTime = (submitted - 57) / 1000;
+    quality.totalVideoFrames++;
+    await presenter.present({ mediaTimeMs: (i + 1) * 40, rate: 1, discontinuity: 1,
+      display: { presentationTime: submitted, expectedDisplayTime: submitted + 16, presentedFrames: i + 1 } }, video);
+  }
+  paint.mockClear();
+  quality.totalVideoFrames++;
+  vi.advanceTimersByTime(40);
+  video.currentTime = 0.185;
+  tick();
+  expect(paint).toHaveBeenCalledOnce();
+  presenter.reset();
+});
+
+it.each([
+  { first: 305, tickAt: 7001.1, rows: [
+    [6893.1, 12.7252, 309, 6893, 6909.6], [6947.1, 12.7791, 311, 6929, 6945.6],
+    [6983.3, 12.8153, 311, 6965.2, 6981.7], [7036.7, 12.8687, 313, 7018.6, 7035],
+  ] },
+  { first: 305, tickAt: 7046.3, rows: [
+    [6957.7, 12.7411, 283, 6940, 6956.5], [6993, 12.7765, 284, 6975.3, 6991.8],
+    [7028.6, 12.8121, 285, 7010.6, 7027], [7063.8, 12.8473, 286, 7063.7, 7080.2],
+  ] },
+  { first: 170, tickAt: 3370.4, rows: [
+    [3263, 7.094, 62, 3263, 3279.5], [3299, 7.130, 63, 3299, 3315.5],
+    [3353, 7.184, 64, 3334.9, 3351.5], [3387.7, 7.2186, 65, 3387.6, 3404.1],
+  ] },
+] as const)('keeps the previous protected mask on the captured early tick at $tickAt ms', async ({ first, tickAt, rows }) => {
+  const { presenter, paint, video, quality, clock, tick } = encryptedPlayback();
+  clock.append(Uint8Array.from([...initFragment(), ...fragment(first * 1001, words(0, 6))]));
+  let now = 0;
+  const timer = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    for (const [i, [time, position, count, presentationTime, expectedDisplayTime]] of rows.entries()) {
+      if (i === 3) {
+        // Replay the independent tick at the recorded paint time. Advance
+        // the media clock at 1x from the last native callback.
+        paint.mockClear();
+        video.currentTime += (tickAt - now) / 1000;
+        now = tickAt;
+        quality.totalVideoFrames++;
+        tick();
+        expect(paint).not.toHaveBeenCalled();
+      }
+      now = time;
+      video.currentTime = position;
+      quality.totalVideoFrames = count;
+      await presenter.present({ mediaTimeMs: (first + i) * 1001 / 24, rate: 1, discontinuity: 2,
+        display: { presentationTime, expectedDisplayTime, presentedFrames: i + 1 } }, video);
+    }
+    expect(paint).toHaveBeenCalledOnce();
+  } finally {
+    timer.mockRestore();
+    presenter.reset();
+  }
+});
+
 it('waits for the scheduled refresh window after the protected count advances early', async () => {
   const { video, presenter, paint, quality, tick, show, callbacks, forbidden } = encryptedPlayback();
   await show(40, 1, 7);
