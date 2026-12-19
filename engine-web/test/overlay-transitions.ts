@@ -166,6 +166,21 @@ export async function checkOverlayTransitions(page: Page) {
           await scheduled;
           if (retained || ink()) throw Error('Expired cue on scheduled picture 122');
           checks += 3;
+          // Another capture counted both 122 and 123 before reporting
+          // 122. The next refresh already contained the pixels for 123.
+          clipped.reset();
+          await engine.loadTrack({ id: 'two-ticks', source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:05.12') } });
+          await replay(1314.8, 5046.708, 5.042, 1297.1, 1313.7, 4, 13);
+          await replay(1368.4, 5088.416, 5.096, 1350.3, 1366.9, 5, 15);
+          if (!ink()) throw Error('Cue on counted picture 122 disappeared early');
+          now = 1386.5;
+          video.currentTime = 5.1141;
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          if (ink()) throw Error('Expired cue on counted picture 123');
+          await replay(1404.1, 5130.125, 5.132, 1386.4, 1402.8, 6, 15);
+          if (ink()) throw Error('Expired cue returned at callback 123');
+          checks += 3;
         } finally {
           if (ownClock) Object.defineProperty(performance, 'now', ownClock);
           else Reflect.deleteProperty(performance, 'now');

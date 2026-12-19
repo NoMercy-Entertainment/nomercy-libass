@@ -1933,6 +1933,59 @@ it.each([[-10, -3], [18, 25]])(
   },
 );
 
+for (const kind of ['tick', 'batch']) {
+  it.each(['confirmed', 'skip', 'late', 'scheduled', 'drift', 'same side', 'different lead', 'dropped', 'unknown',
+    'extra', 'stalled', 'backwards', 'early', 'url', 'key', 'seek', 'eviction', 'paused', 'rate'])(
+    'checks a protected ' + kind + ' after the playback clock catches up (%s)', async reason => {
+      // The clock trails the sample at 40 ms, then overtakes it at 80 ms.
+      // A decoder batch may already include the tick for 120 ms.
+      vi.useFakeTimers();
+      const { presenter, paint, video, quality, clock, tick, forbidden, callbacks } = encryptedPlayback();
+      const report = async (ms: number, due: number, presentedFrames: number) => {
+        const lead = ms === 40 && reason === 'different lead' ? 12 : 16;
+        const display = { presentationTime: due - lead, expectedDisplayTime: due, presentedFrames };
+        await presenter.present({ mediaTimeMs: ms, rate: 1, discontinuity: 1, display }, video);
+      };
+      vi.advanceTimersByTime(101);
+      const batch = kind === 'batch';
+      quality.totalVideoFrames = 20;
+      if (reason === 'unknown') quality.droppedVideoFrames = -1;
+      video.currentTime = reason === 'same side' ? 0.041 : batch ? 0.039 : 0.034;
+      await report(40, 100, 1);
+      vi.advanceTimersByTime(reason === 'drift' ? 53 : 50);
+      video.currentTime = batch ? 0.089 : 0.084;
+      quality.totalVideoFrames = batch ? 22 : 21;
+      // A regular 40 ms display interval has its own confirmed deadline.
+      const due = reason === 'scheduled' ? 140 : reason === 'late' ? 137 : 150;
+      await report(80, due, reason === 'skip' ? 4 : 2);
+      paint.mockClear();
+      if (reason === 'url') Object.assign(video, { currentSrc: 'blob:other' });
+      if (reason === 'key') video.mediaKeys = {} as MediaKeys;
+      if (reason === 'eviction') clock.remove(0.11, 0.13);
+      if (reason === 'seek') presenter.seek();
+      if (reason === 'dropped') quality.droppedVideoFrames++;
+      if (reason === 'paused') video.paused = true;
+      if (reason === 'rate') video.playbackRate = 2;
+      quality.totalVideoFrames = reason === 'extra' ? 23 : 22;
+      const step = reason === 'early' ? 12 : 17;
+      vi.advanceTimersByTime(step);
+      if (reason !== 'stalled') video.currentTime += (reason === 'backwards' ? -1 : step) / 1000;
+      tick();
+      const confirmed = batch ? reason === 'confirmed' : reason === 'scheduled';
+      expect(paint, reason).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+      if (confirmed) {
+        vi.advanceTimersByTime(18);
+        video.currentTime += 0.018;
+        await report(120, 185, 3);
+        expect(paint).toHaveBeenCalledOnce();
+      }
+      presenter.reset();
+      expect(callbacks.size).toBe(0);
+      expect(forbidden).not.toHaveBeenCalled();
+    },
+  );
+}
+
 it('discards the submission window when the clock stops after running ahead', async () => {
   const { presenter, paint, video, quality, tick, callbacks, report } = scheduledPlayback();
   await report(40, 18, 1);
@@ -2206,6 +2259,10 @@ it.each([
   { first: 305, tickAt: 7046.3, rows: [
     [6957.7, 12.7411, 283, 6940, 6956.5], [6993, 12.7765, 284, 6975.3, 6991.8],
     [7028.6, 12.8121, 285, 7010.6, 7027], [7063.8, 12.8473, 286, 7063.7, 7080.2],
+  ] },
+  { first: 245, tickAt: 6581.3, rows: [
+    [6490.5, 10.2345, 137, 6472.4, 6489], [6526.5, 10.2705, 139, 6508.6, 6525.1],
+    [6563.7, 10.3077, 139, 6545, 6561.6], [6617.1, 10.3611, 141, 6598.7, 6615.2],
   ] },
   { first: 170, tickAt: 3370.4, rows: [
     [3263, 7.094, 62, 3263, 3279.5], [3299, 7.130, 63, 3299, 3315.5],

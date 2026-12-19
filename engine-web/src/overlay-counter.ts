@@ -21,6 +21,7 @@ interface Sample {
   checkRefresh?: boolean;
   rebased?: boolean;
   extraTick?: boolean;
+  shortened?: boolean;
   submissionWindowMs?: number;
   lateOrigin?: number;
   paintedCount?: number;
@@ -135,7 +136,11 @@ export class OverlayCounter {
     // A due callback can arrive slightly after its expected refresh.
     // Allow at most the observed delay from submission to callback,
     // and only once the next sample is closer than the current one.
-    if (due && !correction && clockOffsetMs <= leadMs && Math.abs(elapsed - (at - last.at)) <= leadMs)
+    // After two short display intervals with the clock already ahead,
+    // a late callback does not buy extra lead for a third submission.
+    this.previous.shortened = due && !correction && elapsed < at - last.at - 1;
+    if (due && !correction && !(this.previous.shortened && last.shortened && clockOffsetMs > 0) &&
+        clockOffsetMs <= leadMs && Math.abs(elapsed - (at - last.at)) <= leadMs)
       this.previous.submissionWindowMs = Math.min(leadMs + age, (next - at) / 2);
     // A due callback can already include the tick for its successor.
     // If the next callback confirms exactly that picture and the counter
@@ -143,9 +148,19 @@ export class OverlayCounter {
     if (!correction && observed === last.count + 2 && leadMs > 0 && leadMs <= 20 &&
         display.presentedFrames === last.display.presentedFrames + 1)
       this.previous.extraTick = true;
+    // A due callback can include two ticks even when the previous
+    // picture wasn't predicted. Only credit the second tick if the
+    // playback clock crossed from behind to ahead of the submitted PTS
+    // and advanced in step with the time between the two callbacks.
+    const batch = this.previous.extraTick && !last.wait && last.paintedCount === undefined &&
+      last.count > 0 && Number.isSafeInteger(dropped) && dropped >= 0 &&
+      leadMs * 2 < next - at && last.leadMs > 0 && Math.abs(leadMs - last.leadMs) <= 1 &&
+      age >= 0 && age <= leadMs / 2 && Math.abs(last.received - last.display.expectedDisplayTime) <= last.leadMs + 1 &&
+      last.clockOffsetMs < 0 && clockOffsetMs > 0 && clockOffsetMs <= leadMs &&
+      Math.abs(received - last.received - advanced) <= 1 && Math.abs(elapsed - (at - last.at)) <= leadMs;
     const caughtUp = last.extraTick && !correction && clockOffsetMs <= leadMs;
-    if (due && (painted || ((wait || caughtUp) && observed === last.count))) {
-      this.previous.count = painted ? observed - 1 : observed;
+    if (batch || (due && (painted || ((wait || caughtUp) && observed === last.count)))) {
+      this.previous.count = painted || batch ? observed - 1 : observed;
       this.previous.wait = false;
       this.previous.rebased = true;
       return this.previous;
