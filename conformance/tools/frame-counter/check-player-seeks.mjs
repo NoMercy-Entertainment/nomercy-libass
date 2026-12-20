@@ -14,7 +14,7 @@ import { checkSeekDuration, playSeeks, summarizeDelivery, summarizeSeeks } from 
 import { installCounterReader, monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
 import { screenCoverage } from './screen-coverage.mjs';
 import { captureWindow } from './window-capture.mjs';
-import { createCapture } from './capture-counter.mjs';
+import { createCapture, orderScreencast } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
 
 const tools = path.dirname(fileURLToPath(import.meta.url));
@@ -25,6 +25,7 @@ const { values, positionals: [output] } = parseArgs({
     browser: { type: 'string', default: 'firefox' },
     clip: { type: 'string' },
     'clearkey-clip': { type: 'string' },
+    'chrome-screencast': { type: 'boolean', default: false },
     'firefox-window': { type: 'boolean', default: false },
     'clipped-seeks': { type: 'boolean', default: false },
     'short-clear': { type: 'boolean', default: false },
@@ -63,6 +64,9 @@ const track = values.ass ?? path.join(fixtures, 'counter.ass');
 const protectedClip = values['clearkey-clip'];
 const continuous = values.continuous;
 const clipped = values['clipped-seeks'];
+const cast = values['chrome-screencast'];
+if (cast && (!clipped || clearHeight !== '1080' || values.browser !== 'chrome'))
+  throw Error('--chrome-screencast requires Chrome with --clipped-seeks --clear-height 1080');
 const windowCapture = values['firefox-window'];
 if (windowCapture && (!clipped || clearHeight !== '1080' || values.browser !== 'firefox' || process.platform !== 'win32'))
   throw Error('--firefox-window requires Firefox on Windows with --clipped-seeks --clear-height 1080');
@@ -161,7 +165,8 @@ async function measureClear(page, errors, requested, duration) {
     throw Error('Unexpected clear counter canvas size ' + canvas.width + 'x' + canvas.height);
   const play = () => page.evaluate(playSeeks, { targets: jumps, interval: intervalMs, clipped });
   const { measurement, captured, rows, times } = windowCapture
-    ? await captureWindow(page, output, play) : await captureScreenshots(page, play);
+    ? await captureWindow(page, output, play)
+    : cast ? await captureCompositor(page, play, errors) : await captureScreenshots(page, play);
   const screen = clipped ? screenCoverage(measurement.paints, rows, times) : undefined;
   if (measurement.missingMarker?.length) errors.push('Window reference marker disappeared');
   const matching = rows.filter(row => Number(row[2]) > 0 && row[2] === row[3] && row[4] === '0').length;
@@ -176,6 +181,28 @@ async function measureClear(page, errors, requested, duration) {
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
   if (!passed) throw Error('Player seek timing failed. See ' + output);
+}
+
+async function captureCompositor(page, play, errors) {
+  const recorder = await createCapture(page, path.join(output, 'shots'), errors, false, true);
+  let measurement, capture;
+  try {
+    await recorder.start();
+    measurement = await play();
+  } finally {
+    try {
+      await recorder.stop();
+    } finally {
+      capture = await recorder.finish();
+    }
+  }
+  const raw = decodeCounters(false);
+  const { order, frameMs, times, rows } = orderScreencast(capture, raw);
+  // Keep the frame number in pairs.txt mapped to the original JPEG.
+  const pairs = raw.map(([index, , ...rest], i) => [index, (frameMs[i] / 1000).toFixed(6), ...rest].join(' '));
+  fs.writeFileSync(path.join(output, 'pairs.txt'), 'rec_frame pts_s video overlay diff\n' + pairs.join('\n') + '\n');
+  measurement.screencast = { order, frameMs, receiptSeconds: capture.receiptSeconds };
+  return { measurement, captured: capture.captured, rows, times };
 }
 
 async function captureScreenshots(page, play) {
@@ -196,7 +223,7 @@ async function captureScreenshots(page, play) {
 function decodeCounters(timed) {
   const pairs = path.join(output, 'pairs.txt');
   execFileSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [
-    path.join(tools, 'read-offsets.py'), path.join(output, 'shots/s%05d.png'),
+    path.join(tools, 'read-offsets.py'), path.join(output, cast ? 'shots/s%05d.jpg' : 'shots/s%05d.png'),
     ...(timed ? ['--timing', path.join(output, 'timing.json')] : []),
     ...(clearHeight ? ['--scale', String(viewport.width / 1280)] : []),
     '--crop-left', '20,130,512,32', '--crop-right', '748,130,512,32', '--quiet', '--pairs', pairs,

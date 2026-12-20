@@ -56,6 +56,10 @@ supply the immediate successor, allowing 4 ms for upload. The
 replacement supplies both the pixels and the ASS timestamp. Pause, new seeks,
 rate changes and source teardown discard unused pictures. The native drop counter
 remains independent of the pictures delivered to the canvas.
+After a live seek, an early timestamped successor can arrive during the same
+refresh as the preview. If the MP4 index confirms the successor within one
+microsecond, allow the preview about 8 ms total before replacing it. This
+includes time already spent rendering. A new seek or pause cancels the swap.
 
 On the untagged RGB path a seek can replace the sample timestamp with the requested position.
 For a readable progressive MP4 served over HTTP(S), the presenter resolves that position to
@@ -70,7 +74,11 @@ This includes dropped frames. A seek establishes a new counter origin. At normal
 a decoder task can update the count just after the pixels change. The presenter rechecks
 the counter and uses the media clock and callback time to correct a conflicting estimate
 at a known sample boundary. On a live seek, an RGB callback beyond the next indexed
-sample can arrive before an earlier one. The presenter skips that prediction. If the
+sample can arrive before an earlier one. The presenter ignores the reported
+future time. At normal speed, one decoder tick can still confirm the immediate
+successor within a refresh of the playback clock. This applies when the callback
+is at least 250 ms ahead or when a due callback spans at least two more indexed
+boundaries. The presenter checks the count again before painting. If the
 counter advances while waiting and the media clock passes the callback time or a new
 callback arrives, the next callback establishes the origin. For a late RGB capture
 at normal speed the presenter caps an estimate ahead of the clock at the next indexed

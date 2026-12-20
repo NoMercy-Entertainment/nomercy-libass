@@ -242,6 +242,19 @@ sampled pair matches.
 
 ### Check the Firefox window on Windows
 
+For Chrome use `--browser chrome --clear-height 1080 --chrome-screencast`
+with the same clipped seek fixture. This records full-size JPEGs at quality
+90 from every DevTools screencast notification. Keep the original frame
+numbers when comparing `pairs.txt` to the JPEGs. Compression can finish
+out of order. `timing.json` includes the capture times in milliseconds
+(`screencast.frameMs`), arrival times in seconds (`receiptSeconds`) and
+the list of original frame numbers in capture order (`order`). The screen
+check uses that order and the capture clock. Equal or missing timestamps
+invalidate the recording. Chrome can stop sending updates on a static
+image, including during the paused seek. A recording gap over 60 ms
+fails the screen check even if every submitted transition is present.
+Check `screen.late` separately for intervals during continuous playback.
+
 For an independent reading, add `--clear-height 1080 --firefox-window`
 to the clipped Firefox command above. This opens a dedicated Firefox
 test window at 100% scaling. Keep it visible, unobstructed and at its

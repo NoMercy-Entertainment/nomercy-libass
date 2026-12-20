@@ -1175,6 +1175,31 @@ it.each([
     presenter.reset();
   });
 
+it.each([
+  { due: true, report: 140, ticks: 1, expected: [0, 40] },
+  { due: true, report: 139.999, ticks: 1, expected: [0, 40] },
+  { due: true, report: 80, ticks: 1, expected: [0] },
+  { due: false, report: 140, ticks: 1, expected: [0] },
+  { due: true, report: 140, ticks: 0, expected: [0] },
+  { due: true, report: 140, ticks: 2, expected: [0] },
+])('checks a short RGB batch against actual VFR boundaries ($report, $due, $ticks)',
+  async ({ due, report, ticks, expected }) => {
+    const { presenter, renderer, video } = countedVideo(0);
+    video.playbackRate = 1;
+    const time = { mediaTimeMs: 0, rate: 1, discontinuity: 0 };
+    await presenter.present(time, video);
+    video.currentTime = 0.032;
+    video.frames += ticks;
+    await presenter.present({ ...time, mediaTimeMs: report, display: submission(due) }, video);
+    expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual(expected);
+    if (expected.length > 1) {
+      video.currentTime = 0.04;
+      await presenter.present({ ...time, mediaTimeMs: 40, display: submission(true, 2) }, video);
+      expect(renderer.render).toHaveBeenCalledTimes(2);
+    }
+    presenter.reset();
+  });
+
 it('cancels the indexed recovery if a new seek arrives before the picture is due', async () => {
   const { presenter, renderer, video } = countedVideo(0.04);
   video.playbackRate = 1;

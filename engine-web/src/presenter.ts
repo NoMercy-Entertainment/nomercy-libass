@@ -507,17 +507,22 @@ export class FramePresenter {
         : await this.render(renderTime);
       const superseded = () => serial !== this.serial || source.seeking || source.currentSrc !== url;
       if (superseded()) return frame;
-      // A clipped RGB preview and its successor can reach the same
+      // A clipped preview and its successor can reach the same
       // refresh. Capture and render first, then give the previous pair
       // its remaining display time, reserving one refresh for upload.
       // Bound the wait to half a refresh and stop once playback catches up.
       let paced = false;
       const lead = last?.previewAt !== undefined ? at - source.currentTime * 1000 : 0;
+      const successor = last?.previewAt !== undefined ? advanceVideoTime(source, last.time.mediaTimeMs, 1) : undefined;
       if (last?.previewAt !== undefined && !jumped && time.rate === 1 && source.playbackRate === 1 &&
           !source.paused && !source.mediaKeys && source === last.source && url === last.url &&
-          lead > 0 && lead <= shortTailMs && advanceVideoTime(source, last.time.mediaTimeMs, 1) === at) {
+          lead > 0 && lead <= shortTailMs && successor !== undefined &&
+          Math.abs(Math.round(successor * 1000) - Math.round(at * 1000)) <= 1) {
         const elapsed = performance.now() - last.previewAt;
-        const wait = Math.min(shortTailMs / 2, at - last.time.mediaTimeMs - shortTailMs - elapsed);
+        const remaining = at - last.time.mediaTimeMs - shortTailMs - elapsed;
+        // A timestamped packet can follow seeked within the same refresh.
+        // Count time already spent showing the preview against its budget.
+        const wait = Math.min(shortTailMs / 2 - (timestamped ? elapsed : 0), remaining);
         if (wait > 0) {
           paced = true;
           this.unpaintedOverlay = true;
@@ -575,7 +580,8 @@ export class FramePresenter {
         const pinned = held ?? (this.callbackClock && (!time.rate || origin !== undefined) ? video : undefined);
         if (!held) last?.pinned?.close();
         const clippedSubmission = anchor && at < time.mediaTimeMs - 0.001 ? lateSubmission : undefined;
-        const previewAt = (paced || (anchor && last?.seeking)) && time.rate === 1 &&
+        const preview = timestamped ? (jumped && last?.seeking) : paced || (anchor && last?.seeking);
+        const previewAt = preview && time.rate === 1 &&
           source.playbackRate === 1 && !source.paused ? performance.now() : undefined;
         this.paired = { source, url, timestamped, frame, untimed, time: sample, count: origin, pinned,
           clippedSubmission, previewAt };
@@ -835,7 +841,12 @@ export class FramePresenter {
           // for a valid decoder tick. Keep the indexed successor only when
           // the same source advanced exactly once. The normal clock wait
           // and counter recheck below still apply to this early picture.
-          const adjacent = counted && at === next && time.mediaTimeMs - clock >= 250 &&
+          // A due post-seek callback can name the end of a much
+          // shorter batch. Require two further indexed boundaries
+          // beyond the counted picture, allowing for PTS truncation.
+          const end = counted && displayDue ? advanceVideoTime(video, next, 2) : undefined;
+          const outlier = time.mediaTimeMs - clock >= 250 || (end !== undefined && time.mediaTimeMs + 0.001 >= end);
+          const adjacent = counted && at === next && outlier &&
             video.playbackRate === 1 && !video.paused && last.url === video.currentSrc &&
             last.time.rate === 1 && advanceVideoTime(video, last.time.mediaTimeMs, 1) === at;
           if (!adjacent) return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };

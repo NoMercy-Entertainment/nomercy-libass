@@ -234,7 +234,7 @@ it('avoids reading protected, foreign, paused, mobile and low-resource video', (
   expect(request).not.toHaveBeenCalled();
 });
 
-it('paints the recovered picture and its own ASS time once despite a late native callback', async () => {
+async function preview() {
   const { video, frames } = setup();
   let stamp = 200000;
   vi.stubGlobal('VideoFrame', class {
@@ -253,12 +253,33 @@ it('paints the recovered picture and its own ASS time once despite a late native
   Object.assign(video, { seeking: false });
   video.dispatchEvent(new Event('seeked'));
   await vi.advanceTimersByTimeAsync(1);
+  return { video, frames, shown, presenter, render, timestamp: (us: number) => { stamp = us; } };
+}
+
+it.each(['play', 'seek', 'pause'])('holds an early timestamped successor for a short preview (%s)', async action => {
+  const { video, shown, presenter, timestamp } = await preview();
+  video.currentTime = 0.114;
+  timestamp(119999);
+  const next = presenter.present({ mediaTimeMs: 120, discontinuity: 1, rate: 1, recoveredCount: 6 }, video);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(shown).toEqual([200000, 80000]);
+  if (action === 'seek') presenter.seek();
+  if (action === 'pause') Object.assign(video, { paused: true });
+  await vi.advanceTimersByTimeAsync(8);
+  await next;
+  expect(shown).toEqual(action === 'play' ? [200000, 80000, 119999] : [200000, 80000]);
+  presenter.reset();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('paints the recovered picture and its own ASS time once despite a late native callback', async () => {
+  const { video, frames, shown, presenter, render, timestamp } = await preview();
   video.currentTime = 0.12;
   await vi.advanceTimersByTimeAsync(30);
   const callback = { mediaTimeMs: 80, discontinuity: 1, rate: 1, recoveredCount: 6 };
   await presenter.present(callback, video);
   expect(shown).toEqual([200000, 80000, 120000]);
-  stamp = 160000;
+  timestamp(160000);
   video.currentTime = 0.16;
   await presenter.present({ ...callback, mediaTimeMs: 160 }, video);
   expect(shown).toEqual([200000, 80000, 120000, 160000]);
