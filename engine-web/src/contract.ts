@@ -5,7 +5,8 @@ export interface TrackRenderer {
   setFontScale(scale: number): void;
   setPlan(ranges: readonly PlannedRange[]): void;
   setTargetFps(fps?: number): void;
-  render(time: PresentationTime): Promise<RenderedFrame>;
+  // Request the complete mask when the previous render was never displayed.
+  render(time: PresentationTime, force?: boolean): Promise<RenderedFrame>;
   fontsFor(track: TrackInput): Promise<AssetRef[]>;
   stats(): RendererStats;
   state(): RendererState;

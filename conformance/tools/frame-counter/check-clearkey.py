@@ -28,31 +28,9 @@ PAGE = """<!doctype html><style>body{margin:0}video{width:320px;height:180px}</s
 SETUP = """async ({kid, k, text}) => {
   const {createLibassEngine, FramePresenter, MaskCompositor} = await import('/index.js');
   const video = document.querySelector('video');
-  const contentType = 'video/mp4; codecs="avc1.64001f"';
-  const access = await navigator.requestMediaKeySystemAccess('org.w3.clearkey', [{
-    initDataTypes: ['keyids'], videoCapabilities: [{contentType}]
-  }]);
-  const keys = await access.createMediaKeys();
-  await video.setMediaKeys(keys);
-  const session = keys.createSession();
-  const encode = obj => new TextEncoder().encode(JSON.stringify(obj));
+  const {mediaFixture} = await import('/media-source-fixture.mjs');
+  const fixture = await mediaFixture(video, FramePresenter, '/test.mp4', {kid, k});
   const once = (target, type) => new Promise(resolve => target.addEventListener(type, resolve, {once:true}));
-  const request = once(session, 'message');
-  await session.generateRequest('keyids', encode({kids: [kid]}));
-  await request;
-  await session.update(encode({keys: [{kty:'oct', kid, k}], type:'temporary'}));
-  const src = new MediaSource();
-  const opened = once(src, 'sourceopen');
-  const url = URL.createObjectURL(src);
-  video.src = url;
-  await opened;
-  const buffer = src.addSourceBuffer(contentType);
-  const appended = once(buffer, 'updateend');
-  const encrypted = once(video, 'encrypted');
-  buffer.appendBuffer(await (await fetch('/test.mp4')).arrayBuffer());
-  await appended;
-  src.endOfStream();
-  await encrypted;
   const engine = await createLibassEngine();
   const overlay = new MaskCompositor(document.body);
   const size = {width:320,height:180};
@@ -94,12 +72,11 @@ SETUP = """async ({kid, k, text}) => {
     await presenter.present({mediaTimeMs:video.currentTime*1000,rate:0,discontinuity:++discontinuity}, video);
   };
   window.finishTest = async () => {
-    const usable = Array.from(session.keyStatuses.values()).includes('usable');
+    const usable = Array.from(fixture.session.keyStatuses.values()).includes('usable');
     presenter.reset();
     overlay.dispose();
     await engine.close();
-    await session.close();
-    URL.revokeObjectURL(url);
+    await fixture.close();
     return {usable, callbacks, reads, packets};
   };
 }"""
@@ -114,10 +91,25 @@ def generate(packager, root):
                     "-profile:v", "high", "-level:v", "3.1", "-g", "24", video], check=True)
     if Path(packager).is_file():
         packager = str(Path(packager).resolve())
-    subprocess.run([packager, f"in={video},stream=video,output={out}", "--enable_raw_key_encryption",
+    subprocess.run([packager, f"in={video},stream=video,output={out}", "--enable_raw_key_encryption", "--clear_lead", "0",
                     "--keys", f"label=:key_id={KID}:key={KEY}", "--protection_scheme", "cenc",
                     "--protection_systems", "CommonSystem"], check=True)
     return out
+
+
+def encrypted_samples(fixture):
+    # A usable EME session and an encrypted sample entry are possible even
+    # when the entire four-second pattern falls inside a clear lead.
+    probe = subprocess.check_output([
+        "ffprobe", "-v", "quiet", "-select_streams", "v:0", "-show_packets",
+        "-show_entries", "packet=pts:packet_side_data=side_data_type", "-of", "json", fixture,
+    ])
+    packets = json.loads(probe)["packets"]
+    encrypted = sum(any(info.get("side_data_type") == "Encryption info"
+                        for info in packet.get("side_data_list", [])) for packet in packets)
+    if len(packets) != 96 or encrypted != len(packets):
+        raise ValueError(f"Expected 96 encrypted video packets, found {encrypted}/{len(packets)}")
+    return encrypted
 
 
 def encoded(value):
@@ -134,6 +126,8 @@ def run(browser, fixture):
         path = urlparse(route.request.url).path
         if path == "/":
             route.fulfill(content_type="text/html", body=PAGE)
+        elif path == "/media-source-fixture.mjs":
+            route.fulfill(content_type="application/javascript", path=Path(__file__).with_name(path[1:]))
         elif path == "/test.mp4":
             route.fulfill(content_type="video/mp4", path=fixture)
         else:
@@ -177,12 +171,13 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
         fixture = generate(args.packager, Path(folder))
+        encrypted = encrypted_samples(fixture)
         if args.browser == "chrome":
             browser = pw.chromium.launch(channel="chrome", executable_path=args.executable)
         else:
             browser = pw.firefox.launch(executable_path=args.executable)
         try:
-            result = dict(engine=args.browser, **run(browser, fixture))
+            result = dict(engine=args.browser, encryptedSamples=encrypted, **run(browser, fixture))
         finally:
             browser.close()
         print(result)

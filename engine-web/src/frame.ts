@@ -1,4 +1,8 @@
-import type { Surface } from './contract.js';
+import type { PresentationTime, Surface } from './contract.js';
+
+// Keep the MP4 lookahead local to a single request. Custom renderers and
+// the public presentation clock still receive only the current sample.
+export const nextSample = new WeakMap<PresentationTime, number>();
 
 export function frameSize({ videoRect, density, screen }: Surface) {
   const width = videoRect.width * density;

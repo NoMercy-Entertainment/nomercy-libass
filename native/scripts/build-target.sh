@@ -152,7 +152,16 @@ case "$TARGET" in
     *) providers="" ;;
 esac
 
-meson_build libass -Ddefault_library="$libass_linkage" -Dfontconfig=disabled -Dasm="$asm" -Drequire-system-font-provider=false $providers
+# On Android arm64 clang can fuse a multiply and add across the rounding
+# boundary used for glyph placement. This changes karaoke, rotation and
+# transform pixels in the cross-platform mask suite. Keep NEON enabled and
+# round the C calculations like the desktop reference. Leave dependencies
+# and other targets' existing compiler flags alone.
+precision=""
+if [ "$TARGET" = android-arm64-v8a ]; then
+    precision="-Dc_args=-ffp-contract=off"
+fi
+meson_build libass -Ddefault_library="$libass_linkage" -Dfontconfig=disabled -Dasm="$asm" -Drequire-system-font-provider=false $providers $precision
 
 python3 "$ROOT/scripts/check-build.py" "$TARGET"
 echo "== built $TARGET -> $PREFIX"

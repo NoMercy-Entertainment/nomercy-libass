@@ -40,7 +40,40 @@ the frame timestamp in microseconds divided by 1000 for the ASS clock. Some brow
 an 8-bit RGB frame with no colour metadata and whole-second timestamps. The presenter then
 uses the callback's media time and waits for the playback clock if the callback is early.
 
-On that RGB path a seek can replace the sample timestamp with the requested position.
+For timestamped SDR frames a playing seek at normal speed can use WebCodecs to
+recover a picture skipped by the native video surface. This requires a same-origin,
+clear progressive AVC MP4, a single video track, byte ranges, at most 1080p and a
+browser reporting at least 8 GB of memory and four logical processors. Mobile and
+data-saving clients opt out when the browser reports those flags. The presenter
+reads at most 512 KiB of sample data per seek, decodes at most 64 packets and keeps
+up to eight decoded pictures for at most 350 ms, including the sample that
+contains the requested time if it still has time to display. Repeated seeks on the same loaded
+track can reuse up to eight compressed ranges sharing a 512 KiB budget.
+No-store, no-cache and zero max-age responses are excluded.
+The presenter checks the last painted timestamp
+against the movie index and prefers the native packet. If the surface is late,
+or jumps one sample ahead while both pictures are buffered, the presenter can
+supply the immediate successor, allowing 4 ms for upload. The
+replacement supplies both the pixels and the ASS timestamp. Pause, new seeks,
+rate changes and source teardown discard unused pictures. The native drop counter
+remains independent of the pictures delivered to the canvas.
+At seek completion the native surface may already expose the immediate
+successor. To restore the requested picture, require both indexed packets
+and more than 4 ms before the next sample. A running decoder can finish
+the pair while the native packet remains pinned. Allow up to 6 ms for this
+within the remaining upload budget. Check the source, seek and playback
+state before consuming it. If the seek event itself is delayed by more than
+1 ms, only extend the preview for a packet proven to belong to the same
+indexed sample at both the target and the current position.
+
+After a live seek, an early timestamped successor can arrive during the same
+refresh as the preview. If the MP4 index confirms the successor within one
+microsecond, reserve about half a 60 Hz refresh for the preview. When
+the following picture is still early, wait for its media boundary within
+one refresh of the preview. Both limits include time spent rendering the
+successor. Cancel the swap on a new seek or pause.
+
+On the untagged RGB path a seek can replace the sample timestamp with the requested position.
 For a readable progressive MP4 served over HTTP(S), the presenter resolves that position to
 the preceding or coincident sample using the decoding times, composition offsets and edit
 list in the movie header. It reuses the table until the media element changes source.
@@ -53,7 +86,11 @@ This includes dropped frames. A seek establishes a new counter origin. At normal
 a decoder task can update the count just after the pixels change. The presenter rechecks
 the counter and uses the media clock and callback time to correct a conflicting estimate
 at a known sample boundary. On a live seek, an RGB callback beyond the next indexed
-sample can arrive before an earlier one. The presenter skips that prediction. If the
+sample can arrive before an earlier one. The presenter ignores the reported
+future time. At normal speed, one decoder tick can still confirm the immediate
+successor within a refresh of the playback clock. This applies when the callback
+is at least 250 ms ahead or when a due callback spans at least two more indexed
+boundaries. The presenter checks the count again before painting. If the
 counter advances while waiting and the media clock passes the callback time or a new
 callback arrives, the next callback establishes the origin. For a late RGB capture
 at normal speed the presenter caps an estimate ahead of the clock at the next indexed

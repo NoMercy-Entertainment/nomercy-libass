@@ -4,9 +4,10 @@ import type {
 } from './contract.js';
 import { memoryStorage } from './fonts/memory.js';
 import { Assets } from './fonts/assets.js';
-import { frameSize, nextBoundary, timeline } from './frame.js';
+import { frameSize, nextBoundary, nextSample, timeline } from './frame.js';
 import { ENGINE_DEFAULTS, RendererError } from './options.js';
 import { Bridge } from './worker/bridge.js';
+import { canvasFrames, type CanvasMode } from './canvas-painter.js';
 
 let rendererSequence = 0;
 
@@ -39,6 +40,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
   let state: RendererState = 'idle';
   let token = 0;
   let generation = 0;
+  let canvasMode: CanvasMode = {};
   let frames = 0;
   let fonts = 0;
   let scale = 1;
@@ -59,6 +61,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
   }
 
   function invalidate() {
+    canvasMode = {};
     generation++;
     dirty = true;
     previous = undefined;
@@ -201,7 +204,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     }
   }
 
-  async function render(time: PresentationTime): Promise<RenderedFrame> {
+  async function render(time: PresentationTime, repaint: boolean): Promise<RenderedFrame> {
     const at = time.mediaTimeMs;
     const nextChangeAtMs = nextBoundary(boundaries, at);
     const base = { token, generation, nextChangeAtMs };
@@ -210,7 +213,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     const size = surface && frameSize(surface);
     if (!size || !surface || Math.min(size.width, size.height) < limits.minSurfacePx)
       return { ...base, kind: 'held', reason: 'surface-too-small' };
-    const force = dirty || previous?.discontinuity !== time.discontinuity;
+    const force = repaint || dirty || previous?.discontinuity !== time.discontinuity;
     if (!force && previous && fps && time.rate > 0 && at >= previous.mediaTimeMs &&
       at - previous.mediaTimeMs < 1000 * time.rate / fps &&
       nextBoundary(boundaries, previous.mediaTimeMs) === nextChangeAtMs)
@@ -222,23 +225,43 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
         sourceHeight: source.height, aspect: source.pixelAspect, scale, limit: limits.maxFrameMaskBytes, force });
     } catch (error) {
       if (token !== base.token || generation !== base.generation) return { ...base, kind: 'unchanged' };
+      // A rejected mask (for example over budget) may already be the
+      // worker's comparison frame, even though it never reached the player.
+      dirty = true;
       throw error;
     }
     if (token !== base.token || generation !== base.generation) return { ...base, kind: 'unchanged' };
     previous = time;
     dirty = false;
     frames++;
+    const next = nextSample.get(time);
+    if (!fps && time.rate === 1 && next !== undefined && next > at && next - at < 250) {
+      // Keep preparation under the worker watchdog. Only a real render
+      // may consume masks, update stats or signal a change to the player.
+      const { truncate, recycle } = canvasMode;
+      const canvas = truncate === undefined ? {} : {
+        canvas: { ...size, truncate, limit: limits.maxFrameMaskBytes, ...(recycle && { recycle }) },
+      };
+      delete canvasMode.recycle;
+      void bridge.send({ kind: 'prepare', time: next, ...canvas }).catch(() => {
+        if (token === base.token && generation === base.generation) dirty = true;
+      });
+    }
     if (!reply.images) return { ...base, kind: 'unchanged' };
     if (!reply.images.length) return { ...base, kind: 'empty' };
+    delete canvasMode.truncate;
+    if (next !== undefined || reply.canvas) {
+      canvasFrames.set(reply.images, { mode: canvasMode, ...(reply.canvas && { pixels: reply.canvas }) });
+    }
     return { ...base, kind: 'frame', images: reply.images, waitingLines: 0 };
   }
 
   const renderer: TrackRenderer = {
     loadTrack,
-    render(time) {
+    render(time, repaint = false) {
       const requested = { token, generation, nextChangeAtMs: null, kind: 'unchanged' as const };
       const next = () => token === requested.token && generation === requested.generation
-        ? render(time) : Promise.resolve(requested);
+        ? render(time, repaint) : Promise.resolve(requested);
       const result = active ? active.then(next, next) : next();
       active = result;
       const done = () => { if (active === result) active = undefined; };

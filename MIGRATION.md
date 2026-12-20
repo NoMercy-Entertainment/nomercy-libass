@@ -1,6 +1,6 @@
 # Migration status
 
-Integration on `fix/issue-11-web-timing` as of 15 December 2026. This is a development candidate.
+Integration on `feat/unified-libass` as of 16 December 2026. This is a development candidate.
 No remote release, package publication, repository archival or production deployment has taken place.
 
 ## What moved
@@ -362,6 +362,29 @@ and checks that its masks change after Gelasio arrives. It counts requests and r
 browser errors. The timings start at engine creation and exclude app startup and subtitle
 selection. They cannot establish where time was spent before a live app selected its track.
 
+### Fragmented MP4 and MediaSource
+
+After a seek Firefox can announce the seek target instead of the start of the displayed
+sample. An HLS integration can supply the original presentation timestamps to the presenter.
+Create one clock per attached video. Feed complete initialization and media segments in
+append order, after any timestamp adjustment by the transmuxer.
+
+~~~ts
+const clock = FramePresenter.mediaSource(video);
+// Each time the application appends a segment in segments mode
+clock.append(bytes, buffer.timestampOffset);
+buffer.appendBuffer(bytes);
+// When the corresponding range is evicted
+clock.remove(startSeconds, endSeconds);
+// On detach or replacement
+clock.dispose();
+~~~
+
+The clock reads MP4 timing boxes only. It retains up to 65,536 timestamps in 256 ranges.
+The presenter looks up the sample on pause, resume and discontinuities. Unsupported tracks
+and missing ranges keep the supplied clock. The HLS player wires these events automatically.
+Native HLS and opaque MediaSource URLs alone do not provide the segment bytes.
+
 ### Protected playback checks
 
 The Clear Key test needs the selected browser, Python Playwright, Pillow, FFmpeg and Shaka Packager.
@@ -374,7 +397,7 @@ python3 "$tool/check-clearkey.py" --browser firefox --packager packager --output
 
 ## Reproduce the local integration
 
-For the timing and device retest, check out `fix/issue-11-web-timing` in the engine, both
+For the timing and device retest, check out `feat/unified-libass` in the engine, both
 players and both apps. The exact revisions are in [issue 11](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11). Source revisions before the migration were
 `78ad5d3` (libass), `8b9c8c5` (web player), `f76c0d4` (KMP player), `59c7862` (web app)
 and `1e027e9` (KMP app, based on `feat/sdui-kit`). The web app had no corresponding SDUI branch.

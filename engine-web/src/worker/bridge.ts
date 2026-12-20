@@ -39,7 +39,9 @@ export class Bridge {
       const timer = setTimeout(() => this.crashed(worker), this.timeoutMs);
       this.pending.set(id, { timer, resolve, reject });
       try {
-        worker.postMessage({ id, command });
+        const recycle = command.kind === 'prepare' && command.canvas?.recycle;
+        if (recycle) worker.postMessage({ id, command }, [recycle]);
+        else worker.postMessage({ id, command });
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);

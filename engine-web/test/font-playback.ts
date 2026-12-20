@@ -1,4 +1,5 @@
 import { checkFallbackSize } from './fallback-size.ts';
+import { checkOverlayTransitions } from './overlay-transitions.ts';
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { createServer } from 'node:http';
@@ -96,6 +97,7 @@ try {
 	try {
 		await measure(page);
 		await checkFallbackSize(page);
+		await checkOverlayTransitions(page);
 	} finally {
 		clearTimeout(timer);
 	}

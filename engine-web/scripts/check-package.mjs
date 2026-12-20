@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync, statSync } from 'node:fs';
 
 const required = ['renderer.js', 'default.ttf', 'nomercy-libass-worker.js',
@@ -7,6 +8,18 @@ for (const name of required) {
 }
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
 const payload = JSON.parse(readFileSync('dist/worker/payload.json', 'utf8'));
+for (const name of required) {
+  if (name === 'renderer.js') continue; // Built from TypeScript after staging.
+  const hash = createHash('sha256').update(readFileSync('dist/worker/' + name)).digest('hex');
+  if (payload.sha256?.[name] !== hash)
+    throw Error('Restage the native worker before packing. Missing or mismatched digest for ' + name);
+}
+if (payload.version === version) {
+  const glue = readFileSync('dist/worker/nomercy-libass-worker.js', 'utf8');
+  for (const method of ['_ass_set_font_scale', '_ass_set_pixel_aspect']) {
+    if (!glue.includes(method)) throw Error('Missing native Wasm export ' + method);
+  }
+}
 if (payload.version !== version) {
   if (process.env.npm_lifecycle_event === 'prepublishOnly' || process.env.CI) {
     throw Error('Stage the matching native build before publishing');

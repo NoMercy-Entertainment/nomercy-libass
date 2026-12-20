@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FramePresenter } from '../src/presenter.js';
 import { memoryStorage } from '../src/fonts/memory.js';
+import { nextSample } from '../src/frame.js';
 import { createLibassEngine } from '../src/engine.js';
 import type { Command } from '../src/worker/protocol.js';
 
@@ -105,6 +106,65 @@ it('terminates a hung render and ignores any later response from that worker', a
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it('prepares only the next indexed playing sample and counts only requested renders', async () => {
+  const engine = await ready();
+  const post = vi.spyOn(workers[0]!, 'postMessage');
+  const sample = { ...time };
+  nextSample.set(sample, 241.708);
+  await engine.render(sample);
+  expect(post.mock.calls.map(([m]) => m.command.kind)).toEqual(['render', 'prepare']);
+  expect(post.mock.calls[1]![0].command).toEqual({ kind: 'prepare', time: 241.708 });
+  expect(engine.stats().frames).toBe(1);
+  const paused = { ...time, rate: 0 };
+  nextSample.set(paused, 241.708);
+  await engine.render(paused);
+  for (const nextSampleMs of [195, 200, 450, NaN, Infinity]) {
+    const invalid = { ...time };
+    nextSample.set(invalid, nextSampleMs);
+    await engine.render(invalid);
+  }
+  engine.setTargetFps(12);
+  await engine.render(sample);
+  expect(post.mock.calls.filter(([m]) => m.command.kind === 'prepare')).toHaveLength(1);
+  await engine.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('does not trust an unchanged result after a rejected mask', async () => {
+  const engine = await ready();
+  await engine.render(time);
+  const worker = workers[0]!;
+  const post = vi.spyOn(worker, 'postMessage').mockImplementationOnce(({ id }) =>
+    worker.onmessage?.({ data: { id, error: 'Frame over budget' } }));
+  await expect(engine.render(time)).rejects.toThrow('Frame over budget');
+  await engine.render(time);
+  expect(post.mock.calls[0]![0].command).toMatchObject({ kind: 'render', force: false });
+  expect(post.mock.calls[1]![0].command).toMatchObject({ kind: 'render', force: true });
+  await engine.close();
+});
+
+it('watches a hung preparation without holding the current picture', async () => {
+  const engine = await ready();
+  const worker = workers[0]!;
+  const post = worker.postMessage.bind(worker);
+  worker.postMessage = message => {
+    if (message.command.kind !== 'prepare') post(message);
+  };
+  const sample = { ...time };
+  nextSample.set(sample, 241.708);
+  expect((await engine.render(sample)).kind).toBe('unchanged');
+  expect(engine.stats().frames).toBe(1);
+  await vi.advanceTimersByTimeAsync(21);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(engine.state()).toBe('ready');
+  expect(workers).toHaveLength(2);
+  const retry = vi.spyOn(workers[1]!, 'postMessage');
+  await engine.render({ ...time, mediaTimeMs: 241.708 });
+  expect(retry.mock.calls[0]![0].command).toMatchObject({ kind: 'render', force: true });
+  await engine.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('cannot resurrect a renderer after teardown during recovery', async () => {
   const engine = await ready();
   hang = true;
@@ -200,6 +260,81 @@ it('commits staged frames synchronously and drops the lead on pauses and seeks',
   await engine.close();
 });
 
+// Like libass, the worker compares with its last render, even when that
+// render was a prediction which never reached the compositor.
+async function stagedCut(initial: boolean) {
+  const { engine, paint, presenter } = await presentation();
+  const worker = workers[0]!;
+  let previous: boolean | undefined;
+  const calls: { at: number; force: boolean }[] = [];
+  vi.spyOn(worker, 'postMessage').mockImplementation(({ id, command }) => {
+    if (command.kind !== 'render') {
+      worker.onmessage?.({ data: { id } });
+      return;
+    }
+    const visible = Math.round(command.time) < 280 ? initial : !initial;
+    const changed = command.force || previous !== visible;
+    previous = visible;
+    calls.push({ at: command.time, force: command.force });
+    const images = visible ? [{ pixels: new Uint8Array([255]), width: 1, height: 1, x: 0, y: 0, colour: 0 }] : [];
+    worker.onmessage?.({ data: changed ? { id, images } : { id } });
+  });
+  let shown = false;
+  paint.mockImplementation(frame => {
+    if (frame.kind === 'frame') shown = true;
+    if (frame.kind === 'empty') shown = false;
+  });
+  const draw = (mediaTimeMs: number, rate = 1) => presenter.present({ ...time, mediaTimeMs, rate });
+  await draw(200);
+  await draw(240);
+  expect(shown).toBe(initial);
+  expect(calls.at(-1)?.at).toBe(280);
+  return { engine, presenter, draw, calls, visible: () => shown };
+}
+
+it.each([[320, 1], [280, 0], [300, 2], [600, 1]] as const)(
+  'clears an expired overlay after discarding a prepared cut at %i ms and rate %i',
+  async (at, rate) => {
+    const { engine, draw, visible } = await stagedCut(true);
+    await draw(at, rate);
+    expect(visible()).toBe(false);
+    await engine.close();
+  },
+);
+
+it.each(['seek', 'reset'] as const)('repaints the worker result after a presenter %s', async operation => {
+  const { engine, presenter, draw, visible } = await stagedCut(true);
+  presenter[operation]();
+  await draw(280);
+  expect(visible()).toBe(false);
+  await engine.close();
+});
+
+it('restores a prepared subtitle when a pause interrupts the first visible frame', async () => {
+  const { engine, draw, visible } = await stagedCut(false);
+  await draw(280, 0);
+  expect(visible()).toBe(true);
+  await engine.close();
+});
+
+it('does not show a predicted cue across a nearby variable-frame-rate boundary', async () => {
+  const { engine, draw, visible } = await stagedCut(false);
+  await draw(277);
+  expect(visible()).toBe(false);
+  await draw(280);
+  expect(visible()).toBe(true);
+  await engine.close();
+});
+
+it('keeps the normal pipeline when the prediction resolves to the same libass millisecond', async () => {
+  const { engine, draw, visible, calls } = await stagedCut(false);
+  const pending = draw(280.001);
+  expect(visible()).toBe(true);
+  await pending;
+  expect(calls.map(c => c.force)).toEqual([true, false, false, false]);
+  await engine.close();
+});
+
 it('does not present a stale frame after the surface changes', async () => {
   const { engine, paint, presenter } = await presentation();
   await presenter.present(time);
@@ -253,6 +388,27 @@ it('uses the callback for untimed SDR NV12 pictures without using the batch deco
     expect(presenter.canSampleVideo(video)).toBe(false);
   }
   expect(render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([4963.29, 5005, 5046.71]);
+  presenter.reset();
+  await engine.close();
+});
+
+it('does not renew the seek timeout when an old WebKit notification arrives', async () => {
+  const { engine, paint, presenter } = await presentation();
+  const video = { ...source, currentTime: 11.47 };
+  decoded('bt709', 0, 'NV12');
+  await presenter.present({ ...time, mediaTimeMs: 11469.792 }, video);
+  expect(presenter.seek()).toBe(true);
+  video.currentTime = 45.025;
+  await vi.advanceTimersByTimeAsync(200);
+  const old = decoded('bt709', 0, 'NV12');
+  const display = { presentationTime: -31224, expectedDisplayTime: -31224, presentedFrames: 50 };
+  await presenter.present({ ...time, mediaTimeMs: 11469.792, discontinuity: 2, display }, video);
+  expect(old.close).toHaveBeenCalledOnce();
+  expect(paint).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(paint).toHaveBeenCalledTimes(2);
+  expect(paint.mock.calls[1]?.[0].kind).toBe('empty');
+  expect(paint.mock.calls[1]?.[1]).toBeUndefined();
   presenter.reset();
   await engine.close();
 });

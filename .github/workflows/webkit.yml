@@ -9,7 +9,8 @@ on:
       - 'engine-web/src/**'
       - 'engine-web/package*.json'
       - 'conformance/tools/frame-counter/**'
-      - 'native/bootstrap.json'
+      - '.github/actions/web-worker/**'
+      - 'native/**'
 
 permissions:
   contents: read
@@ -42,14 +43,7 @@ jobs:
           npm ci
           npm run build
           npx playwright install webkit
-      - name: Stage the checksum-pinned bootstrap worker
-        run: |
-          archive=libass-0.17.5-2-wasm.tar.gz
-          digest=$(node -p "require('./native/bootstrap.json')['$archive']")
-          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.17.5-2/$archive" -o "$RUNNER_TEMP/$archive"
-          echo "$digest  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/$archive" -C engine-web/dist/worker
-          cp native/fonts/default.ttf engine-web/dist/worker/
+      - uses: ./.github/actions/web-worker
       - name: Generate the clear H.264 counter and check every screenshot
         run: |
           sw_vers
@@ -58,7 +52,35 @@ jobs:
           tool=conformance/tools/frame-counter
           python3 "$tool/gen-ass.py" build/counter
           python3 "$tool/gen-clip.py" build/counter/fixture.mp4
-          python3 "$tool/check-web.py" build/webkit --browser webkit
+          python3 "$tool/check-web.py" build/webkit --browser webkit --controls
+      - name: Report frame delivery independently of screenshot alignment
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+          file = pathlib.Path("build/webkit/timing.json")
+          if file.is_file():
+              result = json.loads(file.read_text())
+              print("| Case | Timing | Browser drops | Missed callbacks | Clock outliers | Intervals over 60 ms |")
+              print("| --- | --- | ---: | ---: | ---: | ---: |")
+              for row in result["runs"] + result.get("controls", []):
+                  data = row["cadence"]
+                  print(f"| {row['case']} | {data['status']} | {data['browserDrops']} | "
+                        f"{data['missedCallbacks']} | {data['clockOutliers']} | {data['gapsOver60ms']} |")
+          PY
+      - name: Remove temporary screenshots after decoding
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for case in ("normal-1", "seeks"):
+              shots = Path.cwd() / "build/webkit" / case / "shots"
+              if shots.resolve() != shots:
+                  raise RuntimeError(f"Unexpected screenshot directory {shots}")
+              for shot in shots.glob("s[0-9][0-9][0-9][0-9][0-9].png"):
+                  if shot.is_file() and not shot.is_symlink():
+                      shot.unlink()
+          PY
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
