@@ -61,6 +61,8 @@ function straighten(data: ImageData, width: number, height: number, truncate: bo
   }
 }
 
+const tileWidth = 1024, tileHeight = 256;
+
 interface Tile {
   left: number;
   top: number;
@@ -72,7 +74,7 @@ interface Tile {
 // Limit the scratch image to 1 MiB. Build only occupied tiles, preserving
 // paint order within each one. Signs in opposite corners need no full-frame pass.
 function tiles(images: readonly SubtitleImage[], w: number, h: number) {
-  const width = 1024, height = 256;
+  const width = tileWidth, height = tileHeight;
   const columns = Math.ceil(w / width);
   const regions = new Map<number, Tile>();
   for (const image of images) {
@@ -98,14 +100,68 @@ function tiles(images: readonly SubtitleImage[], w: number, h: number) {
   return regions;
 }
 
+interface Patch {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  sx: number;
+  sy: number;
+}
+
+// A centred line can straddle the grid even when the visible masks fit
+// comfortably on one scratch canvas. Pack the cropped rectangles in rows.
+// If they do not fit, keep using the same scratch space one tile at a time.
+function pack(regions: Map<number, Tile>) {
+  const patches: Patch[] = [];
+  let sx = 0, sy = 0, width = 0, height = 0;
+  for (const { left: x, top: y, right, bottom } of regions.values()) {
+    const w = right - x, h = bottom - y;
+    if (sx + w > tileWidth) {
+      sx = 0;
+      sy = height;
+    }
+    if (sy + h > tileHeight) return;
+    patches.push({ x, y, width: w, height: h, sx, sy });
+    sx += w;
+    width = Math.max(width, sx);
+    height = Math.max(height, sy + h);
+  }
+  return { patches, width, height };
+}
+
+// Some Canvas backends round translucent colours differently when
+// drawImage crops a nonzero source origin. Clip the destination instead.
+function drawPatch(ctx: CanvasRenderingContext2D, tile: HTMLCanvasElement,
+  x: number, y: number, width: number, height: number, sx: number, sy: number) {
+  if (!sx && !sy) {
+    ctx.drawImage(tile, 0, 0, width, height, x, y, width, height);
+    return;
+  }
+  const clip = new Path2D();
+  clip.rect(x, y, width, height);
+  ctx.save();
+  try {
+    ctx.clip(clip);
+    ctx.drawImage(tile, x - sx, y - sy);
+  } finally {
+    ctx.restore();
+  }
+}
+
 export function canvasPainter(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext('2d');
   const tile = document.createElement('canvas');
+  tile.width = tile.height = 1;
   const mask = tile.getContext('2d');
   if (!ctx || !mask) throw Error('Canvas 2D unavailable');
   const truncate = roundsUp(mask);
   let data: ImageData | undefined;
-  let cached: { x: number; y: number; width: number; height: number } | undefined;
+  let cached: Patch[] | undefined;
+  function reserve(width: number, height: number) {
+    if (tile.width < width) tile.width = width;
+    if (tile.height < height) tile.height = height;
+  }
   return {
     draw(images: readonly SubtitleImage[], video?: VideoFrame, repeat = false) {
       const w = canvas.width, h = canvas.height;
@@ -114,30 +170,36 @@ export function canvasPainter(canvas: HTMLCanvasElement) {
       // A held or unchanged mask can stay on the scratch canvas. Never
       // retain or reuse the video underneath it.
       if (video && repeat && cached) {
-        const { x, y, width, height } = cached;
-        ctx.drawImage(tile, 0, 0, width, height, x, y, width, height);
+        for (const { sx, sy, width, height, x, y } of cached)
+          drawPatch(ctx, tile, x, y, width, height, sx, sy);
         return;
       }
       cached = undefined;
       const regions = tiles(images, w, h);
+      const layout = video ? pack(regions) : undefined;
+      // Resizing clears the entire canvas. Reserve all patches before
+      // uploading the first, independently of the blend buffer size.
+      if (layout) reserve(layout.width, layout.height);
+      let index = 0;
       for (const region of regions.values()) {
         const { left: x, top: y, right, bottom, layers } = region;
         const width = right - x, height = bottom - y;
         if (!data || data.width < width || data.height < height) {
-          tile.width = Math.max(data?.width ?? 0, width);
-          tile.height = Math.max(data?.height ?? 0, height);
-          data = mask.createImageData(tile.width, tile.height);
+          data = mask.createImageData(Math.max(data?.width ?? 0, width), Math.max(data?.height ?? 0, height));
         } else data.data.fill(0, 0, height * data.width * 4);
         for (const image of layers) blend(data, image, x, y, width, height);
         straighten(data, width, height, truncate);
         if (!video) {
           ctx.putImageData(data, x, y, 0, 0, width, height);
         } else {
-          mask.putImageData(data, 0, 0, 0, 0, width, height);
-          ctx.drawImage(tile, 0, 0, width, height, x, y, width, height);
-          if (regions.size === 1) cached = { x, y, width, height };
+          const patch = layout?.patches[index++];
+          const sx = patch?.sx ?? 0, sy = patch?.sy ?? 0;
+          if (!layout) reserve(width, height);
+          mask.putImageData(data, sx, sy, 0, 0, width, height);
+          drawPatch(ctx, tile, x, y, width, height, sx, sy);
         }
       }
+      cached = layout?.patches;
     },
     dispose() {
       data = undefined;

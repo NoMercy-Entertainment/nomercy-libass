@@ -40,7 +40,8 @@ export async function checkCanvasTiles(page: Page) {
       check(0, 0, '64,0,0,64');
       check(1029, 259, '64,0,0,64');
       const sign = rect(100, 100, 3, 2, 0xff000000);
-      const paint = (image: typeof frame | typeof unchanged, colour: string) => {
+      const held = { ...base, kind: 'held' as const, reason: 'engine-restarting' as const };
+      const paint = (image: typeof frame | typeof unchanged | typeof held, colour: string) => {
         pixel.fillStyle = colour;
         pixel.fillRect(0, 0, 1, 1);
         const packet = new VideoFrame(background, { timestamp: 0 });
@@ -55,6 +56,62 @@ export async function checkCanvasTiles(page: Page) {
       paint({ ...frame, images: [rect(0, 0, 1, 1, 0x00ff0000)] }, 'blue');
       check(100, 100, '0,0,255,255');
       check(0, 0, '0,255,0,255');
+      // A subtitle crossing both grid boundaries occupies four tiles.
+      // Count only writes to the mask, never reads from the output.
+      const split = { ...frame, images: [rect(1020, 252, 8, 8, 0xff000000), rect(1023, 255, 2, 2, 0x00ff0000)] };
+      const put = CanvasRenderingContext2D.prototype.putImageData;
+      let writes = 0;
+      CanvasRenderingContext2D.prototype.putImageData = new Proxy(put, {
+        apply(target, context, args) {
+          writes++;
+          return Reflect.apply(target, context, args);
+        },
+      });
+      try {
+        paint(split, 'blue');
+        const initial = writes;
+        if (!initial) throw Error('Missing initial mask');
+        for (const repeat of [unchanged, held]) {
+          paint(repeat, repeat === held ? 'blue' : 'black');
+          for (const x of [1020, 1027]) for (const y of [252, 259]) check(x, y, '255,0,0,255');
+          for (const x of [1023, 1024]) for (const y of [255, 256]) check(x, y, '0,255,0,255');
+          check(1019, 255, repeat === held ? '0,0,255,255' : '0,0,0,255');
+          if (writes !== initial) throw Error('Rebuilt a repeated multi-tile mask');
+        }
+        // Semi-transparent pixels must round the same on both sides
+        // of a seam, including a patch stored away from the origin.
+        paint({ ...frame, images: [rect(1020, 252, 8, 8, 0xaacdec33, 129)] }, '#003366');
+        for (const colour of ['#003366', '#64aa4c']) {
+          paint(unchanged, colour);
+          const expected = ctx.getImageData(1020, 252, 1, 1).data.join();
+          check(1024, 252, expected);
+          check(1020, 256, expected);
+          check(1024, 256, expected);
+        }
+        // At this width the second patch starts on a new scratch row.
+        paint({ ...frame, images: [rect(220, 252, 800, 4, 0xff000000),
+          rect(220, 256, 800, 4, 0x00ff0000)] }, 'black');
+        const packed = writes;
+        paint(unchanged, 'blue');
+        if (writes !== packed) throw Error('Rebuilt a repeated row of tiles');
+        check(1019, 255, '255,0,0,255');
+        check(1019, 256, '0,255,0,255');
+        check(1020, 256, '0,0,255,255');
+        // The large frame does not fit. No part of the previous cache
+        // may survive a replacement or be reused on the next picture.
+        paint(frame, 'black');
+        paint(unchanged, 'black');
+        check(1024, 256, '31,128,0,255');
+        check(0, 0, '64,0,0,255');
+        paint(split, 'blue');
+        overlay.setSurface(surface);
+        const resized = writes;
+        paint(unchanged, 'blue');
+        if (writes === resized) throw Error('Reused a mask after resize');
+        check(1020, 252, '255,0,0,255');
+      } finally {
+        CanvasRenderingContext2D.prototype.putImageData = put;
+      }
       overlay.paint(unchanged);
       check(100, 100, '0,0,0,0');
       overlay.clear();
