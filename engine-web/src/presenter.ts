@@ -3,6 +3,7 @@ import { advanceVideoTime, decodedTrackTime, nextVideoSample, subtitleOffsetMs, 
 
 import { mediaSourceClock, mediaSourceSample } from './media-source.js';
 import { SeekRecovery } from './seek-recovery.js';
+import { nextSample } from './frame.js';
 import { OverlayCounter } from './overlay-counter.js';
 
 // A seek can leave less than one 60 Hz refresh on the current
@@ -526,7 +527,13 @@ export class FramePresenter {
         return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: last.frame.nextChangeAtMs };
       const sample = { rate: time.rate, discontinuity: time.discontinuity, mediaTimeMs: at };
       const offset = this.callbackClock ? subtitleOffsetMs(source) : 0;
+      // A clear RGB packet has an indexed successor. Let libass work on
+      // its masks while this picture is being painted, without advancing
+      // the presentation clock or retaining another video frame.
+      const next = this.callbackClock && !jumped && time.rate === 1 && !source.paused && !source.mediaKeys
+        ? advanceVideoTime(source, at, 1) : undefined;
       const renderTime = offset ? { ...sample, mediaTimeMs: at + offset } : sample;
+      if (next !== undefined) nextSample.set(renderTime, next + offset);
       // A clipped sample may arrive on both seek and resume.
       const repeat = resumed && !jumped && last.time.mediaTimeMs === at &&
         last.frame.kind !== 'held' && this.current(last.frame);

@@ -3,6 +3,7 @@ import type { SubtitleImage } from '../contract.js';
 export type Font = { name: string; bytes: Uint8Array };
 export type Command =
   | { kind: 'load'; text: string; fonts: Font[]; glyphs: number; megabytes: number }
+  | { kind: 'prepare'; time: number }
   | { kind: 'render'; time: number; width: number; height: number; sourceWidth: number;
       sourceHeight: number; aspect: number; scale: number; limit: number; force: boolean }
   | { kind: 'font'; font: Font }

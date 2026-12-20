@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FramePresenter } from '../src/presenter.js';
 import { memoryStorage } from '../src/fonts/memory.js';
+import { nextSample } from '../src/frame.js';
 import { createLibassEngine } from '../src/engine.js';
 import type { Command } from '../src/worker/protocol.js';
 
@@ -101,6 +102,65 @@ it('terminates a hung render and ignores any later response from that worker', a
   expect(workers[0]!.terminate).toHaveBeenCalledOnce();
   expect(engine.state()).toBe('ready');
   expect(workers).toHaveLength(2);
+  await engine.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('prepares only the next indexed playing sample and counts only requested renders', async () => {
+  const engine = await ready();
+  const post = vi.spyOn(workers[0]!, 'postMessage');
+  const sample = { ...time };
+  nextSample.set(sample, 241.708);
+  await engine.render(sample);
+  expect(post.mock.calls.map(([m]) => m.command.kind)).toEqual(['render', 'prepare']);
+  expect(post.mock.calls[1]![0].command).toEqual({ kind: 'prepare', time: 241.708 });
+  expect(engine.stats().frames).toBe(1);
+  const paused = { ...time, rate: 0 };
+  nextSample.set(paused, 241.708);
+  await engine.render(paused);
+  for (const nextSampleMs of [195, 200, 450, NaN, Infinity]) {
+    const invalid = { ...time };
+    nextSample.set(invalid, nextSampleMs);
+    await engine.render(invalid);
+  }
+  engine.setTargetFps(12);
+  await engine.render(sample);
+  expect(post.mock.calls.filter(([m]) => m.command.kind === 'prepare')).toHaveLength(1);
+  await engine.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('does not trust an unchanged result after a rejected mask', async () => {
+  const engine = await ready();
+  await engine.render(time);
+  const worker = workers[0]!;
+  const post = vi.spyOn(worker, 'postMessage').mockImplementationOnce(({ id }) =>
+    worker.onmessage?.({ data: { id, error: 'Frame over budget' } }));
+  await expect(engine.render(time)).rejects.toThrow('Frame over budget');
+  await engine.render(time);
+  expect(post.mock.calls[0]![0].command).toMatchObject({ kind: 'render', force: false });
+  expect(post.mock.calls[1]![0].command).toMatchObject({ kind: 'render', force: true });
+  await engine.close();
+});
+
+it('watches a hung preparation without holding the current picture', async () => {
+  const engine = await ready();
+  const worker = workers[0]!;
+  const post = worker.postMessage.bind(worker);
+  worker.postMessage = message => {
+    if (message.command.kind !== 'prepare') post(message);
+  };
+  const sample = { ...time };
+  nextSample.set(sample, 241.708);
+  expect((await engine.render(sample)).kind).toBe('unchanged');
+  expect(engine.stats().frames).toBe(1);
+  await vi.advanceTimersByTimeAsync(21);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(engine.state()).toBe('ready');
+  expect(workers).toHaveLength(2);
+  const retry = vi.spyOn(workers[1]!, 'postMessage');
+  await engine.render({ ...time, mediaTimeMs: 241.708 });
+  expect(retry.mock.calls[0]![0].command).toMatchObject({ kind: 'render', force: true });
   await engine.close();
   expect(vi.getTimerCount()).toBe(0);
 });

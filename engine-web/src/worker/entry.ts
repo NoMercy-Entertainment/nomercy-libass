@@ -26,6 +26,7 @@ self.onmessage = async (event: MessageEvent<{ id: number; command: Command }>) =
     if (command.kind === 'load') engine.load(command);
     if (command.kind === 'font') engine.addFont(command.font);
     if (command.kind === 'clear') engine.clear();
+    if (command.kind === 'prepare') engine.prepare(command.time);
     const images = command.kind === 'render' ? engine.render(command) : undefined;
     postMessage(images ? { id, images } : { id }, images?.map(image => image.pixels.buffer) ?? []);
   } catch (error) {

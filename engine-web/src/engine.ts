@@ -4,7 +4,7 @@ import type {
 } from './contract.js';
 import { memoryStorage } from './fonts/memory.js';
 import { Assets } from './fonts/assets.js';
-import { frameSize, nextBoundary, timeline } from './frame.js';
+import { frameSize, nextBoundary, nextSample, timeline } from './frame.js';
 import { ENGINE_DEFAULTS, RendererError } from './options.js';
 import { Bridge } from './worker/bridge.js';
 
@@ -222,12 +222,23 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
         sourceHeight: source.height, aspect: source.pixelAspect, scale, limit: limits.maxFrameMaskBytes, force });
     } catch (error) {
       if (token !== base.token || generation !== base.generation) return { ...base, kind: 'unchanged' };
+      // A rejected mask (for example over budget) may already be the
+      // worker's comparison frame, even though it never reached the player.
+      dirty = true;
       throw error;
     }
     if (token !== base.token || generation !== base.generation) return { ...base, kind: 'unchanged' };
     previous = time;
     dirty = false;
     frames++;
+    const next = nextSample.get(time);
+    if (!fps && time.rate === 1 && next !== undefined && next > at && next - at < 250) {
+      // Keep preparation under the worker watchdog. Only a real render
+      // may consume masks, update stats or signal a change to the player.
+      void bridge.send({ kind: 'prepare', time: next }).catch(() => {
+        if (token === base.token && generation === base.generation) dirty = true;
+      });
+    }
     if (!reply.images) return { ...base, kind: 'unchanged' };
     if (!reply.images.length) return { ...base, kind: 'empty' };
     return { ...base, kind: 'frame', images: reply.images, waitingLines: 0 };

@@ -1,6 +1,7 @@
 import { words, box, initFragment, fragment } from './mp4-fixture.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TrackRenderer } from '../src/contract.js';
+import { nextSample } from '../src/frame.js';
 import { mediaSourceSample } from '../src/media-source.js';
 import { FramePresenter } from '../src/presenter.js';
 import { advanceVideoTime, decodedTrackTime, presentationTimes, sampleStart, videoSampleTime } from '../src/mp4-timeline.js';
@@ -212,6 +213,9 @@ it.each([[0.2, 0.051], [0.283, 0.134]])('aligns a leading edit on a %s second br
   await presenter.present({ ...start, mediaTimeMs: video.currentTime * 1000 - 11, rate: 1 }, video);
   expect(renderer.render).toHaveBeenNthCalledWith(1, { ...start, mediaTimeMs: 123 });
   expect(renderer.render).toHaveBeenNthCalledWith(2, { ...start, rate: 1, mediaTimeMs: 163 });
+  // The next sample is 60 ms away, not another 40 ms. Both browser
+  // timelines must agree after accounting for the leading edit.
+  expect(renderer.render.mock.calls.map(([t]) => nextSample.get(t))).toEqual([undefined, 223]);
   presenter.reset();
 });
 
