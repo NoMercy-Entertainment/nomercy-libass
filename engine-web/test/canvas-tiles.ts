@@ -39,6 +39,36 @@ export async function checkCanvasTiles(page: Page) {
       }
       check(0, 0, '64,0,0,64');
       check(1029, 259, '64,0,0,64');
+      // Compare all 65,536 coverage/opacity combinations against the
+      // scalar reference with a fully opaque destination. This avoids
+      // browser rounding when reading translucent pixels back.
+      const ramp = Uint8Array.from({ length: 256 }, (_, x) => x);
+      const rows = Array.from({ length: 256 }, (_, y) => ({
+        ...rect(0, y, 256, 1, 0xe853a400 + (255 - y)), pixels: ramp,
+      }));
+      overlay.paint({ ...frame, images: [rect(0, 0, 256, 256, 0x176f3900), ...rows] });
+      const rgba = ctx.getImageData(0, 0, 256, 256).data;
+      for (let y = 0; y < 256; y++) {
+        for (let x = 0; x < 256; x++) {
+          const alpha = Math.floor(x * y / 255);
+          const channel = (src: number, dst: number) =>
+            Math.floor(src * alpha / 255) + Math.floor(dst * (255 - alpha) / 255);
+          const i = (256 * y + x) * 4;
+          if (rgba[i] !== channel(232, 23) || rgba[i + 1] !== channel(83, 111) ||
+              rgba[i + 2] !== channel(164, 57) || rgba[i + 3] !== 255)
+            throw Error('Wrong blend at coverage ' + x + ' and opacity ' + y);
+        }
+      }
+      // A clipped, unaligned subarray ends with a three-pixel tail.
+      const runs = new Uint8Array([99, 33, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255]).subarray(1);
+      const stripe = { ...rect(-1, 0, 12, 1, 0xe853a400), pixels: runs };
+      overlay.paint({ ...frame, images: [rect(0, 0, 12, 1, 0x176f3900), stripe] });
+      for (let x = 0; x < 12; x++)
+        check(x, 0, x < 4 || (x >= 8 && x < 11) ? '232,83,164,255' : '23,111,57,255');
+      overlay.paint({ ...frame, images: [rect(0, 0, 12, 1, 0x176f3900), { ...stripe, colour: 0xe853a47f }] });
+      check(0, 0, '127,96,110,255');
+      check(4, 0, '23,111,57,255');
+      check(10, 0, '127,96,110,255');
       const sign = rect(100, 100, 3, 2, 0xff000000);
       const held = { ...base, kind: 'held' as const, reason: 'engine-restarting' as const };
       const paint = (image: typeof frame | typeof unchanged | typeof held, colour: string) => {

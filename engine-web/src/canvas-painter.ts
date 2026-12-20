@@ -1,5 +1,12 @@
 import type { SubtitleImage } from './contract.js';
 
+// Exact floor(a * b / 255) for two bytes. For p = 255q + r,
+// (p + 1) * 257 = 65536q + (r + 1) * 257 - q. The remainder
+// lies in [0, 65535], so the shift never rounds a channel up.
+function multiply(a: number, b: number) {
+  return ((a * b + 1) * 257) >>> 16;
+}
+
 // ImageData stores straight RGBA. Blend the ASS layers in premultiplied
 // bytes first, with the same integer divisions as the WebGL shader.
 function blend(data: ImageData, image: SubtitleImage, x: number, y: number, width: number, height: number) {
@@ -7,26 +14,45 @@ function blend(data: ImageData, image: SubtitleImage, x: number, y: number, widt
   const opacity = 255 - (colour & 255);
   const r = colour >>> 24, g = (colour >>> 16) & 255, b = (colour >>> 8) & 255;
   const bytes = data.data;
+  const mask = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+  const output = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // ASS colours are RRGGBB followed by inverse alpha. Big-endian
+  // writes keep the RGBA bytes in order on every host.
+  const solid = colour | 255;
   const left = Math.max(x, image.x), right = Math.min(x + width, image.x + image.width);
   const bottom = Math.min(y + height, image.y + image.height);
   for (let row = Math.max(y, image.y); row < bottom; row++) {
     let source = (row - image.y) * image.width + left - image.x;
     let i = ((row - y) * data.width + left - x) * 4;
     for (let col = left; col < right; col++, i += 4) {
-      const a = Math.floor(pixels[source++]! * opacity / 255);
+      // Skip blank runs and paint solid runs without blending. Never
+      // read across a clipped row, even on an unaligned mask view.
+      if ((col & 3) === 0 && col + 4 <= right) {
+        const run = mask.getUint32(source);
+        if (run === 0 || (run === 0xffffffff && opacity === 255)) {
+          if (run) {
+            output.setUint32(i, solid);
+            output.setUint32(i + 4, solid);
+            output.setUint32(i + 8, solid);
+            output.setUint32(i + 12, solid);
+          }
+          source += 4;
+          col += 3;
+          i += 12;
+          continue;
+        }
+      }
+      const a = multiply(pixels[source++]!, opacity);
       if (!a) continue;
       if (a === 255) {
-        bytes[i] = r;
-        bytes[i + 1] = g;
-        bytes[i + 2] = b;
-        bytes[i + 3] = 255;
+        output.setUint32(i, solid);
         continue;
       }
       const inverse = 255 - a;
-      bytes[i] = Math.floor(r * a / 255) + Math.floor(bytes[i]! * inverse / 255);
-      bytes[i + 1] = Math.floor(g * a / 255) + Math.floor(bytes[i + 1]! * inverse / 255);
-      bytes[i + 2] = Math.floor(b * a / 255) + Math.floor(bytes[i + 2]! * inverse / 255);
-      bytes[i + 3] = a + Math.floor(bytes[i + 3]! * inverse / 255);
+      bytes[i] = multiply(r, a) + multiply(bytes[i]!, inverse);
+      bytes[i + 1] = multiply(g, a) + multiply(bytes[i + 1]!, inverse);
+      bytes[i + 2] = multiply(b, a) + multiply(bytes[i + 2]!, inverse);
+      bytes[i + 3] = a + multiply(bytes[i + 3]!, inverse);
     }
   }
 }
