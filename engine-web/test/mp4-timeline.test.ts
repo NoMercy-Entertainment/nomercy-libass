@@ -2833,6 +2833,54 @@ it.each(['on time', 'old', 'missing', 'jump', 'drop', 'ahead', 'stalled', 'two t
   },
 );
 
+it.each(['confirmed', 'unchanged', 'jump', 'drop', 'clock', 'stalled', 'backwards', 'early', 'paused', 'rate',
+  'seek', 'keys', 'url', 'evicted', 'buffering', 'reset', 'gap', 'different lead', 'unstable', 'batch', 'short', 'scheduled', 'due', 'late clock'])(
+  'uses the measured protected submission lead only on a stable clock (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, video, quality, clock, callbacks, paint, tick, forbidden } = encryptedPlayback();
+    // Five adjacent submissions, including a double tick followed by
+    // the same count. The playback clock advances with elapsed time.
+    for (const [i, received] of [101, 137, 173, 227, 263].entries()) {
+      if (mode === 'short' && i === 0) continue;
+      vi.advanceTimersByTime(received - performance.now());
+      const mediaTimeMs = (i + 1) * 40;
+      video.currentTime = (received - (mode === 'late clock' ? 58 : 59) + (i === 1 && mode === 'unstable' ? 3 : 0)) / 1000;
+      quality.totalVideoFrames = i === 1 && mode === 'batch' ? 12 : [7, 8, 9, 11, 11][i]!;
+      const scheduled = (mode === 'scheduled' && i === 4) || (mode === 'due' && i === 3);
+      const display = {
+        presentationTime: scheduled ? received : received - 18,
+        expectedDisplayTime: scheduled
+          ? received + 16 : received - (i === 1 && mode === 'different lead' ? 6 : 2),
+        presentedFrames: i + (mode === 'gap' && i > 1 ? 2 : 1),
+      };
+      await presenter.present({ mediaTimeMs, rate: 1, discontinuity: 1, display }, video);
+    }
+    paint.mockClear();
+    if (mode === 'stalled' || mode === 'backwards') {
+      vi.advanceTimersByTime(3);
+      if (mode === 'backwards') video.currentTime = 0.202;
+      tick();
+    }
+    vi.advanceTimersByTime((mode === 'early' ? 278 : mode === 'clock' ? 284 : mode === 'late clock' ? 279 : 280) - performance.now());
+    video.currentTime = mode === 'early' ? 0.219 : 0.221;
+    if (mode !== 'unchanged') quality.totalVideoFrames += mode === 'jump' ? 2 : 1;
+    if (mode === 'drop') quality.droppedVideoFrames++;
+    if (mode === 'paused') video.paused = true;
+    if (mode === 'rate') video.playbackRate = 2;
+    if (mode === 'seek') Object.assign(video, { seeking: true });
+    if (mode === 'keys') video.mediaKeys = {} as MediaKeys;
+    if (mode === 'url') Object.assign(video, { currentSrc: 'blob:other' });
+    if (mode === 'evicted') clock.remove(0.23, 0.3);
+    if (mode === 'buffering') video.readyState = 2;
+    if (mode === 'reset') presenter.reset();
+    tick();
+    expect(paint).toHaveBeenCalledTimes(mode === 'confirmed' ? 1 : 0);
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+    expect(callbacks.size).toBe(0);
+  },
+);
+
 it('keeps painting a long protected cue during sustained backpressure', async () => {
   const { presenter, show, renderer, paint, forbidden } = encryptedPlayback();
   await show(0, 0);

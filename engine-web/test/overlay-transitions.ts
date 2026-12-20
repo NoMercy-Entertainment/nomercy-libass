@@ -231,6 +231,90 @@ export async function checkOverlayTransitions(page: Page) {
           await replay(2875, 5839.166, 5.814776, 2866.14, 2882.82, 24, 20);
           if (ink()) throw Error('Expired cue returned at callback 140');
           checks += 3;
+          // The Chrome compositor already showed 130 on refresh 27,
+          // one refresh before the callback named it. The counter had
+          // reported 21 for both 128 and 129.
+          clipped.reset();
+          await engine.loadTrack({ id: 'measured', source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:05.42') } });
+          await replay(1456.5, 5213.541, 5.2053, 1456.3, 1472.8, 8, 17);
+          await replay(1510.1, 5255.25, 5.2589, 1491.8, 1508.3, 9, 18);
+          await replay(1546, 5296.958, 5.2948, 1527.8, 1544.3, 10, 19);
+          await replay(1599.6, 5338.666, 5.3485, 1581.5, 1598, 11, 21);
+          await replay(1635.5, 5380.375, 5.3844, 1617.4, 1634, 12, 21);
+          if (!ink()) throw Error('Cue on picture 129 disappeared early');
+          await refresh(1653.6, 5.4025, 22);
+          if (ink()) throw Error('Expired cue on picture 130');
+          await replay(1671.3, 5422.083, 5.4201, 1653.5, 1670, 13, 22);
+          if (ink()) throw Error('Expired cue returned at callback 130');
+          checks += 3;
+          // In a different run the browser had already submitted 142
+          // while currentTime was still closer to 141. The clocks agree
+          // across five samples and the previous submission led playback by 17.8 ms.
+          clipped.reset();
+          await engine.loadTrack({ id: 'early-submit', source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:05.92') } });
+          await replay(1922.7, 5714.041, 5.7009, 1922.6, 1939.2, 20, 28);
+          await replay(1975.7, 5755.75, 5.7539, 1958, 1974.4, 21, 29);
+          await replay(2012.3, 5797.458, 5.7905, 1994.1, 2010.7, 22, 30);
+          await replay(2067.2, 5839.166, 5.8454, 2049, 2065.5, 23, 31);
+          await replay(2103.2, 5880.875, 5.8813, 2085, 2101.6, 24, 32);
+          if (!ink()) throw Error('Cue on counted picture 141 disappeared early');
+          await refresh(2121.2, 5.8994, 33);
+          if (ink()) throw Error('Expired cue on early submission 142');
+          await replay(2139.1, 5922.583, 5.9172, 2121.1, 2137.7, 25, 33);
+          if (ink()) throw Error('Expired cue returned at submission 142');
+          checks += 3;
+          // The live counter showed 258 with 259 at a paint 18.2 ms
+          // after the callback. Simulate a single tick and a clock
+          // advancing by exactly that interval, inside the 1 ms margin.
+          clipped.reset();
+          await engine.loadTrack({ id: 'margin', source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:10.80') } });
+          await replay(6839.8, 10593.916, 10.5984, 6821.6, 6838.1, 137, 146);
+          await replay(6857.8, 10635.625, 10.6164, 6857.7, 6874.3, 138, 147);
+          await replay(6912.7, 10677.333, 10.6714, 6894.5, 6911, 139, 148);
+          await replay(6948.7, 10719.041, 10.7074, 6948.7, 6964.8, 140, 149);
+          await replay(7001.8, 10760.75, 10.7605, 6984.2, 7000.7, 141, 150);
+          await refresh(7020, 10.7787, 151);
+          if (!ink()) throw Error('Cue on picture 258 disappeared early');
+          await replay(7055.5, 10802.458, 10.8142, 7037.7, 7054.1, 142, 151);
+          if (ink()) throw Error('Expired cue on picture 259');
+          checks += 2;
+          // The notification changed from scheduled to due at 202.
+          // Refresh 197 still showed 202 despite the increment to 104.
+          clipped.reset();
+          await engine.loadTrack({ id: 'phase', source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:08.46') } });
+          await replay(4711.4, 8258.25, 8.2332, 4711.3, 4727.8, 81, 99);
+          await replay(4782.6, 8299.958, 8.3044, 4764.6, 4781.1, 82, 100);
+          await replay(4818.1, 8341.666, 8.3399, 4800.5, 4816.9, 83, 101);
+          await replay(4854.4, 8383.375, 8.3763, 4854.3, 4870.9, 84, 102);
+          await replay(4908.1, 8425.083, 8.4299, 4890.7, 4907.2, 85, 103);
+          await refresh(4925.9, 8.4477, 104);
+          if (!ink()) throw Error('Cue on picture 202 disappeared early');
+          await refresh(4943.9, 8.4658, 104);
+          if (ink()) throw Error('Expired cue on picture 203');
+          await replay(4961.7, 8466.791, 8.4835, 4943.8, 4960.2, 86, 105);
+          if (ink()) throw Error('Expired cue returned at callback 203');
+          checks += 3;
+          // On refresh 295 a single tick was already visible but the
+          // native picture was still 244. The next refresh showed 245.
+          clipped.reset();
+          await engine.loadTrack({ id: 'early', source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:10.21') } });
+          await replay(6273.6, 10010, 10.0189, 6255.9, 6272.3, 123, 131);
+          await replay(6308.7, 10051.708, 10.054, 6291.2, 6307.7, 124, 132);
+          await replay(6326.7, 10093.416, 10.072, 6326.5, 6343.1, 125, 133);
+          await replay(6380.7, 10135.125, 10.1261, 6380.6, 6397.1, 126, 134);
+          await replay(6434.9, 10176.833, 10.1802, 6416.8, 6433.3, 127, 135);
+          await refresh(6452.5, 10.1978, 136);
+          if (!ink()) throw Error('Cue on picture 244 disappeared early');
+          await refresh(6470.3, 10.2156, 136);
+          if (ink()) throw Error('Expired cue on picture 245');
+          await replay(6488, 10218.541, 10.2333, 6470.2, 6486.7, 128, 136);
+          if (ink()) throw Error('Expired cue returned at callback 245');
+          checks += 3;
         } finally {
           if (ownClock) Object.defineProperty(performance, 'now', ownClock);
           else Reflect.deleteProperty(performance, 'now');
@@ -244,7 +328,9 @@ export async function checkOverlayTransitions(page: Page) {
       overlay.dispose();
       await engine.close();
     }
-  }, { text: script.replace('0:00:10.00', '0:00:00.28'), samples: [...initFragment(), ...fragment(95 * 1001), ...fragment(120 * 1001, words(0, 4)),
-    ...fragment(128 * 1001, words(0, 16))] });
+  }, { text: script.replace('0:00:10.00', '0:00:00.28'), samples: [...initFragment(), ...fragment(95 * 1001), ...fragment(120 * 1001, words(0, 8)),
+    ...fragment(128 * 1001, words(0, 16)), ...fragment(198 * 1001, words(0, 8)),
+    ...fragment(240 * 1001, words(0, 8)),
+    ...fragment(254 * 1001, words(0, 8))] });
   console.log(result, 'overlay transition checks passed');
 }

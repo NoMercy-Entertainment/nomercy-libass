@@ -26,6 +26,7 @@ interface Sample {
   extraTick?: boolean;
   shortened?: boolean;
   submissionWindowMs?: number;
+  measured?: { count: number; lead: number };
   lateOrigin?: number;
   paintedCount?: number;
   schedule?: { submitAt: number; required: boolean };
@@ -38,6 +39,7 @@ export class OverlayCounter {
   private previous: Sample | undefined;
   private request: number | undefined;
   private wake: (() => void) | undefined;
+  private readonly submissions: { offset: number; lead: number }[] = [];
 
   cancel(): void {
     this.wake?.();
@@ -47,7 +49,55 @@ export class OverlayCounter {
 
   reset(): void {
     this.cancel();
+    this.submissions.length = 0;
     this.previous = undefined;
+  }
+
+  // The native video plane can submit a picture more than one refresh
+  // before its PTS. Measure the lead at submission from the playback
+  // clock at callback receipt, only while both clocks advance together.
+  private measure(sample: Sample, last: Sample | undefined): void {
+    const { display, received, observed, clockOffsetMs, leadMs, at, next } = sample;
+    const history = this.submissions;
+    const interval = next - at;
+    const elapsed = received - display.presentationTime;
+    const lead = elapsed - clockOffsetMs;
+    if (!last || Math.abs(leadMs - last.leadMs) > 1 ||
+        display.presentedFrames !== last.display.presentedFrames + 1 ||
+        Math.abs(at - last.at - interval) > 0.01 || display.presentationTime <= last.display.presentationTime ||
+        Math.abs(received - last.received - (at + clockOffsetMs - last.at - last.clockOffsetMs)) > 1)
+      history.length = 0;
+    if (!(leadMs > 0 && leadMs <= 20 && leadMs * 2 < interval &&
+          elapsed >= -1 && elapsed <= leadMs * 1.5 && lead > -leadMs && lead < interval &&
+          Number.isSafeInteger(display.presentedFrames) && Number.isSafeInteger(sample.dropped) &&
+          sample.dropped >= 0 && observed > 0)) {
+      history.length = 0;
+      return;
+    }
+    // A decoded frame may be counted one tick before its notification.
+    // Keep the lower offset only when the last five submissions agree
+    // to within that single tick.
+    history.push({ offset: observed - display.presentedFrames, lead });
+    if (history.length > 5) history.shift();
+    if (history.length < 5) return;
+    const low = Math.min(...history.map(s => s.offset));
+    if (history.some(s => s.offset > low + 1)) return;
+    // A switch between scheduled and already-due callbacks changes
+    // the refresh in which the counter is observed. Wait for a second
+    // callback in the same phase before applying the measured lead.
+    // If playback has already passed this picture by more than a
+    // quarter refresh, a decoder tick can precede the native switch.
+    // Keep the normal display window in that case.
+    if (!last || clockOffsetMs > leadMs / 4 ||
+        (received < display.expectedDisplayTime) !== (last.received < last.display.expectedDisplayTime))
+      return;
+    // Only extend past the midpoint if this submission already led
+    // playback by a full refresh and had its own tick. Otherwise stay
+    // on the nearer sample with a millisecond for clock uncertainty.
+    const ahead = observed > last.observed && lead >= leadMs;
+    const peak = Math.min(leadMs * 1.5, Math.max(...history.map(s => s.lead)));
+    const limit = ahead && peak > interval / 2 ? peak - 1 : Math.min(interval / 2 - 1, peak);
+    if (limit > 0) sample.measured = { count: display.presentedFrames + low, lead: limit };
   }
 
   observe(video: HTMLVideoElement | undefined, at: number, display?: Display,
@@ -76,6 +126,8 @@ export class OverlayCounter {
     const displayTime = display.expectedDisplayTime;
     const received = performance.now();
     this.previous = { video, url, keys, at, next, count, observed, dropped, leadMs, clockOffsetMs, wait, display, received };
+    if (correction || seek) this.submissions.length = 0;
+    else this.measure(this.previous, adjacent ? last : undefined);
     // After a late submission the browser can shorten consecutive intervals
     // while catching up. Do not let a decoder tick move the mask more than
     // one display lead ahead of that submission's timeline. A real video
@@ -246,7 +298,7 @@ export class OverlayCounter {
       : leadMs > 0 && leadMs <= 20 && leadMs < next - at && Math.abs(last.leadMs - leadMs) <= 1 &&
         last.clockOffsetMs <= last.leadMs && clockOffsetMs <= leadMs &&
         Math.abs(clockOffsetMs - last.clockOffsetMs) <= leadMs;
-    if (this.previous.stepped) return this.previous;
+    if (this.previous.stepped || this.previous.measured) return this.previous;
     if (last.wait || observed !== last.count + 1) return;
     // A callback can arrive one refresh late even as playback stays
     // smooth. Use the submission clock only if adjacent display times
@@ -346,6 +398,7 @@ export class OverlayCounter {
     let firstTick = sample.stepped && video.getVideoPlaybackQuality().totalVideoFrames === sample.observed + 1;
     let schedule = sample.schedule;
     let windowMs = sample.submissionWindowMs;
+    let measured = sample.measured;
     const deadline = performance.now() + Math.min(125, 3 * (next - at));
     const check = () => {
       this.request = undefined;
@@ -378,9 +431,17 @@ export class OverlayCounter {
         if (sample.rebased || schedule?.required || sample.seekClockMs !== undefined) return;
         schedule = undefined;
         windowMs = undefined;
+        if (clock < previousClock || performance.now() - sample.received > 1) measured = undefined;
       }
       previousClock = clock;
       const remaining = next - clock * 1000;
+      if (measured && clock * 1000 > at + sample.clockOffsetMs && quality.totalVideoFrames === measured.count + 1 &&
+          remaining >= 0 && remaining <= measured.lead &&
+          Math.abs(performance.now() - sample.received - (clock * 1000 - at - sample.clockOffsetMs)) <= 1 &&
+          mediaSourceSample(video, at, true) === next) {
+        if (paint()) sample.paintedCount = quality.totalVideoFrames;
+        return;
+      }
       // A scheduled submission may count a picture a whole refresh early.
       // Keep the confirmed mask until the browser's own display window.
       const now = performance.now();

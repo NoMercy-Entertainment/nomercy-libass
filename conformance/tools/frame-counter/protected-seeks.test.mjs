@@ -186,3 +186,33 @@ for (const [name, change] of Object.entries({
     assert.equal(data.check().passed, false);
   });
 }
+
+test('splits drops at seek completion and the first video callback without relaxing the verdict', () => {
+  const { calls, metrics, check } = fixture();
+  calls[0].push(20, 1, 0);
+  calls[4].push(false, null, 33, 2, 1);
+  // A callback before seeked has the same timestamp. A redraw has no display metadata.
+  const callback = count => [31, 8000, 1, 2, 8, false, 40, 4, 24, 34, count];
+  metrics.history = [callback(1), [31, 8000, 1, 2], callback(4)];
+  metrics.droppedVideoFrames = 7;
+  assert.deepEqual(check().seeks[0].drops, { toSeeked: 1, toFirstCallback: 2, afterFirstCallback: 3 });
+  assert.equal(check().passed, false);
+  metrics.history[2] = callback(1);
+  assert.equal(check().seeks[0].drops, undefined);
+  metrics.history[2] = callback(8);
+  assert.equal(check().seeks[0].drops, undefined);
+});
+
+test('does not borrow a video callback from the following seek', () => {
+  const { calls, metrics, check } = fixture();
+  calls[0].push(20, 0, 0);
+  calls[4].push(false, null, 33, 1, 0);
+  calls.push(['requested', 40, 8, false, 2, 35, 1, 1]);
+  metrics.history.push([40, 2000, 1, 3, 2, false, 48, 5, 32, 38, 2]);
+  metrics.droppedVideoFrames = 2;
+  assert.equal(check().seeks[0].drops, undefined);
+  assert.equal(check().seeks[1].drops, undefined);
+  calls.at(-1)[7] = 2;
+  calls.at(-1)[6] = 2;
+  assert.deepEqual(check().seeks[0].drops, { toSeeked: 1, toFirstCallback: 1, afterFirstCallback: 0 });
+});

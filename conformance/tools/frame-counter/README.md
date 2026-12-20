@@ -239,6 +239,16 @@ node conformance/tools/frame-counter/check-player-seeks.mjs build/seek-detail \
   --browser firefox --clip clear.mp4 --clearkey-clip protected.mp4 --ass counter.ass
 ~~~
 
+For protected seeks, `seeks[].drops` splits the browser counter into
+three intervals. `toSeeked` covers the request through the seeked event.
+`toFirstCallback` covers the following interval through the first video
+callback. `afterFirstCallback` covers the remaining time until the next
+request or the end of playback. Counter changes alone cannot prove
+which pictures appeared on the display. Without a callback or consistent
+counter readings the breakdown is omitted. Any reported drop still fails
+the full test. The requested and seeked rows in `calls` end with the
+length of `history` at that event to resolve equal timestamps.
+
 For these runs, `history` rows contain the request time, media time in
 milliseconds, rate, discontinuity, playback position in seconds, pause
 state, expected display time, presented count, submission time, total

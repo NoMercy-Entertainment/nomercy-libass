@@ -66,7 +66,7 @@ export async function setupProtectedCounter(continuous) {
     const event = [kind, performance.now(), video.currentTime, video.seeking, extra];
     if (kind === 'requested' || kind === 'seeked') {
       const quality = video.getVideoPlaybackQuality();
-      event.push(quality.totalVideoFrames, quality.droppedVideoFrames);
+      event.push(quality.totalVideoFrames, quality.droppedVideoFrames, history.length);
     }
     calls.push(event);
   };
@@ -131,6 +131,23 @@ export async function setupProtectedCounter(continuous) {
   };
 }
 
+// Split the browser's cumulative drop counter at the seeked event and
+// first subsequent video callback. The history cursors disambiguate
+// callbacks and seeks with equal timestamps on coarse browser clocks.
+function seekDrops(start, done, next, history, finalCount) {
+  if (!done) return;
+  const from = done[7], end = next ? next[7] : history.length;
+  if (![start[7], from, end].every(Number.isSafeInteger) ||
+      start[7] < 0 || from < start[7] || end <= from || end > history.length) return;
+  const first = history.slice(from, end).find(row => Number.isFinite(row[8]));
+  if (!first) return;
+  const counts = [start[6], done[6], first[10], next ? next[6] : finalCount];
+  if (!counts.every((value, i) => Number.isSafeInteger(value) && value >= 0 &&
+      (i === 0 || value >= counts[i - 1]))) return;
+  return { toSeeked: counts[1] - counts[0], toFirstCallback: counts[2] - counts[1],
+    afterFirstCallback: counts[3] - counts[2] };
+}
+
 // A blank counter decodes as zero. Neither side can legitimately be zero
 // during these jumps, which all start at two seconds or later.
 export function summarizeProtected(metrics, targets, rows) {
@@ -144,7 +161,8 @@ export function summarizeProtected(metrics, targets, rows) {
     const target = targets[i];
     const valid = group[0][4] === target && group[set]?.[4] === target && clear > 0 && clear < set &&
       set < seeking && seeking < done && Math.abs(group[done][2] - target) < 0.5 && paint > seeking;
-    return { target, valid, beforeSet: clear > 0 && clear < set,
+    const drops = seekDrops(group[0], group[done], calls[starts[i + 1]], history, metrics.droppedVideoFrames);
+    return { target, valid, beforeSet: clear > 0 && clear < set, ...(drops && { drops }),
       elapsedMs: done < 0 ? null : group[done][1] - group[0][1],
       paintFromSeekedMs: done < 0 || paint < 0 ? null : group[paint][1] - group[done][1] };
   });
