@@ -2833,6 +2833,45 @@ it.each(['on time', 'old', 'missing', 'jump', 'drop', 'ahead', 'stalled', 'two t
   },
 );
 
+it.each(['single', 'early', 'expired', 'before', 'jump', 'drop', 'unchanged', 'backwards', 'advanced',
+  'scheduled', 'gap', 'seek', 'paused', 'keys', 'evicted', 'late', 'batch', 'short', 'reset'])(
+  'checks the next protected tick after a scheduled picture becomes due (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, video, quality, clock, paint, tick, forbidden } = encryptedPlayback();
+    vi.advanceTimersByTime(100);
+    quality.totalVideoFrames = 20;
+    video.currentTime = 0.055;
+    await presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 1,
+      display: { presentationTime: 100, expectedDisplayTime: 116, presentedFrames: 30 } }, video);
+    vi.advanceTimersByTime(72);
+    video.currentTime = mode === 'short' ? 0.121 : 0.133;
+    quality.totalVideoFrames += mode === 'batch' ? 3 : 2;
+    const due = mode === 'late' ? 150 : 172;
+    await presenter.present({ mediaTimeMs: 120, rate: 1, discontinuity: 1,
+      display: { presentationTime: due, expectedDisplayTime: mode === 'scheduled' ? 188 : due,
+        presentedFrames: mode === 'gap' ? 32 : 31 } }, video);
+    paint.mockClear();
+    if (mode === 'before') {
+      quality.totalVideoFrames++;
+      tick();
+    }
+    vi.advanceTimersByTime(mode === 'early' ? 12 : mode === 'expired' ? 45 : 32);
+    if (!['unchanged', 'before'].includes(mode)) quality.totalVideoFrames += mode === 'jump' ? 2 : 1;
+    if (mode === 'drop') quality.droppedVideoFrames++;
+    if (mode === 'backwards') video.currentTime = 0.130;
+    if (mode === 'advanced') video.currentTime = 0.140;
+    if (mode === 'paused') video.paused = true;
+    if (mode === 'seek') Object.assign(video, { seeking: true });
+    if (mode === 'keys') video.mediaKeys = {} as MediaKeys;
+    if (mode === 'evicted') clock.remove(0.15, 0.3);
+    if (mode === 'reset') presenter.reset();
+    tick();
+    expect(paint).toHaveBeenCalledTimes(mode === 'single' ? 1 : 0);
+    expect(forbidden).not.toHaveBeenCalled();
+    presenter.reset();
+  },
+);
+
 it.each(['confirmed', 'unchanged', 'jump', 'drop', 'clock', 'stalled', 'backwards', 'early', 'paused', 'rate',
   'seek', 'keys', 'url', 'evicted', 'buffering', 'reset', 'gap', 'different lead', 'unstable', 'batch', 'short', 'scheduled', 'due', 'late clock'])(
   'uses the measured protected submission lead only on a stable clock (%s)', async mode => {

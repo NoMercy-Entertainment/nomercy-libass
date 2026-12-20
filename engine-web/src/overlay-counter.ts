@@ -11,6 +11,7 @@ interface Sample {
   count: number;
   observed: number;
   stepped?: boolean;
+  caughtUpAt?: number;
   resume?: boolean;
   dropped: number;
   leadMs: number;
@@ -214,6 +215,20 @@ export class OverlayCounter {
     // the playback and display clocks advanced together.
     const elapsed = displayTime - last.display.expectedDisplayTime;
     const advanced = at + clockOffsetMs - (last.at + last.clockOffsetMs);
+    // On a stepped clock Firefox can switch from a scheduled picture to
+    // an immediate one after two decoder ticks. Both ticks are accounted
+    // for by this callback. Only a separate third tick can name its successor.
+    if (!correction && !seek && leadMs === 0 && last.leadMs > 0 && last.leadMs <= 20 &&
+        last.leadMs * 2 < interval && Math.abs(at - last.at - interval) <= 0.01 &&
+        last.clockOffsetMs < -last.leadMs && last.clockOffsetMs > -interval &&
+        clockOffsetMs >= 0 && clockOffsetMs < interval / 2 &&
+        display.presentedFrames === last.display.presentedFrames + 1 &&
+        Number.isSafeInteger(dropped) && dropped >= 0 && observed === last.observed + 2 && count === observed &&
+        received >= submittedAt - 1 && received < submittedAt + last.leadMs &&
+        elapsed >= interval && elapsed < 2 * interval && Math.abs(advanced - 2 * interval) <= 3) {
+      this.previous.caughtUpAt = submittedAt;
+      return this.previous;
+    }
     const age = received - displayTime;
     const painted = !correction && last.paintedCount !== undefined && observed === last.paintedCount + 1 &&
       clockOffsetMs <= leadMs;
@@ -394,6 +409,7 @@ export class OverlayCounter {
     const { video, at, next, url, keys, count, dropped } = sample;
     // A media clock that advances in whole pictures can leave the
     // counter on the next number while the old picture is still visible.
+    if (sample.caughtUpAt !== undefined && video.getVideoPlaybackQuality().totalVideoFrames !== count) return;
     let previousClock = video.currentTime;
     let firstTick = sample.stepped && video.getVideoPlaybackQuality().totalVideoFrames === sample.observed + 1;
     let schedule = sample.schedule;
@@ -408,6 +424,18 @@ export class OverlayCounter {
       const quality = video.getVideoPlaybackQuality();
       if (quality.droppedVideoFrames !== dropped) return;
       const clock = video.currentTime;
+      if (sample.caughtUpAt !== undefined) {
+        const elapsed = performance.now() - sample.caughtUpAt;
+        const interval = next - at;
+        if (elapsed > interval || Math.abs(clock * 1000 - at - sample.clockOffsetMs) > 0.001) return;
+        if (quality.totalVideoFrames === count) {
+          this.request = requestAnimationFrame(check);
+        } else if (quality.totalVideoFrames === count + 1 && elapsed >= interval / 2 &&
+            mediaSourceSample(video, at, true) === next && paint()) {
+          sample.paintedCount = count + 1;
+        }
+        return;
+      }
       if (sample.stepped) {
         const elapsed = performance.now() - sample.display.expectedDisplayTime;
         const ticks = quality.totalVideoFrames - sample.observed;

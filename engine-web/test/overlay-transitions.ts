@@ -231,6 +231,20 @@ export async function checkOverlayTransitions(page: Page) {
           await replay(2875, 5839.166, 5.814776, 2866.14, 2882.82, 24, 20);
           if (ink()) throw Error('Expired cue returned at callback 140');
           checks += 3;
+          // Firefox switched from a scheduled submission to an immediate
+          // one at 224. The next refresh already showed 225, with the
+          // playback clock still inside 224. The next callback skipped 225.
+          clipped.reset();
+          await engine.loadTrack({ id: 'caught-up', source: { kind: 'text',
+            text: text.replace('0:00:00.28', '0:00:09.38') } });
+          await replay(6700, 9300.958, 9.27754, 6700.02, 6716.68, 107, 103);
+          await replay(6777, 9342.666, 9.359563, 6777.04, 6777.04, 108, 105);
+          if (!ink()) throw Error('Cue on picture 224 disappeared early');
+          await refresh(6809, 9.359563, 106);
+          if (ink()) throw Error('Expired cue on skipped picture 225');
+          await replay(6839, 9426.083, 9.400548, 6839.02, 6839.02, 110, 107);
+          if (ink()) throw Error('Expired cue returned at callback 226');
+          checks += 3;
           // The Chrome compositor already showed 130 on refresh 27,
           // one refresh before the callback named it. The counter had
           // reported 21 for both 128 and 129.
@@ -330,7 +344,7 @@ export async function checkOverlayTransitions(page: Page) {
     }
   }, { text: script.replace('0:00:10.00', '0:00:00.28'), samples: [...initFragment(), ...fragment(95 * 1001), ...fragment(120 * 1001, words(0, 8)),
     ...fragment(128 * 1001, words(0, 16)), ...fragment(198 * 1001, words(0, 8)),
-    ...fragment(240 * 1001, words(0, 8)),
+    ...fragment(222 * 1001, words(0, 8)), ...fragment(240 * 1001, words(0, 8)),
     ...fragment(254 * 1001, words(0, 8))] });
   console.log(result, 'overlay transition checks passed');
 }

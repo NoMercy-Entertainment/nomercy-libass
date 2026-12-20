@@ -101,6 +101,42 @@ test('identifies an old overlay across a video jump even when the next complete 
   }
 });
 
+test('separates blank overlays before the visible jump from a blank or early landing', () => {
+  const { calls, rows, check, metrics } = fixture();
+  for (const event of calls) event[1] += 100;
+  for (const [j, video] of [128, 129, 130, 191, 192].entries()) {
+    rows[j][2] = video;
+    rows[j][3] = j === 4 ? video : 0;
+  }
+  const jump = { target: 8, row: 3, before: 130, video: 191, overlay: 0,
+    fromMs: 120, toMs: 160, blanksBefore: [2] };
+  assert.deepEqual(check().transitions, [jump]);
+  assert.equal(check().observations[0].row, 4);
+  assert.equal(check().missingOverlay, 4);
+  assert.equal(check().passed, false);
+  rows[3][3] = 192;
+  assert.deepEqual(check().transitions, [{ ...jump, overlay: 192 }]);
+  assert.equal(check().early, 1);
+  assert.equal(check().passed, false);
+  metrics.sampleBoundsMs.pop();
+  assert.deepEqual(check().transitions, [null]);
+});
+
+test('requires a visible jump before the next request to identify a transition', () => {
+  const { calls, rows, check, metrics } = fixture();
+  assert.deepEqual(check().transitions, [null]);
+  rows[90][2] = 120;
+  const next = calls.map(([kind, ms, seconds, seeking, extra]) =>
+    [kind, ms + 3680, seconds === 8 ? 9 : seconds, seeking, extra === 8 ? 9 : extra]);
+  calls.push(...next);
+  metrics.finalTime = 10;
+  const run = () => summarizeProtected(metrics, [8, 9], rows);
+  assert.deepEqual(run().transitions, [null, null]);
+  for (const event of next) event[1]++;
+  assert.equal(run().transitions[0].row, 91);
+  assert.equal(run().transitions[1], null);
+});
+
 test('does not use a picture from before a seek as evidence of landing on the same position again', () => {
   const { metrics, calls, rows, check } = fixture();
   for (const event of calls) event[1] += 4200;

@@ -202,6 +202,7 @@ export function summarizeProtected(metrics, targets, rows) {
   // the first complete post-seek screenshot. Preserve that row separately.
   // Twelve pictures bound the target window of the 500 ms seek fixture.
   const retainedOverlays = [];
+  const transitions = targets.map(() => null);
   if (timed) starts.forEach((start, i) => {
     const target = targets[i];
     const first = Math.floor(target * 24000 / 1001);
@@ -209,10 +210,20 @@ export function summarizeProtected(metrics, targets, rows) {
     for (let j = 1; j < rows.length; j++) {
       if (bounds[j + 1] <= calls[start][1] || bounds[j + 1] >= end) continue;
       const before = Number(rows[j - 1][2]), video = Number(rows[j][2]), overlay = Number(rows[j][3]);
-      if (![before, video, overlay].every(n => Number.isSafeInteger(n) && n > 0) ||
-          video < first || video >= first + 12 || Math.abs(video - before) < 12 ||
-          video === overlay || overlay !== Number(rows[j - 1][3])) continue;
-      retainedOverlays.push({ target, row: j, before, video, overlay, fromMs: bounds[j], toMs: bounds[j + 1] });
+      if (![before, video].every(n => Number.isSafeInteger(n) && n > 0) ||
+          video < first || video >= first + 12 || Math.abs(video - before) < 12) continue;
+      const jump = { target, row: j, before, video, overlay, fromMs: bounds[j], toMs: bounds[j + 1] };
+      // The first new picture can cross seeked, then be corrected by the
+      // time a complete post-seek screenshot is available. Preserve both.
+      if (seeks[i]?.valid && !transitions[i]) {
+        const blanksBefore = [];
+        for (let k = j - 1; k >= 0 && bounds[k + 1] > calls[start][1]; k--) {
+          if (Number(rows[k][2]) > 0 && Number(rows[k][3]) === 0) blanksBefore.push(k);
+        }
+        transitions[i] = { ...jump, blanksBefore: blanksBefore.reverse() };
+      }
+      if (Number.isSafeInteger(overlay) && overlay > 0 && video !== overlay &&
+          overlay === Number(rows[j - 1][3])) retainedOverlays.push(jump);
     }
   });
   const observations = targets.map((target, i) => {
@@ -240,7 +251,7 @@ export function summarizeProtected(metrics, targets, rows) {
   const passed = completed && aligned && !reversals.length && !missingFrames.length && observed.every(Boolean) && metrics.droppedVideoFrames === 0 &&
     captured > 100 && distinct.size > 50 && !errors.length &&
     usable && reads === 0 && paired === 0 && frames > 0 && history.length > 0;
-  return { seeks, completed, observed, observations, retainedOverlays, reversals, missingFrames,
+  return { seeks, completed, observed, observations, transitions, retainedOverlays, reversals, missingFrames,
     distinct: distinct.size, alwaysAligned: distinct.size - mismatches.size,
     mismatchedFrames: [...mismatches], ...counts, aligned, passed };
 }

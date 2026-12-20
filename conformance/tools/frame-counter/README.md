@@ -284,7 +284,13 @@ the cumulative total and dropped frame counts. `sampleBoundsMs` brackets each
 seek screenshot on the page clock. For row i the bounds are i and i + 1.
 `observations` identifies the first screenshot of each target window taken
 entirely after its seeked event and before the next request. A screenshot
-crossing a boundary still counts towards alignment. `retainedOverlays`
+crossing a boundary still counts towards alignment. For each valid seek,
+`transitions` records the first captured jump of at least 12 pictures into
+the target window, even if the capture overlaps seeked. It is null for a
+seek with no identifiable jump. Its `blanksBefore` lists earlier rows with
+a readable picture and a zero overlay whose capture ended after the request.
+The jump row has its own overlay counter. Both the earlier blanks and the
+jump itself still count in the full verdict. `retainedOverlays`
 identifies consecutive screenshots where the video jumps by at least 12
 pictures into the target window while the same nonzero subtitle counter
 remains visible and disagrees with the new picture. This also covers a
