@@ -1,5 +1,31 @@
 import type { SubtitleImage } from './contract.js';
 
+// The player still receives its original ASS masks. Only a paired Canvas
+// 2D painter opts into worker blending, using its own rounding convention.
+export interface CanvasPlan {
+  width: number;
+  height: number;
+  truncate: boolean;
+}
+
+export interface CanvasMode {
+  truncate?: boolean;
+  recycle?: ArrayBuffer;
+}
+
+export const maxCanvasBytes = 6 * 1024 * 1024;
+
+export interface CanvasPixels extends CanvasPlan {
+  bytes: Uint8ClampedArray<ArrayBuffer>;
+}
+
+export const canvasFrames = new WeakMap<readonly SubtitleImage[], {
+  mode: CanvasMode;
+  pixels?: CanvasPixels;
+}>();
+
+type BufferView = Pick<ImageData, 'data' | 'width'>;
+
 // Exact floor(a * b / 255) for two bytes. For p = 255q + r,
 // (p + 1) * 257 = 65536q + (r + 1) * 257 - q. The remainder
 // lies in [0, 65535], so the shift never rounds a channel up.
@@ -9,7 +35,7 @@ function multiply(a: number, b: number) {
 
 // ImageData stores straight RGBA. Blend the ASS layers in premultiplied
 // bytes first, with the same integer divisions as the WebGL shader.
-function blend(data: ImageData, image: SubtitleImage, x: number, y: number, width: number, height: number) {
+function blend(data: BufferView, image: SubtitleImage, x: number, y: number, width: number, height: number) {
   const { pixels, colour } = image;
   const opacity = 255 - (colour & 255);
   const r = colour >>> 24, g = (colour >>> 16) & 255, b = (colour >>> 8) & 255;
@@ -72,7 +98,7 @@ function roundsUp(mask: CanvasRenderingContext2D) {
   }
 }
 
-function straighten(data: ImageData, width: number, height: number, truncate: boolean) {
+function straighten(data: BufferView, width: number, height: number, truncate: boolean) {
   const bytes = data.data;
   const bias = truncate ? 0 : 0.5;
   for (let row = 0; row < height; row++) {
@@ -124,6 +150,44 @@ function tiles(images: readonly SubtitleImage[], w: number, h: number) {
     }
   }
   return regions;
+}
+
+function paintLayers(buffer: BufferView, region: Tile, truncate: boolean) {
+  const { left, top, right, bottom, layers } = region;
+  for (const image of layers) blend(buffer, image, left, top, right - left, bottom - top);
+  straighten(buffer, right - left, bottom - top, truncate);
+}
+
+function byteLength(regions: Map<number, Tile>) {
+  let length = 0;
+  for (const r of regions.values()) length += 4 * (r.right - r.left) * (r.bottom - r.top);
+  return length;
+}
+
+// Bound the combined raw and RGBA bytes by the existing frame limit.
+// Keep one transferable allocation and never expand an entire 4K surface.
+export function prepareCanvas(images: readonly SubtitleImage[], plan: CanvasPlan, limit: number,
+  recycle?: ArrayBuffer): CanvasPixels | undefined {
+  const regions = tiles(images, plan.width, plan.height);
+  const length = byteLength(regions);
+  for (const image of images) limit -= image.pixels.byteLength;
+  const budget = Math.min(maxCanvasBytes, limit);
+  if (!length || length > budget) return;
+  // Round capacity up by at most 256 KiB for moving edges. Only expose
+  // the active bytes and erase every reused pixel before blending.
+  const step = 256 * 1024;
+  const capacity = Math.min(Math.ceil(length / step) * step, budget);
+  const bytes = recycle && recycle.byteLength >= length && recycle.byteLength <= budget
+    ? new Uint8ClampedArray(recycle, 0, length).fill(0)
+    : new Uint8ClampedArray(new ArrayBuffer(capacity), 0, length);
+  let offset = 0;
+  for (const r of regions.values()) {
+    const width = r.right - r.left;
+    const end = offset + 4 * width * (r.bottom - r.top);
+    paintLayers({ width, data: bytes.subarray(offset, end) }, r, plan.truncate);
+    offset = end;
+  }
+  return { width: plan.width, height: plan.height, truncate: plan.truncate, bytes };
 }
 
 interface Patch {
@@ -202,29 +266,49 @@ export function canvasPainter(canvas: HTMLCanvasElement) {
       }
       cached = undefined;
       const regions = tiles(images, w, h);
+      const hint = canvasFrames.get(images);
+      const ready = hint?.pixels;
+      if (hint && video) {
+        hint.mode.truncate = truncate;
+        delete hint.pixels;
+      }
+      const rgba = video && ready && ready.width === w && ready.height === h &&
+        ready.truncate === truncate && typeof ImageData === 'function' &&
+        ready.bytes.length === byteLength(regions) ? ready.bytes : undefined;
+      let offset = 0;
       const layout = video ? pack(regions) : undefined;
       // Resizing clears the entire canvas. Reserve all patches before
       // uploading the first, independently of the blend buffer size.
       if (layout) reserve(layout.width, layout.height);
       let index = 0;
       for (const region of regions.values()) {
-        const { left: x, top: y, right, bottom, layers } = region;
+        const { left: x, top: y, right, bottom } = region;
         const width = right - x, height = bottom - y;
-        if (!data || data.width < width || data.height < height) {
-          data = mask.createImageData(Math.max(data?.width ?? 0, width), Math.max(data?.height ?? 0, height));
-        } else data.data.fill(0, 0, height * data.width * 4);
-        for (const image of layers) blend(data, image, x, y, width, height);
-        straighten(data, width, height, truncate);
+        let patchData: ImageData;
+        if (rgba) {
+          const end = offset + width * height * 4;
+          patchData = new ImageData(rgba.subarray(offset, end), width, height);
+          offset = end;
+        } else {
+          if (!data || data.width < width || data.height < height) {
+            data = mask.createImageData(Math.max(data?.width ?? 0, width), Math.max(data?.height ?? 0, height));
+          } else data.data.fill(0, 0, height * data.width * 4);
+          paintLayers(data, region, truncate);
+          patchData = data;
+        }
         if (!video) {
-          ctx.putImageData(data, x, y, 0, 0, width, height);
+          ctx.putImageData(patchData, x, y, 0, 0, width, height);
         } else {
           const patch = layout?.patches[index++];
           const sx = patch?.sx ?? 0, sy = patch?.sy ?? 0;
           if (!layout) reserve(width, height);
-          mask.putImageData(data, sx, sy, 0, 0, width, height);
+          mask.putImageData(patchData, sx, sy, 0, 0, width, height);
           drawPatch(ctx, tile, x, y, width, height, sx, sy);
         }
       }
+      // putImageData has copied the pixels. The cache uses the scratch
+      // canvas and can safely outlive this transfer buffer.
+      if (hint && rgba) hint.mode.recycle = rgba.buffer;
       cached = layout?.patches;
     },
     dispose() {

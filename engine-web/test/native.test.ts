@@ -73,6 +73,26 @@ it('discards the native list across a forced render, font change or track replac
   expect(draw).toHaveBeenCalledTimes(7);
 });
 
+it('delivers prepared pixels only for the requested sample and canvas', () => {
+  const { native } = worker();
+  const plan = { width: sample.width, height: sample.height, truncate: true, limit: 5 };
+  const receive = vi.fn();
+  native.prepare(42, plan);
+  expect(receive).not.toHaveBeenCalled();
+  const images = native.render({ ...sample, time: 42, limit: 5 }, receive);
+  expect(images?.[0]?.pixels[0]).toBe(2);
+  expect(receive).toHaveBeenCalledExactlyOnceWith({
+    width: sample.width, height: sample.height, truncate: true, bytes: new Uint8ClampedArray([0, 0, 0, 2]),
+  });
+  for (const change of [{ time: 4 }, { force: true }, { width: 320 }, { limit: 4 }]) {
+    native.prepare(0, plan);
+    const frame = native.render({ ...sample, limit: 5, ...change }, receive);
+    expect(frame?.[0]?.pixels[0]).toBe(1);
+    native.render({ ...sample, time: 42 });
+  }
+  expect(receive).toHaveBeenCalledOnce();
+});
+
 it('applies the current byte limit when collecting a prepared list', () => {
   const { native } = worker();
   native.prepare(42);

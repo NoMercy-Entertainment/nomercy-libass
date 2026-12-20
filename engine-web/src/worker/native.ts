@@ -1,3 +1,4 @@
+import { prepareCanvas, type CanvasPixels } from '../canvas-painter.js';
 import { fallbackFamily } from '../fonts/fallback.js';
 import { readFontFamilyNames } from '../fonts/font-names.js';
 import { scaleAssFontSize } from '../fonts/style-scale.js';
@@ -34,7 +35,11 @@ export class Native {
   private renderer = 0;
   private track = 0;
   private changed = 0;
-  private prepared: { time: number; head: number } | undefined;
+  private prepared: {
+    time: number;
+    head: number;
+    copied?: { images: SubtitleImage[]; canvas: CanvasPixels | undefined; limit: number };
+  } | undefined;
 
   constructor(private api: Module) {}
 
@@ -109,16 +114,23 @@ export class Native {
     if (!this.track) throw Error('Invalid script');
   }
 
-  prepare(time: number): void {
+  prepare(time: number, plan?: Extract<Command, { kind: 'prepare' }>['canvas']): void {
     if (!this.track || this.fontsChanged || this.prepared) return;
-    // The list remains owned by libass until the next render. Do not copy
-    // any bytes into JS or transfer a mask before the video sample arrives.
+    // The list remains owned by libass until the next render. Do not
+    // transfer pixels until the matching video sample arrives.
     const ms = Math.round(time);
     const head = this.api._ass_render_frame(this.renderer, this.track, BigInt(ms), this.changed);
     this.prepared = { time: ms, head };
+    if (head && plan) {
+      const view = new DataView(this.api.HEAPU8.buffer);
+      if (!view.getInt32(this.changed, true)) return;
+      const images = masks(view, head, plan.limit);
+      const canvas = prepareCanvas(images, plan, plan.limit, plan.recycle);
+      this.prepared.copied = { images, canvas, limit: plan.limit };
+    }
   }
 
-  render(input: Extract<Command, { kind: 'render' }>): SubtitleImage[] | undefined {
+  render(input: Extract<Command, { kind: 'render' }>, receive?: (pixels: CanvasPixels) => void): SubtitleImage[] | undefined {
     const { api, renderer } = this;
     if (!this.track) return [];
     const ready = this.prepared;
@@ -126,6 +138,12 @@ export class Native {
     // Changes to the surface, scale, track or discontinuity force a new
     // render. Never consult a prepared list across a font refresh.
     if (ready && !input.force && !this.fontsChanged && ready.time === Math.round(input.time)) {
+      const cached = ready.copied;
+      if (cached && input.limit >= cached.limit) {
+        const { canvas } = cached;
+        if (canvas && input.width === canvas.width && input.height === canvas.height) receive?.(canvas);
+        return cached.images;
+      }
       const view = new DataView(api.HEAPU8.buffer);
       return view.getInt32(this.changed, true) ? masks(view, ready.head, input.limit) : undefined;
     }

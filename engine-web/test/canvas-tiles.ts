@@ -77,6 +77,25 @@ export async function checkCanvasTiles(page: Page) {
         const packet = new VideoFrame(background, { timestamp: 0 });
         try { overlay.paint(image, packet); } finally { packet.close(); }
       };
+      const painterPath = '/canvas-painter.js';
+      const { canvasFrames, prepareCanvas }: typeof import('../src/canvas-painter.js') = await import(painterPath);
+      const mode: import('../src/canvas-painter.js').CanvasMode = {};
+      canvasFrames.set(frame.images, { mode });
+      paint(frame, 'black');
+      if (mode.truncate === undefined) throw Error('Missing canvas rounding mode');
+      const plan = { width: canvas.width, height: canvas.height, truncate: mode.truncate };
+      const pixels = prepareCanvas(frame.images, plan, 6 << 20)!;
+      canvasFrames.set(frame.images, { mode, pixels });
+      paint(frame, 'black');
+      check(1024, 256, '31,128,0,255');
+      if (mode.recycle !== pixels.bytes.buffer) throw Error('Prepared pixels not consumed');
+      // Deliberately blank data must be ignored after a layout or rounding change.
+      pixels.bytes.fill(0);
+      for (const change of [{ width: 1 }, { truncate: !plan.truncate }, { bytes: pixels.bytes.subarray(0, 4) }]) {
+        canvasFrames.set(frame.images, { mode, pixels: { ...pixels, ...change } });
+        paint(frame, 'black');
+        check(1024, 256, '31,128,0,255');
+      }
       paint({ ...frame, images: [sign] }, 'lime');
       check(100, 100, '255,0,0,255');
       check(103, 100, '0,255,0,255');
@@ -98,7 +117,11 @@ export async function checkCanvasTiles(page: Page) {
         },
       });
       try {
+        const prepared = prepareCanvas(split.images, plan, 6 << 20)!;
+        canvasFrames.set(split.images, { mode, pixels: prepared });
         paint(split, 'blue');
+        if (mode.recycle !== prepared.bytes.buffer) throw Error('Missing reusable tile buffer');
+        structuredClone(mode.recycle, { transfer: [mode.recycle] });
         const initial = writes;
         if (!initial) throw Error('Missing initial mask');
         for (const repeat of [unchanged, held]) {

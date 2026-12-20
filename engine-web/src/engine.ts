@@ -7,6 +7,7 @@ import { Assets } from './fonts/assets.js';
 import { frameSize, nextBoundary, nextSample, timeline } from './frame.js';
 import { ENGINE_DEFAULTS, RendererError } from './options.js';
 import { Bridge } from './worker/bridge.js';
+import { canvasFrames, type CanvasMode } from './canvas-painter.js';
 
 let rendererSequence = 0;
 
@@ -39,6 +40,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
   let state: RendererState = 'idle';
   let token = 0;
   let generation = 0;
+  let canvasMode: CanvasMode = {};
   let frames = 0;
   let fonts = 0;
   let scale = 1;
@@ -59,6 +61,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
   }
 
   function invalidate() {
+    canvasMode = {};
     generation++;
     dirty = true;
     previous = undefined;
@@ -235,12 +238,21 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     if (!fps && time.rate === 1 && next !== undefined && next > at && next - at < 250) {
       // Keep preparation under the worker watchdog. Only a real render
       // may consume masks, update stats or signal a change to the player.
-      void bridge.send({ kind: 'prepare', time: next }).catch(() => {
+      const { truncate, recycle } = canvasMode;
+      const canvas = truncate === undefined ? {} : {
+        canvas: { ...size, truncate, limit: limits.maxFrameMaskBytes, ...(recycle && { recycle }) },
+      };
+      delete canvasMode.recycle;
+      void bridge.send({ kind: 'prepare', time: next, ...canvas }).catch(() => {
         if (token === base.token && generation === base.generation) dirty = true;
       });
     }
     if (!reply.images) return { ...base, kind: 'unchanged' };
     if (!reply.images.length) return { ...base, kind: 'empty' };
+    delete canvasMode.truncate;
+    if (next !== undefined || reply.canvas) {
+      canvasFrames.set(reply.images, { mode: canvasMode, ...(reply.canvas && { pixels: reply.canvas }) });
+    }
     return { ...base, kind: 'frame', images: reply.images, waitingLines: 0 };
   }
 
