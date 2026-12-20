@@ -69,3 +69,67 @@ export function orderScreencast({ timestamps, captured }, rows) {
   return { order, frameMs, times: order.map(i => frameMs[i]),
     rows: order.map((index, i) => [String(i), ...rows[index].slice(1)]) };
 }
+
+// Chrome may stop sending screenshots while playback is paused. Change
+// two opposite corners so the capture region spans the whole viewport.
+// Both 16px markers are outside the video and ASS counter strips.
+export function startCaptureClock() {
+  const video = window.player.videoElement;
+  if (video.mediaKeys || video.currentSrc !== new URL('/clock.mp4', location.href).href ||
+      innerWidth !== 1920 || innerHeight !== 1080) throw Error('Expected the clear 1080p counter');
+  const markers = ['left:0;top:0', 'right:0;bottom:0'].map(position => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 16;
+    canvas.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;' + position;
+    const context = canvas.getContext('2d');
+    if (!context) throw Error('Missing capture clock context');
+    return context;
+  });
+  let task, last = -Infinity, changes = 0;
+  function tick(now) {
+    if (now - last >= 20) {
+      last = now;
+      changes++;
+      for (const ctx of markers) {
+        ctx.fillStyle = changes % 2 ? '#202020' : '#101010';
+        ctx.fillRect(0, 0, 16, 16);
+      }
+    }
+    task = requestAnimationFrame(tick);
+  }
+  document.body.append(...markers.map(ctx => ctx.canvas));
+  task = requestAnimationFrame(tick);
+  return () => {
+    cancelAnimationFrame(task);
+    for (const ctx of markers) ctx.canvas.remove();
+    return changes;
+  };
+}
+
+// A large event log can take hundreds of milliseconds to serialize.
+// Stop recording before transferring it, and always detach on failure.
+export async function recordPlayback(page, recorder, play) {
+  let clock, result, capture, changes;
+  async function finish() {
+    try {
+      if (clock) await recorder.stop();
+    } finally {
+      capture = await recorder.finish();
+    }
+  }
+  try {
+    try {
+      clock = await page.evaluateHandle(startCaptureClock);
+      await recorder.start();
+      result = await play();
+    } finally {
+      await finish().finally(async () => {
+        if (clock) changes = await clock.evaluate(stop => stop());
+      });
+    }
+    if (!changes) throw Error('Capture clock did not advance');
+    return { measurement: await result.jsonValue(), capture, changes };
+  } finally {
+    await Promise.all([clock?.dispose(), result?.dispose()]);
+  }
+}

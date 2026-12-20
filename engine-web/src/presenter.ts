@@ -510,7 +510,7 @@ export class FramePresenter {
       // A clipped preview and its successor can reach the same
       // refresh. Capture and render first, then give the previous pair
       // its remaining display time, reserving one refresh for upload.
-      // Bound the wait to half a refresh and stop once playback catches up.
+      // Stop once playback catches up. The RGB path waits at most half a refresh.
       let paced = false;
       const lead = last?.previewAt !== undefined ? at - source.currentTime * 1000 : 0;
       const successor = last?.previewAt !== undefined ? advanceVideoTime(source, last.time.mediaTimeMs, 1) : undefined;
@@ -520,9 +520,13 @@ export class FramePresenter {
           Math.abs(Math.round(successor * 1000) - Math.round(at * 1000)) <= 1) {
         const elapsed = performance.now() - last.previewAt;
         const remaining = at - last.time.mediaTimeMs - shortTailMs - elapsed;
-        // A timestamped packet can follow seeked within the same refresh.
-        // Count time already spent showing the preview against its budget.
-        const wait = Math.min(shortTailMs / 2 - (timestamped ? elapsed : 0), remaining);
+        // Keep a timestamped preview until the media boundary when
+        // possible. Bound total preview time to one refresh, including
+        // time already spent rendering the successor.
+        const budget = timestamped
+          ? Math.min(shortTailMs - elapsed, Math.max(shortTailMs / 2 - elapsed, lead))
+          : shortTailMs / 2;
+        const wait = Math.min(budget, remaining);
         if (wait > 0) {
           paced = true;
           this.unpaintedOverlay = true;

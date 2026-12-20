@@ -14,7 +14,7 @@ import { checkSeekDuration, playSeeks, summarizeDelivery, summarizeSeeks } from 
 import { installCounterReader, monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
 import { screenCoverage } from './screen-coverage.mjs';
 import { captureWindow } from './window-capture.mjs';
-import { createCapture, orderScreencast } from './capture-counter.mjs';
+import { createCapture, orderScreencast, recordPlayback } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
 
 const tools = path.dirname(fileURLToPath(import.meta.url));
@@ -142,7 +142,7 @@ async function measure(page, url, resume) {
   try {
     const duration = await page.evaluate(() => window.player.videoElement.duration);
     checkSeekDuration(duration, requested);
-    await measureClear(page, errors, requested, duration);
+    return await measureClear(page, errors, requested, duration);
   } finally {
     await page.evaluate(() => window.player.dispose());
   }
@@ -163,10 +163,21 @@ async function measureClear(page, errors, requested, duration) {
   });
   if (clearHeight && (canvas.width !== viewport.width || canvas.height !== viewport.height))
     throw Error('Unexpected clear counter canvas size ' + canvas.width + 'x' + canvas.height);
-  const play = () => page.evaluate(playSeeks, { targets: jumps, interval: intervalMs, clipped });
-  const { measurement, captured, rows, times } = windowCapture
+  const options = { targets: jumps, interval: intervalMs, clipped };
+  const play = () => page.evaluate(playSeeks, options);
+  const recording = windowCapture
     ? await captureWindow(page, output, play)
-    : cast ? await captureCompositor(page, play, errors) : await captureScreenshots(page, play);
+    : cast ? await captureCompositor(page, options, errors) : await captureScreenshots(page, play);
+  // Keep the browser and the fixture server alive only during capture.
+  // Decode the JPEG/PNG sequence after both have been closed.
+  const browser = page.context().browser().version();
+  return () => {
+    const data = typeof recording === 'function' ? recording() : recording;
+    verifyClear(browser, errors, requested, duration, canvas, data);
+  };
+}
+
+function verifyClear(browser, errors, requested, duration, canvas, { measurement, captured, rows, times }) {
   const screen = clipped ? screenCoverage(measurement.paints, rows, times) : undefined;
   if (measurement.missingMarker?.length) errors.push('Window reference marker disappeared');
   const matching = rows.filter(row => Number(row[2]) > 0 && row[2] === row[3] && row[4] === '0').length;
@@ -176,32 +187,27 @@ async function measureClear(page, errors, requested, duration) {
   const delivery = clipped ? summarizeDelivery(measurement) : undefined;
   const passed = !errors.length && assessment.confirmed && (!clipped || (delivery.passed && screen.passed)) &&
     measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
-  const report = { browser: page.context().browser().version(), firefoxUserPrefs, duration, jumps: requested, intervalMs,
+  const report = { browser, firefoxUserPrefs, duration, jumps: requested, intervalMs,
     viewport, canvas, ...measurement, ...assessment, delivery, screen,
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
   if (!passed) throw Error('Player seek timing failed. See ' + output);
 }
 
-async function captureCompositor(page, play, errors) {
+async function captureCompositor(page, options, errors) {
   const recorder = await createCapture(page, path.join(output, 'shots'), errors, false, true);
-  let measurement, capture;
-  try {
-    await recorder.start();
-    measurement = await play();
-  } finally {
-    try {
-      await recorder.stop();
-    } finally {
-      capture = await recorder.finish();
-    }
-  }
+  const { measurement, capture, changes } = await recordPlayback(page, recorder,
+    () => page.evaluateHandle(playSeeks, options));
+  return () => decodeCompositor(measurement, capture, changes);
+}
+
+function decodeCompositor(measurement, capture, changes) {
   const raw = decodeCounters(false);
   const { order, frameMs, times, rows } = orderScreencast(capture, raw);
   // Keep the frame number in pairs.txt mapped to the original JPEG.
   const pairs = raw.map(([index, , ...rest], i) => [index, (frameMs[i] / 1000).toFixed(6), ...rest].join(' '));
   fs.writeFileSync(path.join(output, 'pairs.txt'), 'rec_frame pts_s video overlay diff\n' + pairs.join('\n') + '\n');
-  measurement.screencast = { order, frameMs, receiptSeconds: capture.receiptSeconds };
+  measurement.screencast = { markerChanges: changes, order, frameMs, receiptSeconds: capture.receiptSeconds };
   return { measurement, captured: capture.captured, rows, times };
 }
 
@@ -217,7 +223,7 @@ async function captureScreenshots(page, play) {
   const [, measurement] = await Promise.all([
     (async () => { while (playing) await sample(); })(), playback,
   ]);
-  return { measurement, captured, rows: decodeCounters(false) };
+  return () => ({ measurement, captured, rows: decodeCounters(false) });
 }
 
 function decodeCounters(timed) {
@@ -325,12 +331,13 @@ async function withBrowser(test) {
     ? await chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome' })
     : await firefox.launch({ firefoxUserPrefs, headless: !windowCapture });
   try {
-    await test(browser);
+    return await test(browser);
   } finally {
     await browser.close();
   }
 }
 
+let verify;
 try {
   await server.listen();
   const url = server.resolvedUrls.local[0];
@@ -359,10 +366,16 @@ try {
     }
     if (!runs.every(r => r.passed)) process.exitCode = 1;
   } else {
-    await withBrowser(async browser => {
-      await measure(await browser.newPage({ viewport, screen: clearHeight ? viewport : undefined }), url);
+    verify = await withBrowser(async browser => {
+      const page = await browser.newPage({ viewport, screen: clearHeight ? viewport : undefined });
+      try {
+        return await measure(page, url);
+      } finally {
+        await page.close();
+      }
     });
   }
 } finally {
   await server.close();
 }
+verify?.();

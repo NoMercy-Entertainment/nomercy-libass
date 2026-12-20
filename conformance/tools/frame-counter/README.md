@@ -246,7 +246,11 @@ For Chrome use `--browser chrome --clear-height 1080 --chrome-screencast`
 with the same clipped seek fixture. This records full-size JPEGs at quality
 90 from every DevTools screencast notification. Keep the original frame
 numbers when comparing `pairs.txt` to the JPEGs. Compression can finish
-out of order. `timing.json` includes the capture times in milliseconds
+out of order. Two 16-pixel corner markers update about every 20 ms so
+Chrome keeps sending screenshots during pauses. Both are outside the
+counter strips. Recording stops before the event log is copied to Node.
+`timing.json` includes the marker update count (`screencast.markerChanges`),
+the capture times in milliseconds
 (`screencast.frameMs`), arrival times in seconds (`receiptSeconds`) and
 the list of original frame numbers in capture order (`order`). The screen
 check uses that order and the capture clock. Equal or missing timestamps
@@ -270,7 +274,11 @@ relative to probe start. `screen.longestSampleMs` measures recorder gaps.
 With complete coverage and valid timestamps, `screen.late` reports gaps
 over 60 ms between distinct window pictures during continuous playback.
 Otherwise it is null because request boundaries cannot be assigned
-reliably. Both recorder and playback gaps over 60 ms fail the run.
+reliably. If only pictures are missing, `screen.partial` reports a
+separate count and late intervals for adjacent changes whose positions
+are identical in every possible alignment. Ambiguous visits and intervals
+across a missing picture are excluded. Partial coverage always fails.
+Both recorder and playback gaps over 60 ms fail the run.
 Window pixels describe the browser surface. Physical display timing
 still needs separate device testing.
 

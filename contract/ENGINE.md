@@ -58,8 +58,10 @@ rate changes and source teardown discard unused pictures. The native drop counte
 remains independent of the pictures delivered to the canvas.
 After a live seek, an early timestamped successor can arrive during the same
 refresh as the preview. If the MP4 index confirms the successor within one
-microsecond, allow the preview about 8 ms total before replacing it. This
-includes time already spent rendering. A new seek or pause cancels the swap.
+microsecond, reserve about half a 60 Hz refresh for the preview. When
+the following picture is still early, wait for its media boundary within
+one refresh of the preview. Both limits include time spent rendering the
+successor. Cancel the swap on a new seek or pause.
 
 On the untagged RGB path a seek can replace the sample timestamp with the requested position.
 For a readable progressive MP4 served over HTTP(S), the presenter resolves that position to

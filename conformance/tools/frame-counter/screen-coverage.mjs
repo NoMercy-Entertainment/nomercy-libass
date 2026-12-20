@@ -45,7 +45,7 @@ export function screenCoverage(paints, rows, times) {
     else unexpected.push(visible[--j]);
   }
   const complete = expected > 0 && !missed.length && !unexpected.length && !invalid.length;
-  // Attribute intervals to requests only for a complete match. The
+  // Report a full timing verdict only for a complete match. The
   // first preview is intentionally paused until playback is resumed.
   if (complete && times && clockValid) {
     for (let k = 1; k < observed; k++) {
@@ -55,8 +55,42 @@ export function screenCoverage(paints, rows, times) {
       if (gapMs > 60) late.push({ ...submitted[k], gapMs });
     }
   }
+  // A dropped screenshot can otherwise hide every other slow change.
+  // Keep the run failed. Only diagnose intervals fixed in every possible
+  // placement of the recorded sequence, with no extra or invalid frames.
+  const partial = times && clockValid && missed.length && !unexpected.length && !invalid.length
+    ? partialIntervals(submitted, visible, times) : undefined;
   return { expected, observed, matched: counts[expected][observed], missed: missed.reverse(),
     unexpected: unexpected.reverse(), invalid, complete,
     ...(times && { clockValid, longestSampleMs, late: complete && clockValid ? late : null }),
+    ...(partial && { partial }),
     passed: complete && clockValid && longestSampleMs <= 60 && !late.length };
+}
+
+function partialIntervals(submitted, visible, times) {
+  // The caller established that visible is a subsequence of submitted.
+  // Earliest and latest greedy matches bound every valid placement.
+  const earliest = [];
+  let i = 0;
+  for (const sample of visible) {
+    while (submitted[i].picture !== sample.picture) i++;
+    earliest.push(i++);
+  }
+  i = submitted.length - 1;
+  for (let j = visible.length - 1; j >= 0; j--) {
+    while (submitted[i].picture !== visible[j].picture) i--;
+    if (earliest[j] !== i) earliest[j] = -1;
+    i--;
+  }
+  const late = [];
+  let measured = 0;
+  for (let j = 1; j < visible.length; j++) {
+    const k = earliest[j];
+    if (k <= 0 || earliest[j - 1] !== k - 1 ||
+        (k === 1 && submitted[k].request === 0) || submitted[k].request !== submitted[k - 1].request) continue;
+    measured++;
+    const gapMs = times[visible[j].index] - times[visible[j - 1].index];
+    if (gapMs > 60) late.push({ ...submitted[k], gapMs });
+  }
+  return { measured, late };
 }

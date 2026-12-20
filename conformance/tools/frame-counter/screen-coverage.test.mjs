@@ -51,3 +51,26 @@ test('checks the live window clock, excluding only the paused preview and seek b
   times.pop();
   assert.equal(check().passed, false);
 });
+
+test('a missing picture preserves only certain timing evidence and never passes', () => {
+  const rows = samples(479, 480, 1079, 479, 480);
+  const check = () => screenCoverage(paints, rows, [0, 100, 200, 300, 367]);
+  const result = check();
+  assert.equal(result.passed, false);
+  assert.equal(result.late, null);
+  assert.deepEqual(result.partial, { measured: 1, late: [{ index: 6, request: 2, picture: 480, gapMs: 67 }] });
+  rows[1][3] = '-';
+  assert.equal(check().partial, undefined);
+});
+
+test('never attributes ambiguous visits, or a gap spanning an unseen picture, to a single change', () => {
+  const repeat = screenCoverage(paints, samples(479, 480), [0, 100]);
+  assert.deepEqual(repeat.partial, { measured: 0, late: [] });
+  const sequence = [600, 601, 602, 603].map(picture => ({ picture, request: 2 }));
+  const rows = samples(600, 602, 603);
+  const lost = screenCoverage(sequence, rows, [0, 90, 130]);
+  assert.deepEqual(lost.partial, { measured: 1, late: [] });
+  assert.equal(lost.passed, false);
+  assert.equal(screenCoverage(sequence, rows, [0, 0, 130]).partial, undefined);
+  assert.equal(screenCoverage(sequence, samples(600, 607, 603), [0, 40, 80]).partial, undefined);
+});

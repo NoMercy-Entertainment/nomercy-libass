@@ -272,6 +272,29 @@ it.each(['play', 'seek', 'pause'])('holds an early timestamped successor for a s
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it.each([
+  { elapsed: 0, lead: 14, held: 13, released: 14 },
+  { elapsed: 10, lead: 12, held: 5, released: 6 },
+  { elapsed: 18, lead: 14, held: 0, released: 0 },
+  { elapsed: 0, lead: 0, held: 0, released: 0 },
+])('paces a clipped preview against its media boundary ($elapsed ms elapsed, $lead ms early)',
+  async ({ elapsed, lead, held, released }) => {
+    const { video, shown, presenter, timestamp } = await preview();
+    await vi.advanceTimersByTimeAsync(elapsed);
+    video.currentTime = (120 - lead) / 1000;
+    timestamp(120000);
+    const next = presenter.present({ mediaTimeMs: 120, discontinuity: 1, rate: 1, recoveredCount: 6 }, video);
+    if (held) {
+      await vi.advanceTimersByTimeAsync(held);
+      expect(shown.at(-1)).toBe(80000);
+    }
+    await vi.advanceTimersByTimeAsync(released - held);
+    expect(shown.at(-1)).toBe(120000);
+    await next;
+    presenter.reset();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
 it('paints the recovered picture and its own ASS time once despite a late native callback', async () => {
   const { video, frames, shown, presenter, render, timestamp } = await preview();
   video.currentTime = 0.12;
