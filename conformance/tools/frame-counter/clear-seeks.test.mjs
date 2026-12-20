@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkSeekDuration, episodeCoverage, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
+import { checkSeekDuration, episodeCoverage, nativeControlResult, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
 
 test('requires each episode picture independently on the canvas and in the window', () => {
   const paints = Array.from({ length: 1078 }, (_, i) => ({ request: 1, picture: 2784 + i, subtitle: 2784 + i }));
@@ -255,4 +255,26 @@ test('rejects a matching RGB capture reused on a later visit to the same target'
   const previews = summarizePreviews(trial, 83);
   assert.equal(previews.passed, false);
   assert.deepEqual(previews.changes, [{ request: 2, target: 20, reason: 'missing-capture', due: false }]);
+});
+
+test('native control rejects missing coverage, slow recording, stutter and visible subtitles', () => {
+  const measurement = {
+    requests: [{ target: 20, at: 1 }], starts: [{ request: 0, at: 2 }],
+    seeks: [{ request: 0, at: 3, seconds: 20 }], finalTime: 21, drops: 0,
+    refresh: { valid: true }, missingMarker: [],
+  };
+  const rows = Array.from({ length: 101 }, () => ['0', '0', '479', '0']);
+  const cadence = { valid: true, longestSampleMs: 60, late: [], skipped: [] };
+  const verdict = (changes, timing, samples = rows, errors = []) =>
+    nativeControlResult({ ...measurement, ...changes }, [20], { ...cadence, ...timing }, samples, errors);
+  assert.equal(verdict().cadencePassed, true);
+  assert.equal('passed' in verdict(), false);
+  for (const changes of [{ drops: 1 }, { seeks: [] }, { missingMarker: [2] },
+    { refresh: { valid: false } }, { finalTime: 20.5 }])
+    assert.equal(verdict(changes).cadencePassed, false);
+  for (const timing of [{ valid: false }, { longestSampleMs: 60.01 }, { skipped: [1] }, { late: [1] }])
+    assert.equal(verdict({}, timing).cadencePassed, false);
+  assert.equal(verdict({}, {}, rows.slice(1)).valid, false);
+  assert.equal(verdict({}, {}, rows.with(50, ['50', '1', '480', '480'])).valid, false);
+  assert.equal(verdict({}, {}, rows, ['playback error']).valid, false);
 });

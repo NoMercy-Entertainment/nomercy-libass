@@ -10,9 +10,9 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
-import { checkSeekDuration, episodeCoverage, playSeeks, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
+import { checkSeekDuration, episodeCoverage, nativeControlResult, playSeeks, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
 import { installCounterReader, monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
-import { screenCoverage } from './screen-coverage.mjs';
+import { screenCoverage, windowCadence } from './screen-coverage.mjs';
 import { captureWindow } from './window-capture.mjs';
 import { createCapture, orderScreencast, recordPlayback } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
@@ -26,6 +26,7 @@ const { values, positionals: [output] } = parseArgs({
     clip: { type: 'string' },
     'clearkey-clip': { type: 'string' },
     'chrome-screencast': { type: 'boolean', default: false },
+    'firefox-native-control': { type: 'boolean', default: false },
     'firefox-refresh': { type: 'boolean', default: false },
     'firefox-window': { type: 'boolean', default: false },
     'episode-scene': { type: 'boolean', default: false },
@@ -109,6 +110,9 @@ const fonts = episode ? fs.readdirSync(fontDir, { withFileTypes: true })
 if (episode && !fonts.length) throw Error('Missing episode fonts');
 const intervalMs = episode ? 45000 : Number(values['interval-ms'] ?? '500');
 if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) throw Error('Expected a positive interval in milliseconds');
+const nativeControl = values['firefox-native-control'];
+if (nativeControl && (!refresh || episode || intervalMs > 1000))
+  throw Error('--firefox-native-control requires --firefox-refresh and clipped seeks at up to 1000 ms');
 const shortJumps = [8, 2, 11, 4, 9, 7, 3, 10, 5, 12];
 // The target 45 s leaves only 3.292 ms of picture 1078. Return to it
 // from three different GOP positions and finish with an ordinary seek.
@@ -132,11 +136,11 @@ async function measure(page, url, resume) {
   await page.goto(new URL('/e2e/fixture-full.html', url).href);
   await page.waitForFunction(() => window.__playerReady);
   await page.addStyleTag({ content: `#player{width:${viewport.width}px!important;height:${viewport.height}px!important}body{overflow:hidden}` });
-  await page.evaluate(async fontCount => {
+  await page.evaluate(async ({ fontCount, nativeControl }) => {
     const p = window.player;
     if (window.AssSubtitlesPlugin?.id !== 'ass-subtitles') throw Error('Expected the ass-subtitles player plugin');
     const fonts = Array.from({ length: fontCount }, (_, i) => new URL('/episode-font/' + i, location.href).href);
-    p.addPlugin(window.AssSubtitlesPlugin, { workerUrl: '/libass-worker/renderer.js', ...(fontCount ? { fonts } : {}) });
+    if (!nativeControl) p.addPlugin(window.AssSubtitlesPlugin, { workerUrl: '/libass-worker/renderer.js', ...(fontCount ? { fonts } : {}) });
     p.setup({ playlist: [{ id: 'one', file: new URL('/clock.mp4', location.href).href }], muted: true, autoPlay: true });
     await p.ready();
     // The control gradient covers the top codes while paused and after a seek.
@@ -144,9 +148,9 @@ async function measure(page, url, resume) {
       const { DesktopUiPlugin } = await import('/src/plugins/desktop-ui/index.ts');
       p.getPlugin(DesktopUiPlugin).disable();
     }
-  }, fonts.length);
+  }, { fontCount: fonts.length, nativeControl });
   await page.waitForFunction(() => window.player.videoElement.readyState >= 2);
-  if (resume || clipped) await page.evaluate(installCounterReader);
+  if (resume || (clipped && !nativeControl)) await page.evaluate(installCounterReader);
   if (resume) {
     try {
       const result = await page.evaluate(playResume, { start: resume.start, ...viewport });
@@ -162,10 +166,36 @@ async function measure(page, url, resume) {
     const duration = await page.evaluate(() => window.player.videoElement.duration);
     checkSeekDuration(duration, requested);
     if (episode && duration < 162) throw Error('Generate at least 162 seconds with ep-pattern.py');
+    if (nativeControl) return await measureNativeControl(page, errors, requested, duration);
     return await measureClear(page, errors, requested, duration);
   } finally {
     await page.evaluate(() => window.player.dispose());
   }
+}
+
+async function measureNativeControl(page, errors, requested, duration) {
+  await page.evaluate(() => {
+    const video = window.player.videoElement;
+    video.pause();
+    video.currentTime = 5;
+  });
+  await page.waitForFunction(() => {
+    const video = window.player.videoElement;
+    return video.readyState >= 2 && !video.seeking && Math.abs(video.currentTime - 5) < 0.1;
+  });
+  await page.waitForTimeout(200);
+  const options = { targets: jumps, interval: intervalMs, clipped, nativeControl: true };
+  const { measurement, rows, times, probe } = await captureWindow(page, output,
+    () => page.evaluate(playSeeks, options), true);
+  const browser = page.context().browser().version();
+  return () => {
+    const cadence = windowCadence(requested, rows, times, probe);
+    const result = nativeControlResult(measurement, requested, cadence, rows, errors);
+    const report = { control: 'video-only', browser, firefoxUserPrefs, duration, jumps: requested, intervalMs,
+      viewport, ...measurement, captured: rows.length, errors, ...result };
+    fs.writeFileSync(path.join(output, 'native-control.json'), JSON.stringify(report, null, 2) + '\n');
+    if (!result.cadencePassed) throw Error('Video-only control failed. See ' + output);
+  };
 }
 
 async function measureClear(page, errors, requested, duration) {
@@ -215,6 +245,7 @@ function verifyClear(browser, errors, requested, duration, canvas, { measurement
     measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
   const report = { browser, firefoxUserPrefs, duration, jumps: requested, intervalMs,
     ...(episode && { episode: { fonts: fonts.length, complementaryCounters: true, coverage } }),
+    ...(refresh && !episode && intervalMs <= 1000 && { cadence: windowCadence(requested, rows, times, probe) }),
     viewport, canvas, ...measurement, ...assessment, previews, delivery, screen,
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');

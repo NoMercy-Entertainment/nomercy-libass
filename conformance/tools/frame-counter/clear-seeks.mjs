@@ -23,11 +23,14 @@ export function episodeCoverage(paints, rows) {
 
 // Run in the real player. Assign events to the latest *request* so that
 // one delayed seeked event cannot silently shift every subsequent result.
-export async function playSeeks({ targets, interval, clipped, episode }) {
+export async function playSeeks({ targets, interval, clipped, episode, nativeControl }) {
   const player = window.player;
   const video = player.videoElement;
-  const presenter = player.getPlugin(window.AssSubtitlesPlugin).presenter;
-  if (video.mediaKeys || typeof presenter?.commit !== 'function') throw Error('Expected the clear ASS counter');
+  const presenter = nativeControl ? undefined : player.getPlugin(window.AssSubtitlesPlugin).presenter;
+  if (video.mediaKeys || (!nativeControl && typeof presenter?.commit !== 'function'))
+    throw Error('Expected the clear ASS counter');
+  if (nativeControl && document.querySelector('canvas.nomercy-libass-box'))
+    throw Error('Unexpected ASS canvas in video-only control');
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const requests = [], starts = [], seeks = [], paints = [];
   let sequence = 0;
@@ -41,15 +44,15 @@ export async function playSeeks({ targets, interval, clipped, episode }) {
     requests.push({ sequence: sequence++, target, at: performance.now(), pending: video.seeking });
     video.currentTime = target;
   };
-  const { commit, capture, present } = presenter;
+  const { commit, capture, present } = presenter ?? {};
   const events = [];
   const packets = new WeakMap();
-  const readPair = clipped ? window.counterReader(video, document.querySelector('canvas.nomercy-libass-box'), episode) : null;
+  const readPair = clipped && presenter ? window.counterReader(video, document.querySelector('canvas.nomercy-libass-box'), episode) : null;
   const sample = () => {
     const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
     return { ...stamp(), totalVideoFrames, droppedVideoFrames };
   };
-  if (clipped) {
+  if (clipped && presenter) {
     presenter.present = function (time, source) {
       events.push({ ...sample(), type: 'present', mediaTimeMs: time.mediaTimeMs,
         display: time.display, recoveredCount: time.recoveredCount });
@@ -65,7 +68,7 @@ export async function playSeeks({ targets, interval, clipped, episode }) {
       return packet;
     };
   }
-  presenter.commit = function (frame, mediaTimeMs, packet) {
+  if (presenter) presenter.commit = function (frame, mediaTimeMs, packet) {
     const begin = episode ? performance.now() : undefined;
     const result = commit.call(this, frame, mediaTimeMs, packet);
     if (requests.length && readPair) {
@@ -100,12 +103,12 @@ export async function playSeeks({ targets, interval, clipped, episode }) {
     await wait(800);
     video.pause();
     await wait(300);
-    return { requests, starts, seeks, paints, finalTime: video.currentTime, ...(clipped && {
-      events, resumedAt, drops: video.getVideoPlaybackQuality().droppedVideoFrames - initialDrops, readback: readPair.finish(),
+    return { requests, starts, seeks, paints: nativeControl ? undefined : paints, finalTime: video.currentTime, ...(clipped && {
+      events, resumedAt, drops: video.getVideoPlaybackQuality().droppedVideoFrames - initialDrops, readback: readPair?.finish(),
     }) };
   } finally {
-    presenter.commit = commit;
-    if (clipped) {
+    if (presenter) presenter.commit = commit;
+    if (clipped && presenter) {
       presenter.present = present;
       presenter.capture = capture;
       readPair.dispose();
@@ -232,4 +235,16 @@ export function summarizePreviews({ requests, events, paints }, movieStartMs) {
     changes.push({ request, target, expected, observed, capturedMs, remainingMs, due });
   }
   return { exact, total: requests.length, changes, passed: requests.length > 0 && changes.every(c => c.due) };
+}
+
+// A control can establish browser cadence only. Keep this result separate
+// from the player's pixel alignment and preview verdicts.
+export function nativeControlResult(measurement, requested, cadence, rows, errors) {
+  const { ordered, onTarget } = summarizeSeeks({ ...measurement, paints: [] }, requested);
+  const valid = !errors.length && !measurement.missingMarker.length && measurement.refresh.valid &&
+    measurement.finalTime > requested.at(-1) + 0.5 && ordered && onTarget === requested.length &&
+    cadence.valid && rows.length > 100 && rows.every(row => row[3] === '0');
+  const cadencePassed = valid && measurement.drops === 0 && cadence.longestSampleMs <= 60 &&
+    !cadence.late.length && !cadence.skipped.length;
+  return { ordered, onTarget, cadence, valid, cadencePassed };
 }

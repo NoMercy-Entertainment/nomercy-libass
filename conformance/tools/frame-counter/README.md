@@ -340,6 +340,28 @@ cannot establish physical display timing. An unreadable, reversed or
 frozen reference invalidates the diagnostic run. All player and screen
 checks still apply, including the 60 ms limit.
 
+For a video-only control, repeat that Windows command with
+`--firefox-native-control`, keeping `--firefox-refresh`, the clip, ASS path,
+player and seek interval identical. Use the regular clipped sequence with
+an interval of at most 1000 ms. Use a fresh output folder per trial. Run
+control, ASS, ASS, control to expose changes in machine load. The control
+uses the same player and seek schedule without installing the ASS plugin.
+It writes `native-control.json`, never an ASS verdict. The overlay column
+must be zero throughout. A nonzero exit can mean the control itself stuttered.
+Check `valid` before using its numbers and `cadencePassed` for the
+60 ms, skipped-picture and decoder-drop checks.
+
+Compare `cadence` in the control and ASS reports. Both use the video bar
+alone, merge repeated readings and count intervals within each visit. The
+first transition after the initial pause is excluded from elapsed times.
+`first` lists the first visible picture for each visit and `exact` counts
+matches to the sample containing the target. A clipped preview may start
+one sample later. Missing visits, ambiguous order, bad clocks or a visit
+without a playback interval invalidate this comparison. Use `skipped` for
+jumps over intermediate pictures and `late` for observed intervals above
+60 ms. These are window samples. A missing picture may be a missed read.
+The ASS verdict still requires all original timing and pixel checks.
+
 Each entry in `paints` records the last callback ID at commit as `refresh`.
 For consecutive commits with IDs A and B, callbacks A+1 through B ran
 between them, even if the millisecond timestamps tie. Check which of these

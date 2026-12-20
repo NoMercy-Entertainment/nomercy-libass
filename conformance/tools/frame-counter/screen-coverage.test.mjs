@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { screenCoverage } from './screen-coverage.mjs';
+import { screenCoverage, windowCadence } from './screen-coverage.mjs';
 
 const paints = [
   { request: 0, picture: 479 }, { request: 0, picture: 479 }, { request: 0, picture: 480 },
@@ -102,4 +102,41 @@ test('one sighting gives no minimum span even with unambiguous partial coverage'
   assert.deepEqual(result.partial.late, [
     { ...sequence[2], index: 2, gapMs: 64, from: 0, to: 1, observedSpanMs: 0, refreshSteps: 2 },
   ]);
+});
+
+function cadence(numbers, times, targets = [20, 20, 45]) {
+  const rows = numbers.map((n, i) => [String(i), '0', String(n), '0', String(-n)]);
+  const probe = { starts: times.map(t => t - 1), codes: numbers.map((_, i) => i + 1) };
+  return windowCadence(targets, rows, times, probe);
+}
+
+test('compare visible video without using a subtitle or presenter as the time reference', () => {
+  const c = cadence([119, 479, 479, 480, 481, 479, 480, 1079, 1080],
+    [1, 200, 500, 600, 660, 850, 895, 1100, 1150]);
+  assert.ok(c.valid);
+  assert.equal(c.intervals, 3);
+  assert.equal(c.exact, 2);
+  assert.equal(c.longestSampleMs, 300);
+  assert.deepEqual(c.first, [479, 479, 1079]);
+  assert.deepEqual(c.late, []);
+  assert.deepEqual(c.skipped, []);
+});
+
+test('record late displays and missing pictures even with a complete seek sequence', () => {
+  const c = cadence([479, 480, 480, 481, 479, 481, 1078, 1079],
+    [1, 300, 367, 375, 700, 742, 1000, 1061]);
+  assert.ok(c.valid);
+  assert.equal(c.intervals, 3);
+  assert.deepEqual(c.late.map(x => [x.request, x.gapMs, x.observedSpanMs]), [[0, 75, 66], [2, 61, 0]]);
+  assert.deepEqual(c.skipped, [{ request: 1, from: 479, to: 481 }]);
+});
+
+test('reject an ambiguous native sequence, clock, counter, or missing visit', () => {
+  const v = [479, 480, 481, 479, 480, 1078, 1079];
+  const t = [1, 300, 340, 650, 694, 900, 946];
+  for (const bad of [[], v.slice(3), v.slice(0, -1), v.with(3, -1), v.with(3, 482),
+    v.with(4, 119), v.with(5, 1080), v.with(4, 478), v.with(2, 480)])
+    assert.equal(cadence(bad, t.slice(0, bad.length)).valid, false);
+  for (const times of [t.slice(1), t.with(1, NaN), t.with(3, 339), t.with(2, 300)])
+    assert.equal(cadence(v, times).valid, false);
 });
