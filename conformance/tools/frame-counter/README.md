@@ -478,6 +478,19 @@ pixels on every picture against the Kotlin compositor running on a
 separate libass instance. It checks the original and stamped tracks.
 The counter pass also requires the exact stamp at every timestamp.
 
+Add `--scene-counters` to that command for the moving sign regression.
+The complete counter track exceeds the 4 MiB read-ahead indexing limit.
+The additional pass keeps the original script intact and inserts just the
+counter events overlapping this scene. The script checks the original
+bytes against the full track before filtering. The generated track stays
+in memory on the host. Its hash is stored under `scene-counter`.
+
+The original and scene-only passes must both reuse queued pictures at
+120995 and 121037 ms. The full counter pass still checks all 897 pictures
+and stamps even when it runs on demand. Check `scene-counter.csv` for the
+additional pixel, stamp and queue results. These CPU checks exclude video
+decoding, composition on the display and smoothness during playback.
+
 For each frame, `uploads` counts the contiguous writes and `upload_pixels`
 sums their areas, including erasure of the previous image. These are CPU
 copies into the test texture. No GL calls or display events are timed.
