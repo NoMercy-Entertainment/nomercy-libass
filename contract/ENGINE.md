@@ -40,7 +40,24 @@ the frame timestamp in microseconds divided by 1000 for the ASS clock. Some brow
 an 8-bit RGB frame with no colour metadata and whole-second timestamps. The presenter then
 uses the callback's media time and waits for the playback clock if the callback is early.
 
-On that RGB path a seek can replace the sample timestamp with the requested position.
+For timestamped SDR frames a playing seek at normal speed can use WebCodecs to
+recover a picture skipped by the native video surface. This requires a same-origin,
+clear progressive AVC MP4, a single video track, byte ranges, at most 1080p and a
+browser reporting at least 8 GB of memory and four logical processors. Mobile and
+data-saving clients opt out when the browser reports those flags. The presenter
+reads at most 512 KiB of sample data per seek, decodes at most 64 packets and keeps
+up to eight successors for at most 350 ms. Repeated seeks on the same loaded
+track can reuse up to eight compressed ranges sharing a 512 KiB budget.
+No-store, no-cache and zero max-age responses are excluded.
+The presenter checks the last painted timestamp
+against the movie index and prefers the native packet. If the surface is late,
+or jumps one sample ahead while both pictures are buffered, the presenter can
+supply the immediate successor, allowing 4 ms for upload. The
+replacement supplies both the pixels and the ASS timestamp. Pause, new seeks,
+rate changes and source teardown discard unused pictures. The native drop counter
+remains independent of the pictures delivered to the canvas.
+
+On the untagged RGB path a seek can replace the sample timestamp with the requested position.
 For a readable progressive MP4 served over HTTP(S), the presenter resolves that position to
 the preceding or coincident sample using the decoding times, composition offsets and edit
 list in the movie header. It reuses the table until the media element changes source.

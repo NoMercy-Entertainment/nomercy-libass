@@ -2,6 +2,7 @@ import type { PresentationTime, RenderedFrame, TrackRenderer } from './contract.
 import { advanceVideoTime, decodedTrackTime, nextVideoSample, subtitleOffsetMs, videoSampleTime } from './mp4-timeline.js';
 
 import { mediaSourceClock, mediaSourceSample } from './media-source.js';
+import { SeekRecovery } from './seek-recovery.js';
 import { OverlayCounter } from './overlay-counter.js';
 
 // A seek can leave less than one 60 Hz refresh on the current
@@ -92,6 +93,7 @@ export class FramePresenter {
   private expiry: ReturnType<typeof setTimeout> | undefined;
   private overlayOnly = false;
   private callbackClock = false;
+  private recovery: SeekRecovery | undefined;
   private running: Promise<RenderedFrame> | undefined;
   private waiting: { time: PresentationTime; resume: () => void; cancel: () => void } | undefined;
   private queued = 0;
@@ -132,6 +134,8 @@ export class FramePresenter {
   }
 
   private cancelQueue(): void {
+    this.recovery?.close();
+    this.recovery = undefined;
     this.finishPreview?.();
     this.waiting?.cancel();
     this.waiting = undefined;
@@ -184,6 +188,15 @@ export class FramePresenter {
   private prepareClearSeek(video: HTMLVideoElement, discontinuity: number): void {
     const serial = this.serial;
     const position = video.currentTime * 1000;
+    if (this.paired?.timestamped && !this.callbackClock) {
+      this.recovery = SeekRecovery.start(video, () => this.paired?.time.discontinuity === discontinuity
+        ? this.packetTimeMs(video) : undefined, () => {
+        if (this.running || video.readyState < 2) return;
+        const recoveredCount = video.getVideoPlaybackQuality?.().totalVideoFrames;
+        void this.present({ mediaTimeMs: video.currentTime * 1000, rate: 1, discontinuity, recoveredCount }, video)
+          .catch(() => { /* Keep the native video callback active. */ });
+      });
+    }
     const next = nextVideoSample(video, position);
     if (this.callbackClock && next === undefined) return;
     const before = this.callbackClock && next !== undefined && next - position <= shortTailMs
@@ -365,6 +378,8 @@ export class FramePresenter {
   }
 
   private releaseVideo(): void {
+    this.recovery?.close();
+    this.recovery = undefined;
     this.finishPreview?.();
     if (this.paired?.seeking) {
       this.cancelPreview?.();
@@ -397,6 +412,9 @@ export class FramePresenter {
     // Use the callback and, after seeks, the source sample table.
     this.callbackClock = !transfer && ['BGRA', 'BGRX', 'RGBA', 'RGBX'].includes(frame.format ?? '');
     const sdr = transfer && ['bt709', 'iec61966-2-1', 'smpte170m'].includes(transfer);
+    if (this.recovery && this.paired?.timestamped && !this.paired.seeking && this.paired.source === video &&
+        sdr && !untimedNv12(frame) && Math.abs(frame.timestamp / 1000 - at) <= 250)
+      return this.recovery.select(frame, this.paired.time.mediaTimeMs);
     if (this.callbackClock || (sdr && (untimedNv12(frame) || Math.abs(frame.timestamp / 1000 - at) <= 250)) ||
         (trackRgb(frame) && Number.isFinite(frame.timestamp))) return frame;
     frame.close();
@@ -422,7 +440,8 @@ export class FramePresenter {
     const last = this.paired;
     return !!last && !last.seeking && !video.paused && video.playbackRate === 1 &&
       time.rate === 1 && last.time.rate === 1 && last.source === video && last.url === video.currentSrc &&
-      time.discontinuity === last.time.discontinuity && last.time.mediaTimeMs === at &&
+      time.discontinuity === last.time.discontinuity &&
+      (last.time.mediaTimeMs === at || !!this.recovery?.stale(last.time.mediaTimeMs, at)) &&
       last.frame.kind !== 'held' && this.current(last.frame);
   }
 

@@ -1,3 +1,4 @@
+import { avcTrack, seekPlan, type AvcTrack } from './mp4-avc.js';
 import { box, child, children, readSpan, videoTrack, type Span } from './mp4-boxes.js';
 
 // A seek can trim the first decoded sample to the seek position in the
@@ -41,13 +42,13 @@ function table(stbl: DataView, scale: number, start: number): Float64Array | und
       }
     }
     if (sample !== count) return;
-    pts.sort();
   }
   for (let i = 0; i < count; i++) pts[i] = pts[i]! * 1000 / scale;
   return pts;
 }
 
 interface Timeline {
+  avc?: AvcTrack;
   index: Float64Array;
   editMs: number;
   gapMs: number;
@@ -58,7 +59,7 @@ export function presentationTimes(moov: DataView): Float64Array | undefined {
   return timeline(moov)?.index;
 }
 
-function timeline(moov: DataView): Timeline | undefined {
+function timeline(moov: DataView, decode = false): Timeline | undefined {
   if (child(moov, 'mvex')) return; // fragmented files need per-fragment timestamps
   let result: Timeline | undefined;
   for (const track of children(moov, 'trak')) {
@@ -103,7 +104,11 @@ function timeline(moov: DataView): Timeline | undefined {
     const index = table(samples, scale, start);
     if (!index) return;
     if (gapMs) for (let i = 0; i < index.length; i++) index[i] = index[i]! + gapMs;
-    result = { index, editMs: start * 1000 / scale - gapMs, gapMs, segmentMs };
+    const avc = decode ? avcTrack(samples, index) : undefined;
+    const sorted = avc ? index.slice() : index;
+    if (child(samples, 'ctts')) sorted.sort();
+    result = { index: sorted, editMs: start * 1000 / scale - gapMs, gapMs, segmentMs };
+    if (avc) result.avc = avc;
   }
   return result;
 }
@@ -191,9 +196,10 @@ async function indexedTimeline(
   return { index: Float64Array.from(times), editMs: 0, gapMs: 0, segmentMs: durationMs };
 }
 
-async function metadata(url: string, credentials: RequestCredentials, signal: AbortSignal, durationMs: number) {
+async function metadata(url: string, credentials: RequestCredentials, signal: AbortSignal, durationMs: number, decode: boolean) {
   async function range(from: number, length: number) {
     const response = await fetch(url, {
+      ...(decode ? { mode: 'same-origin', redirect: 'error' } as const : {}),
       signal, credentials, headers: { Range: 'bytes=' + from + '-' + (from + length - 1) },
     });
     const size = Number(response.headers.get('content-length'));
@@ -220,7 +226,7 @@ async function metadata(url: string, credentials: RequestCredentials, signal: Ab
           ? new DataView(data.buffer, pos + header, length - header)
           : await range(from + pos + header, length - header);
         if (!from && child(payload, 'mvex')) return indexedTimeline(payload, data, pos + length, durationMs, range);
-        return timeline(payload);
+        return timeline(payload, decode);
       }
       pos += length;
     }
@@ -265,7 +271,7 @@ export function advanceVideoTime(video: HTMLVideoElement, previous: number, step
   if (next !== undefined && Math.abs(next - video.currentTime * 1000) < 250) return next;
 }
 
-async function readTimeline(video: HTMLVideoElement): Promise<Timeline | undefined> {
+async function readTimeline(video: HTMLVideoElement, decode = false): Promise<Timeline | undefined> {
   const url = video.currentSrc;
   if (!url || video.srcObject || video.mediaKeys || !/^https?:/iu.test(url)) return;
   let entry = cache.get(video);
@@ -273,7 +279,7 @@ async function readTimeline(video: HTMLVideoElement): Promise<Timeline | undefin
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 200);
     const credentials = video.crossOrigin === 'use-credentials' ? 'include' : 'same-origin';
-    const times = metadata(url, credentials, controller.signal, video.duration * 1000).catch(() => undefined)
+    const times = metadata(url, credentials, controller.signal, video.duration * 1000, decode).catch(() => undefined)
       .finally(() => clearTimeout(timeout));
     entry = { url, times };
     cache.set(video, entry);
@@ -286,6 +292,13 @@ async function readTimeline(video: HTMLVideoElement): Promise<Timeline | undefin
   if (!times || cache.get(video) !== entry) return;
   entry.index ??= times.index;
   return times;
+}
+
+// Timestamped packets use the movie clock including any leading empty edit.
+export async function avcSeekPlan(video: HTMLVideoElement, position: number) {
+  const times = await readTimeline(video, true);
+  if (!times?.avc || video.mediaKeys) return;
+  return seekPlan(times.avc, times.index, sampleIndex(times.index, position));
 }
 
 export async function videoSampleTime(video: HTMLVideoElement, ms: number, after?: number): Promise<number> {
