@@ -28,7 +28,14 @@ def sample(gray):
         squares = gray[:, left:left + 768].reshape(48, 16, 48)
         return decode(np.rint(squares.mean(axis=(0, 2))))
 
-    return int(marker.min()), counter(30), counter(1122)
+    # A blank white window also passes a white-only marker check.
+    dark = gray[:, 1056:1088].reshape(6, 8, 4, 8).mean(axis=(1, 3))
+    return int(min(marker.min(), 255 - dark.max())), counter(30), counter(1122)
+
+
+def refresh_code(gray):
+    cells = gray[:, 832:864].reshape(4, 12, 4, 8).mean(axis=(1, 3))
+    return decode(cells.ravel())
 
 
 def windows_api():
@@ -53,7 +60,7 @@ def windows_api():
     return user, gdi
 
 
-def capture(token, stop):
+def capture(token, stop, refresh=False):
     user, gdi = windows_api()
     windows = []
     title, name = c.create_unicode_buffer(512), c.create_unicode_buffer(128)
@@ -74,7 +81,7 @@ def capture(token, stop):
     rect = w.RECT()
     if not user.GetClientRect(hwnd, c.byref(rect)) or rect.right != 1920 or rect.bottom < 1080:
         raise RuntimeError("Expected a 1920x1080 viewport at 100% scaling")
-    # Browser chrome is above the viewport. The white reference block
+    # Browser chrome is above the viewport. The two-tone reference block
     # confirms this position on every read, including the first one.
     y = rect.bottom - 1080 + 195
     memory = gdi.CreateCompatibleDC(None)
@@ -108,8 +115,10 @@ def capture(token, stop):
                 user.ReleaseDC(hwnd, source)
             at = time.perf_counter()
             gray = pixels[:, :, 1].astype(np.uint16) * 2 + pixels[:, :, 0] + pixels[:, :, 2]
-            marker, video, overlay = sample(gray // 4)
-            print(f"{(at - start) * 1000:.3f},{marker},{video},{overlay}", flush=True)
+            gray //= 4
+            marker, video, overlay = sample(gray)
+            suffix = f",{refresh_code(gray)},{(before - start) * 1000:.3f}" if refresh else ""
+            print(f"{(at - start) * 1000:.3f},{marker},{video},{overlay}{suffix}", flush=True)
             time.sleep(max(0, .005 - (time.perf_counter() - before)))
     finally:
         if previous:
@@ -120,4 +129,4 @@ def capture(token, stop):
 
 
 if __name__ == "__main__":
-    capture(sys.argv[1], Path(sys.argv[2]))
+    capture(sys.argv[1], Path(sys.argv[2]), "--refresh" in sys.argv[3:])

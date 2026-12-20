@@ -277,12 +277,13 @@ to the clipped Firefox command above. This opens a dedicated Firefox
 test window at 100% scaling. Keep it visible, unobstructed and at its
 original size. Use Python 3.11 or newer with NumPy. The probe samples
 a 48-pixel strip of the test window about every 5 ms, without saving
-screenshots. It checks a white marker in the gap between the counters.
-A missing marker invalidates the run. Only the generated clear fixture
-is supported.
+screenshots. The gap between the counters contains white and black
+reference patches so a blank window fails even when it is entirely white.
+Only the generated clear fixture is supported.
 
-`surface.csv` records monotonic sample times in milliseconds, minimum
-marker brightness, and both counter readings. `pairs.txt` uses seconds
+`surface.csv` records monotonic sample times in milliseconds, a marker
+score (the lower of white brightness and inverted black brightness,
+minimum 240 on every sample), and both counter readings. `pairs.txt` uses seconds
 relative to probe start. `screen.longestSampleMs` measures recorder gaps.
 With complete coverage and valid timestamps, `screen.late` reports gaps
 over 60 ms between distinct window pictures during continuous playback.
@@ -294,6 +295,26 @@ across a missing picture are excluded. Partial coverage always fails.
 Both recorder and playback gaps over 60 ms fail the run.
 Window pixels describe the browser surface. Physical display timing
 still needs separate device testing.
+
+For a separate diagnostic run, add `--firefox-refresh` to
+`--firefox-window`. A third counter increments once per animation callback
+independently of the player. It adds a small amount of drawing work.
+The `refresh` column in `surface.csv` is a one-based index into
+`timing.json` → `refresh.callbacks` (page time in ms). Compare elapsed
+times within each clock. Their absolute origins differ. `refresh.observed`
+counts distinct readings. `refresh.skipped` counts callback IDs absent
+between the first and last reading. A missing ID can mean either a browser
+update that never reached the window or a missed sample. This counter
+cannot establish physical display timing. An unreadable, reversed or
+frozen reference invalidates the diagnostic run. All player and screen
+checks still apply, including the 60 ms limit.
+
+The probe also writes `beginMs` for the start of each sample. Each late
+interval lists the zero-based sample indices `from` and `to` and the change
+in callback IDs (`refreshSteps`). `observedSpanMs` runs from the end of
+the first read of the old picture to the start of its last read, or zero
+for a single sighting. It excludes time spent sampling the endpoints.
+It cannot rule out changes between samples and never lowers `gapMs`.
 
 ### Live seeks in the player with Clear Key
 

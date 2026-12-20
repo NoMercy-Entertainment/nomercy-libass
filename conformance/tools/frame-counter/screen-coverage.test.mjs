@@ -74,3 +74,32 @@ test('never attributes ambiguous visits, or a gap spanning an unseen picture, to
   assert.equal(screenCoverage(sequence, rows, [0, 0, 130]).partial, undefined);
   assert.equal(screenCoverage(sequence, samples(600, 607, 603), [0, 40, 80]).partial, undefined);
 });
+
+test('window spans use the last read of the old picture without excusing a late change', () => {
+  const sequence = [600, 601, 602].map(picture => ({ picture, request: 1 }));
+  const probe = { starts: [1, 58, 64, 127, 131], codes: [10, 12, 13, 16, 17] };
+  const rows = samples(600, 600, 601, 601, 602);
+  const check = () => screenCoverage(sequence, rows, [2, 60, 65, 128, 132], probe);
+  const result = check();
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.late, [
+    { ...sequence[1], index: 1, gapMs: 63, from: 0, to: 2, observedSpanMs: 56, refreshSteps: 3 },
+    { ...sequence[2], index: 2, gapMs: 67, from: 2, to: 4, observedSpanMs: 62, refreshSteps: 4 },
+  ]);
+  for (const bad of [1, 61, NaN]) {
+    probe.starts[1] = bad;
+    assert.equal(check().clockValid, false);
+    assert.equal(check().late, null);
+  }
+  probe.starts.pop();
+  assert.equal(check().passed, false);
+});
+
+test('one sighting gives no minimum span even with unambiguous partial coverage', () => {
+  const sequence = [600, 601, 602].map(picture => ({ picture, request: 1 }));
+  const result = screenCoverage(sequence, samples(601, 602), [2, 66], { starts: [0, 64], codes: [7, 9] });
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.partial.late, [
+    { ...sequence[2], index: 2, gapMs: 64, from: 0, to: 1, observedSpanMs: 0, refreshSteps: 2 },
+  ]);
+});

@@ -26,6 +26,7 @@ const { values, positionals: [output] } = parseArgs({
     clip: { type: 'string' },
     'clearkey-clip': { type: 'string' },
     'chrome-screencast': { type: 'boolean', default: false },
+    'firefox-refresh': { type: 'boolean', default: false },
     'firefox-window': { type: 'boolean', default: false },
     'clipped-seeks': { type: 'boolean', default: false },
     'short-clear': { type: 'boolean', default: false },
@@ -68,6 +69,8 @@ const cast = values['chrome-screencast'];
 if (cast && (!clipped || clearHeight !== '1080' || values.browser !== 'chrome'))
   throw Error('--chrome-screencast requires Chrome with --clipped-seeks --clear-height 1080');
 const windowCapture = values['firefox-window'];
+const refresh = values['firefox-refresh'];
+if (refresh && !windowCapture) throw Error('--firefox-refresh requires --firefox-window');
 if (windowCapture && (!clipped || clearHeight !== '1080' || values.browser !== 'firefox' || process.platform !== 'win32'))
   throw Error('--firefox-window requires Firefox on Windows with --clipped-seeks --clear-height 1080');
 if (clipped && (protectedClip !== undefined || values.resume || values['short-clear'] || !values.clip))
@@ -166,7 +169,7 @@ async function measureClear(page, errors, requested, duration) {
   const options = { targets: jumps, interval: intervalMs, clipped };
   const play = () => page.evaluate(playSeeks, options);
   const recording = windowCapture
-    ? await captureWindow(page, output, play)
+    ? await captureWindow(page, output, play, refresh)
     : cast ? await captureCompositor(page, options, errors) : await captureScreenshots(page, play);
   // Keep the browser and the fixture server alive only during capture.
   // Decode the JPEG/PNG sequence after both have been closed.
@@ -177,9 +180,10 @@ async function measureClear(page, errors, requested, duration) {
   };
 }
 
-function verifyClear(browser, errors, requested, duration, canvas, { measurement, captured, rows, times }) {
-  const screen = clipped ? screenCoverage(measurement.paints, rows, times) : undefined;
+function verifyClear(browser, errors, requested, duration, canvas, { measurement, captured, rows, times, probe }) {
+  const screen = clipped ? screenCoverage(measurement.paints, rows, times, probe) : undefined;
   if (measurement.missingMarker?.length) errors.push('Window reference marker disappeared');
+  if (refresh && !measurement.refresh?.valid) errors.push('Invalid window refresh counter');
   const matching = rows.filter(row => Number(row[2]) > 0 && row[2] === row[3] && row[4] === '0').length;
   const distinct = new Set(rows.map(row => row[2])).size;
   const assessment = summarizeSeeks(measurement, requested, clipped, movieStartMs);

@@ -1,7 +1,7 @@
 // The generated clip starts at 5 s and plays for 1.2 s before the
 // paused seek to 20 s. Every later target is at least 8 s. Only remove
 // the leading warm-up, never an old picture that resurfaces mid-seek.
-export function screenCoverage(paints, rows, times) {
+export function screenCoverage(paints, rows, times, probe) {
   const submitted = [], visible = [], invalid = [];
   for (const [index, { picture, request }] of paints.entries()) {
     if (submitted.at(-1)?.picture !== picture || submitted.at(-1)?.request !== request)
@@ -9,12 +9,18 @@ export function screenCoverage(paints, rows, times) {
   }
   let longestSampleMs = 0;
   let clockValid = times === undefined || times.length === rows.length;
+  if (probe && (!times || probe.starts.length !== rows.length || probe.codes.length !== rows.length))
+    clockValid = false;
   for (const [index, row] of rows.entries()) {
     const picture = Number(row[2]);
     if (Number(row[0]) !== index || !Number.isSafeInteger(picture) || picture <= 0 ||
         row[2] !== row[3] || row[4] !== '0') invalid.push(index);
     if (times) {
       const t = times[index];
+      if (probe) {
+        const start = probe.starts[index];
+        if (!Number.isFinite(start) || start < (times[index - 1] ?? 0) || start > t) clockValid = false;
+      }
       if (!Number.isFinite(t) || t < 0 || (index && t <= times[index - 1])) clockValid = false;
       else if (index) longestSampleMs = Math.max(longestSampleMs, t - times[index - 1]);
     }
@@ -51,15 +57,14 @@ export function screenCoverage(paints, rows, times) {
     for (let k = 1; k < observed; k++) {
       if (k === 1 && submitted[k].request === 0) continue;
       if (submitted[k].request !== submitted[k - 1].request) continue;
-      const gapMs = times[visible[k].index] - times[visible[k - 1].index];
-      if (gapMs > 60) late.push({ ...submitted[k], gapMs });
+      checkInterval(late, submitted[k], visible, k, times, probe);
     }
   }
   // A dropped screenshot can otherwise hide every other slow change.
   // Keep the run failed. Only diagnose intervals fixed in every possible
   // placement of the recorded sequence, with no extra or invalid frames.
   const partial = times && clockValid && missed.length && !unexpected.length && !invalid.length
-    ? partialIntervals(submitted, visible, times) : undefined;
+    ? partialIntervals(submitted, visible, times, probe) : undefined;
   return { expected, observed, matched: counts[expected][observed], missed: missed.reverse(),
     unexpected: unexpected.reverse(), invalid, complete,
     ...(times && { clockValid, longestSampleMs, late: complete && clockValid ? late : null }),
@@ -67,7 +72,20 @@ export function screenCoverage(paints, rows, times) {
     passed: complete && clockValid && longestSampleMs <= 60 && !late.length };
 }
 
-function partialIntervals(submitted, visible, times) {
+function checkInterval(late, paint, visible, index, times, probe) {
+  const from = visible[index - 1].index, to = visible[index].index;
+  const gapMs = times[to] - times[from];
+  if (gapMs <= 60) return;
+  // Bound the span of *observations* of the old picture conservatively:
+  // first read completed to last read started. Keep the original verdict
+  // even if the sampling uncertainty straddles the threshold.
+  late.push({ ...paint, gapMs, ...(probe && {
+    from, to, observedSpanMs: Math.max(0, probe.starts[to - 1] - times[from]),
+    refreshSteps: probe.codes[to] - probe.codes[from],
+  }) });
+}
+
+function partialIntervals(submitted, visible, times, probe) {
   // The caller established that visible is a subsequence of submitted.
   // Earliest and latest greedy matches bound every valid placement.
   const earliest = [];
@@ -89,8 +107,7 @@ function partialIntervals(submitted, visible, times) {
     if (k <= 0 || earliest[j - 1] !== k - 1 ||
         (k === 1 && submitted[k].request === 0) || submitted[k].request !== submitted[k - 1].request) continue;
     measured++;
-    const gapMs = times[visible[j].index] - times[visible[j - 1].index];
-    if (gapMs > 60) late.push({ ...submitted[k], gapMs });
+    checkInterval(late, submitted[k], visible, j, times, probe);
   }
   return { measured, late };
 }
