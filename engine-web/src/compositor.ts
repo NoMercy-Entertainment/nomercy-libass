@@ -1,8 +1,9 @@
 import type { RenderedFrame, SubtitleImage, Surface } from './contract.js';
+import { canvasPainter } from './canvas-painter.js';
 import { frameSize } from './frame.js';
 
 interface Painter {
-  draw(images: readonly SubtitleImage[], video?: VideoFrame): void;
+  draw(images: readonly SubtitleImage[], video?: VideoFrame, repeat?: boolean): void;
   dispose(): void;
 }
 
@@ -160,35 +161,6 @@ function rgba(value: number): [number, number, number, number] {
     1 - (value & 255) / 255];
 }
 
-function fallback(canvas: HTMLCanvasElement): Painter {
-  const ctx = canvas.getContext('2d');
-  const tile = document.createElement('canvas');
-  const mask = tile.getContext('2d');
-  if (!ctx || !mask) throw Error('Canvas 2D unavailable');
-  return {
-    draw(images, video) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (video) ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      for (const { x, y, width, height, pixels, colour } of images) {
-        if (!width || !height) continue;
-        tile.width = width;
-        tile.height = height;
-        const data = mask.createImageData(width, height);
-        const [r, g, b, a] = rgba(colour);
-        pixels.forEach((value, i) => {
-          data.data[i * 4] = r * 255;
-          data.data[i * 4 + 1] = g * 255;
-          data.data[i * 4 + 2] = b * 255;
-          data.data[i * 4 + 3] = a * value;
-        });
-        mask.putImageData(data, 0, 0);
-        ctx.drawImage(tile, x, y);
-      }
-    },
-    dispose() { tile.width = tile.height = 0; },
-  };
-}
-
 export class MaskCompositor {
   private canvas = document.createElement('canvas');
   private painter: Painter;
@@ -198,7 +170,7 @@ export class MaskCompositor {
   private recover = (): void => {
     this.canvas.removeEventListener('webglcontextlost', this.recover);
     const replacement = this.canvas.cloneNode(false) as HTMLCanvasElement;
-    const next = fallback(replacement);
+    const next = canvasPainter(replacement);
     this.painter.dispose();
     this.canvas.replaceWith(replacement);
     this.canvas = replacement;
@@ -210,12 +182,12 @@ export class MaskCompositor {
   constructor(parent: HTMLElement, useGpu = true) {
     const gl = useGpu && this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
     try {
-      this.painter = gl ? gpu(gl) : fallback(this.canvas);
+      this.painter = gl ? gpu(gl) : canvasPainter(this.canvas);
       if (gl) this.canvas.addEventListener('webglcontextlost', this.recover);
     } catch (error) {
       if (!gl) throw error;
       this.canvas = document.createElement('canvas');
-      this.painter = fallback(this.canvas);
+      this.painter = canvasPainter(this.canvas);
     }
     this.canvas.className = 'nomercy-libass-box';
     this.canvas.style.cssText = 'position:absolute;pointer-events:none';
@@ -234,12 +206,13 @@ export class MaskCompositor {
 
   paint(frame: RenderedFrame, video?: VideoFrame): void {
     // An unchanged subtitle mask still belongs on each successive video frame.
-    if (frame.kind === 'unchanged' || frame.kind === 'held') {
+    const repeat = frame.kind === 'unchanged' || frame.kind === 'held';
+    if (repeat) {
       if (!video && !this.paired) return;
     } else {
       this.last = frame.kind === 'frame' ? frame.images : [];
     }
-    this.painter.draw(this.last, video);
+    this.painter.draw(this.last, video, repeat && this.paired);
     this.paired = !!video;
   }
 

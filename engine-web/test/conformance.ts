@@ -1,9 +1,10 @@
+import { checkCanvasTiles, testSurface } from './canvas-tiles.ts';
 import { checkFallbackSize } from './fallback-size.ts';
 import { checkOverlayTransitions } from './overlay-transitions.ts';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
-import { chromium } from 'playwright';
+import { chromium, firefox } from 'playwright';
 import type { SubtitleImage, TrackRenderer } from '../src/contract.js';
 
 const root = resolve('dist');
@@ -23,7 +24,12 @@ const server = createServer(async (req, res) => {
     res.end();
   }
 });
-const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL, headless: true });
+const canvas = process.env.CANVAS === '1';
+const gpu = process.env.GPU === '1';
+if (canvas && gpu) throw Error('Run CANVAS=1 and GPU=1 separately');
+const headless = process.env.HEADED !== '1';
+const browser = process.env.FIREFOX === '1' ? await firefox.launch({ headless })
+  : await chromium.launch({ channel: process.env.CHROME_CHANNEL, headless });
 try {
   await new Promise<void>(ready => server.listen(0, '127.0.0.1', ready));
   const address = server.address();
@@ -33,15 +39,14 @@ try {
   page.on('console', msg => { if (msg.type() === 'error') console.error(msg.text()); });
   await page.goto('http://127.0.0.1:' + address.port);
   await checkFallbackSize(page);
+  await checkCanvasTiles(page);
   await checkOverlayTransitions(page);
-  if (process.env.GPU) {
-    await page.evaluate(async () => {
+  if (gpu) {
+    await page.evaluate(async ({ surface, small }) => {
       const entry = '/index.js';
       const api: typeof import('../src/index.js') = await import(entry);
       const overlay = new api.MaskCompositor(document.body);
-      const size = { width: 16, height: 16 };
-      overlay.setSurface({ videoRect: { ...size, x: 2, y: 3 }, density: 1, screen: size,
-        sourceVideo: { ...size, pixelAspect: 1 } });
+      overlay.setSurface(surface);
       const base = { token: 1, generation: 1, nextChangeAtMs: null };
       const mask = { ...base, kind: 'frame' as const, waitingLines: 0,
         images: [{ x: 0, y: 0, width: 1, height: 1, colour: 0xff000000, pixels: new Uint8Array([255]) }] };
@@ -108,7 +113,6 @@ try {
         gl.copyTexSubImage2D = copy;
       }
       // A tiny player must not retain the old fullscreen scratch buffer.
-      const small = { width: 4, height: 4 };
       const upload = gl.texImage2D;
       const allocations: number[][] = [];
       gl.texImage2D = new Proxy(upload, {
@@ -118,15 +122,13 @@ try {
         },
       });
       try {
-        overlay.setSurface({ videoRect: { ...small, x: 0, y: 0 }, density: 1, screen: small,
-          sourceVideo: { ...small, pixelAspect: 1 } });
+        overlay.setSurface(small);
         overlay.clear();
         if (JSON.stringify(allocations) !== '[[1,1]]') throw Error('Oversized scratch texture after resizing');
       } finally {
         gl.texImage2D = upload;
       }
-      overlay.setSurface({ videoRect: { ...size, x: 2, y: 3 }, density: 1, screen: size,
-        sourceVideo: { ...size, pixelAspect: 1 } });
+      overlay.setSurface(surface);
       verifyPair(gl);
       overlay.paint(mask);
       overlay.paint({ ...base, kind: 'held', reason: 'engine-restarting' });
@@ -148,7 +150,7 @@ try {
       if (ctx.getImageData(0, 0, 1, 1).data[3]) throw Error('Canvas did not clear');
       overlay.dispose();
       if (document.querySelector('canvas')) throw Error('Detached compositor leaked a canvas');
-    });
+    }, { surface: testSurface(16, 16, 2, 3), small: testSurface(4, 4) });
     console.log('WebGL context loss and Canvas fallback verified');
   }
   const chunks = await readFile('../conformance/cases/chunks.txt', 'utf8');
@@ -158,7 +160,7 @@ try {
     const [name, rate] = record.split(' ');
     const text = await readFile('../conformance/cases/' + name + '.ass', 'utf8');
     const baseline = await readFile('../engine-kmp/build/conformance/' + name + '-' + rate + '.txt', 'utf8');
-    const actual = await page.evaluate(async ({ text, fps, name, gpu }) => {
+    const actual = await page.evaluate(async ({ text, fps, name, gpu, canvas, surface }) => {
       const entry = '/index.js';
       const api: typeof import('../src/index.js') = await import(entry);
       const engine: TrackRenderer = await api.createLibassEngine();
@@ -178,19 +180,24 @@ try {
         return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
       }
       try {
-        const size = { width: 320, height: 180 };
-        const surface = { videoRect: { ...size, x: 0, y: 0 }, density: 1, screen: size,
-          sourceVideo: { ...size, pixelAspect: 1 } };
+        const size = surface.screen;
         engine.setSurface(surface);
-        const overlay = gpu ? new api.MaskCompositor(document.body) : undefined;
+        const overlay = gpu || canvas ? new api.MaskCompositor(document.body, gpu) : undefined;
         overlay?.setSurface(surface);
-        const gl = document.querySelector('canvas')?.getContext('webgl2');
+        const element = document.querySelector('canvas');
+        const gl = gpu && element?.getContext('webgl2');
+        const ctx = canvas && element?.getContext('2d');
         if (gpu && !gl) throw Error('WebGL2 required for GPU conformance');
-        const data = gpu ? (await fetch('/' + name + '-' + fps + '.argb.z')).body : null;
+        if (canvas && !ctx) throw Error('Canvas 2D required for fallback conformance');
+        const black = document.createElement('canvas');
+        black.width = size.width;
+        black.height = size.height;
+        const under = canvas && black.getContext('2d');
+        const data = overlay ? (await fetch('/' + name + '-' + fps + '.argb.z')).body : null;
         const expected = data ? new Uint8Array(await new Response(
           data.pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()) : undefined;
         const rgba = new Uint8Array(size.width * size.height * 4);
-        if (gpu && expected?.length !== rgba.length * (10 * fps + 1))
+        if (overlay && expected?.length !== rgba.length * (10 * fps + 1))
           throw Error('Missing or incomplete composited frames');
         let maximum = 0;
         let failures = 0;
@@ -201,23 +208,33 @@ try {
         for (let i = 0; i <= 10 * fps; i++) {
           const at = Math.round(i * 1000 / fps);
           const frame = await engine.render({ mediaTimeMs: at, rate: 1, discontinuity: 0 });
-          if (gl && expected && overlay) {
+          if (expected && overlay) {
             overlay.paint(frame);
             if (frame.kind !== 'unchanged') {
-              gl.readPixels(0, 0, size.width, size.height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-              if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL readback failed');
+              if (gl) {
+                gl.readPixels(0, 0, size.width, size.height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+                if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL readback failed');
+              } else if (ctx && under) {
+                // Reading straight RGB and multiplying back can lose a byte.
+                // Black reveals the stored premultiplied colours directly.
+                const alpha = ctx.getImageData(0, 0, size.width, size.height).data;
+                under.fillRect(0, 0, size.width, size.height);
+                under.drawImage(ctx.canvas, 0, 0);
+                rgba.set(under.getImageData(0, 0, size.width, size.height).data);
+                for (let k = 3; k < rgba.length; k += 4) rgba[k] = alpha[k]!;
+              } else throw Error('Missing canvas readback');
             }
             let delta = 0;
             for (let y = 0; y < size.height; y++) {
               const offset = (i * size.height + y) * size.width * 4;
-              const row = (size.height - 1 - y) * size.width * 4;
+              const row = (gl ? size.height - 1 - y : y) * size.width * 4;
               for (let x = 0; x < size.width * 4; x += 4) {
                 for (let c = 0; c < 4; c++)
                   delta = Math.max(delta, Math.abs(rgba[row + x + c]! - expected[offset + x + ((c + 1) % 4)]!));
               }
             }
             maximum = Math.max(delta, maximum);
-            if (delta > 1) failures++;
+            if (delta > (canvas ? 0 : 1)) failures++;
           }
           if (frame.kind === 'frame') previous = await digest(frame.images);
           if (frame.kind === 'empty') previous = '-';
@@ -225,20 +242,20 @@ try {
           lines.push(at + ' ' + previous);
         }
         overlay?.dispose();
-        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+        if (gl) gl.getExtension('WEBGL_lose_context')?.loseContext();
         return { lines, maximum, failures };
       } catch (error) {
         throw Error(String(error) + ' ' + String(error instanceof Error ? error.cause : ''));
       } finally {
         await engine.close();
       }
-    }, { text, fps: Number(rate), name, gpu: process.env.GPU === '1' });
+    }, { text, fps: Number(rate), name, gpu, canvas, surface: testSurface(320, 180) });
     const expected = baseline.trim().split(/\r?\n/u);
     if (expected.length !== actual.lines.length) throw Error('Frame count mismatch');
     const failed = actual.lines.filter((line, i) => line !== expected[i]);
     differences += failed.length + actual.failures;
     checked += actual.lines.length;
-    console.log(record, actual.lines.length, 'frames, mismatches', failed.length, failed[0] ?? '', 'GPU failures', actual.failures, 'max delta', actual.maximum);
+    console.log(record, actual.lines.length, 'frames, mismatches', failed.length, failed[0] ?? '', canvas ? 'Canvas failures' : 'GPU failures', actual.failures, 'max delta', actual.maximum);
   }
   console.log(checked, 'frames checked,', differences, 'differences');
   if (differences) process.exitCode = 1;

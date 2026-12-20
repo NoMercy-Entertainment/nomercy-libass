@@ -69,12 +69,16 @@ are missing, rerun `./gradlew :engine-kmp:jvmTest --tests '*MaskTest*' --rerun`.
 cd engine-web
 npx playwright install chromium
 GPU=1 node --experimental-strip-types test/conformance.ts
+CANVAS=1 node --experimental-strip-types test/conformance.ts
 cd ..
 bash native/scripts/build-libmpv.sh
 LIBMPV_REFERENCE="$PWD/native/build/reference/out/libmpv.so.2" LD_LIBRARY_PATH="$PWD/native/build/reference/lib" python3 conformance/tools/mpv-reference.py
 ```
 
 Set `CHROME_CHANNEL=chrome` to use an installed Chrome. With `GPU=1` the browser must provide WebGL2.
+`CANVAS=1` forces the Canvas 2D fallback for the same frames and compares all four premultiplied
+channels with the JVM reference. Install Playwright Firefox and add `FIREFOX=1` for Firefox.
+Add `HEADED=1` to run the test in a browser window.
 The last two commands require Linux, NumPy, Ninja, Meson and the development packages for
 libplacebo and FFmpeg listed in the release workflow. The reference build verifies the pinned mpv
 source, enables FFmpeg libavdevice for the synthetic source and links the staged libass. It checks which
