@@ -20,9 +20,10 @@ PACKAGE = 'tv.nomercy.libass.test'
 TEST = 'tv.nomercy.player.video.ass.EpisodeProfileTest'
 # Opening, moving sign and quiet scene, including the reported trace positions.
 SPANS = ((52000, 95200), (118400, 121270), (200000, 235000))
+SCENE = ((118409, 155781),)
 
 
-def times_for(path):
+def times_for(path, scene=False):
     with path.open(encoding='utf-8-sig', newline='') as stream:
         pts = []
         for i, row in enumerate(csv.DictReader(stream)):
@@ -32,12 +33,21 @@ def times_for(path):
             pts.append(us)
     times = {(us - pts[0]) // 1000: i for i, us in enumerate(pts)}
     selected = {}
-    for lo, hi in SPANS:
+    for lo, hi in (SCENE if scene else SPANS):
         span = [ms for ms in times if lo <= ms < hi]
         if not span or span[-1] < hi - 100:
             raise ValueError(f'Incomplete frame list at {lo} ms')
         selected.update((ms, times[ms]) for ms in span)
+    if scene and selected != {i * 1001 // 24: i for i in range(2839, 3736)}:
+        raise ValueError('Expected all 897 scene timestamps on the zero-based 24000/1001 grid')
     return selected
+
+
+def packed_hits(rows):
+    if not rows or any(r.get('verified_pixels') != '2073600' or
+                       r.get('replayed') not in ('true', 'false') for r in rows):
+        raise ValueError('Missing packed pixel comparison, check the installed test APK')
+    return sum(r['replayed'] == 'true' for r in rows)
 
 
 def inputs(root, track, times):
@@ -83,12 +93,14 @@ def replay(args, track, times):
     if [int(r['time_ms']) for r in rows] != list(times):
         raise ValueError('Incomplete device results')
     (args.out / f'{track}.csv').write_bytes(raw)
+    if args.surface == 'compare-packed':
+        print(f'Verified packed frames {len(rows)}, replayed {packed_hits(rows)}')
     if track == 'counter':
         hits = sum(int(r['stamp']) == times[int(r['time_ms'])] for r in rows)
         print(f'Correct rasterized stamps: {hits}/{len(rows)}')
         if hits != len(rows):
             raise ValueError(f'{len(rows) - hits} incorrect or unreadable stamps, see counter.csv')
-    for lo, hi in SPANS:
+    for lo, hi in (SCENE if args.scene else SPANS):
         span = [r for r in rows if lo <= int(r['time_ms']) < hi]
         costs = sorted((int(r['render_ns']) + int(r['blend_ns'])) / 1e6 for r in span)
         changed = sum(r['changed'] == 'true' for r in span)
@@ -103,10 +115,11 @@ def main():
     parser.add_argument('out', type=Path)
     parser.add_argument('--serial', required=True)
     parser.add_argument('--adb', default='adb')
-    parser.add_argument('--surface', choices=['default', 'direct', 'compare'], default='default',
-                        help='compare also checks every uploaded pixel against the Kotlin compositor')
+    parser.add_argument('--scene', action='store_true', help='check the 897 film frames in the Nokia scene')
+    parser.add_argument('--surface', choices=['default', 'direct', 'compare', 'compare-packed'], default='default',
+                        help='compare and compare-packed check every pixel against the Kotlin compositor')
     args = parser.parse_args()
-    times = times_for(args.inputs / 'frames.csv')
+    times = times_for(args.inputs / 'frames.csv', args.scene)
     args.out.mkdir(parents=True, exist_ok=False)
     apk = subprocess.check_output([args.adb, '-s', args.serial, 'shell', 'pm', 'path', PACKAGE],
                                   text=True).strip().split('package:')[-1]
@@ -118,6 +131,7 @@ def main():
     metadata = {p: hashlib.sha256((args.inputs / p).read_bytes()).hexdigest() for p in files}
     metadata['test_apk'] = apk_hash
     metadata['surface'] = args.surface
+    metadata['scene'] = args.scene
     (args.out / 'sha256.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
     for track in ('unstamped', 'counter'):
         replay(args, track, times)

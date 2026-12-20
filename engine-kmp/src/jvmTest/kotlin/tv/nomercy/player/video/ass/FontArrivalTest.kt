@@ -58,6 +58,8 @@ class FontArrivalTest {
         }
     }
 
+    private fun Calls.renderer() = NativeAssRenderer(this, assertNotNull(ass_library_init()), 1000, 8)
+
     private fun binding(): Calls? {
         if (!LibassRequirement.isRequired() && AssRenderers.whyUnavailable() != null) return null
         return Calls(Native.load("nomercy_ass", LibAss::class.java))
@@ -72,7 +74,7 @@ class FontArrivalTest {
     @Test
     fun warmingDoesNotBlockTheCurrentStillOrSwallowTheFirstNewPicture() {
         val lib = binding() ?: return
-        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val native = lib.renderer()
         val worker = Executors.newSingleThreadExecutor()
         val entered = CountDownLatch(1)
         val resume = CountDownLatch(1)
@@ -114,7 +116,7 @@ class FontArrivalTest {
     @Test
     fun staleWorkCannotCrossSeeksTracksFontsGeometryOwnersOrRelease() {
         val lib = binding() ?: return
-        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val native = lib.renderer()
         val id = Any()
         fun job(): () -> Long? {
             assertTrue(native.drawDirect(id, 1500) {})
@@ -148,6 +150,24 @@ class FontArrivalTest {
         }
     }
 
+    private fun withMotionPreview(
+        check: (Calls, NativeAssRenderer, Any, DirectMaskBudget, () -> Long?) -> Unit,
+    ) {
+        val lib = binding() ?: return
+        val native = lib.renderer()
+        val cache = DirectMaskBudget(1920, 1080, true, true)
+        val id = Any()
+        try {
+            native.frameSize(1920, 1080)
+            native.loadTrack(moving())
+            for (i in 0L..12L) assertTrue(native.drawDirect(id, 1000 + i * 40, cache) {})
+            check(lib, native, id, cache, assertNotNull(native.cachePreview(id, 1480, cache)))
+            assertEquals(15, native.appliedMiB)
+        } finally {
+            native.release()
+        }
+    }
+
     private fun moving() = skeletonAss() + buildString {
         repeat(8) {
             appendLine("""Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,,{\clip(0,0,400,400)\move(0,0,100,100)\p1}m 0 0 l 70 0 70 70 0 70""")
@@ -157,7 +177,7 @@ class FontArrivalTest {
     @Test
     fun motionPreviewWarmsOnlyMasksAndTheActualDrawUsesTheActualPts() {
         val lib = binding() ?: return
-        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val native = lib.renderer()
         val cache = DirectMaskBudget(1920, 1080, true, true)
         val id = Any()
         val actual = mutableListOf<Long>()
@@ -189,35 +209,16 @@ class FontArrivalTest {
 
     @Test
     fun queuedMotionPreviewDoesNotStartAfterAdvancingEvenWithinTheStill() {
-        val lib = binding() ?: return
-        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
-        val cache = DirectMaskBudget(1920, 1080, true, true)
-        val id = Any()
-        try {
-            native.frameSize(1920, 1080)
-            native.loadTrack(moving())
-            for (i in 0L..12L) assertTrue(native.drawDirect(id, 1000 + i * 40, cache) {})
-            val preview = assertNotNull(native.cachePreview(id, 1480, cache))
+        withMotionPreview { lib, native, id, cache, preview ->
             assertTrue(native.drawDirect(id, 1800, cache) {})
             lib.beforeRender = { _, speculative -> assertTrue(!speculative) }
             assertNull(preview())
-            assertEquals(15, native.appliedMiB)
-        } finally {
-            native.release()
         }
     }
 
     @Test
     fun arrivingFontsStopAdditionalSpeculativeRenders() {
-        val lib = binding() ?: return
-        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
-        val cache = DirectMaskBudget(1920, 1080, true, true)
-        val id = Any()
-        try {
-            native.frameSize(1920, 1080)
-            native.loadTrack(moving())
-            for (i in 0L..12L) assertTrue(native.drawDirect(id, 1000 + i * 40, cache) {})
-            val preview = assertNotNull(native.cachePreview(id, 1480, cache))
+        withMotionPreview { lib, native, id, cache, preview ->
             val font = face("Serif")
             var calls = 0
             lib.beforeRender = { _, speculative ->
@@ -229,16 +230,13 @@ class FontArrivalTest {
             preview()
             assertEquals(1, calls)
             assertTrue(native.drawDirect(id, 1600, cache) {})
-            assertEquals(15, native.appliedMiB)
-        } finally {
-            native.release()
         }
     }
 
     @Test
     fun fontArrivalsRepaintThePausedCueWithoutParsingAgain() = runTest {
         val lib = binding() ?: return@runTest
-        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val native = lib.renderer()
         val engine = LibassEngine(native) { _, _ -> error("Unexpected fetch") }
         fun pixels(): List<Int> {
             val frame = assertNotNull(native.render(2000))
@@ -266,7 +264,7 @@ class FontArrivalTest {
     @Test
     fun aFontCanArriveDuringDirectCompositionAndRepaintsTheSameTime() {
         val lib = binding() ?: return
-        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val native = lib.renderer()
         val worker = Executors.newSingleThreadExecutor()
         val id = Any()
         try {
@@ -306,7 +304,7 @@ class FontArrivalTest {
     @Test
     fun directFontHandoffIsBoundedOrderedAndDiscardedOnClearAndRelease() {
         val lib = binding() ?: return
-        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val native = lib.renderer()
         val id = Any()
         try {
             native.frameSize(640, 360)
@@ -336,7 +334,7 @@ class FontArrivalTest {
     @Test
     fun fontStorageOutlivesBothOfItsNativeConsumers() {
         val lib = binding() ?: return
-        val native = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val native = lib.renderer()
         try {
             native.frameSize(1280, 720)
             native.addFont("DejaVu Sans", face("Sans"))

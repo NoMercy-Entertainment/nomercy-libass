@@ -150,6 +150,12 @@ class MaskReadAheadTest {
         assertFalse(consume(q, pts(49)))
     }
 
+    private fun primePausedPair(q: MaskReadAhead, inputs: AssInputTimes, origin: Long) {
+        assertTrue(inputs.confirmPaused(origin - 41708L, origin))
+        assertFalse(consume(q, origin / 1000L))
+        assertNotNull(q.prime(origin, ::store)).invoke()
+    }
+
     @Test
     fun decodedPairCanPrimeAcrossReorderedCompressedSamples() {
         val origin = 50091708L
@@ -157,9 +163,7 @@ class MaskReadAheadTest {
         val q = MaskReadAhead(1024, inputs)
         inputs.offer(origin)
         inputs.offer(origin + 125125L)
-        assertTrue(inputs.confirmPaused(origin - 41708L, origin))
-        assertFalse(consume(q, origin / 1000L))
-        assertNotNull(q.prime(origin, ::store)).invoke()
+        primePausedPair(q, inputs, origin)
         assertNull(inputs.next(origin / 1000L))
         for (i in 1..48) {
             val ms = (origin + (i * 1001000L + 12L) / 24L) / 1000L
@@ -172,9 +176,7 @@ class MaskReadAheadTest {
         val origin = 50091708L
         val inputs = AssInputTimes()
         val q = MaskReadAhead(1024, inputs)
-        assertTrue(inputs.confirmPaused(origin - 41708L, origin))
-        assertFalse(consume(q, origin / 1000L))
-        assertNotNull(q.prime(origin, ::store)).invoke()
+        primePausedPair(q, inputs, origin)
         assertFalse(consume(q, 50134L))
         assertTrue(consume(q, 50175L))
         inputs.reset()
@@ -216,13 +218,18 @@ class MaskReadAheadTest {
         }
     }
 
+    private fun pausedQueue(inputs: AssInputTimes): MaskReadAhead {
+        val q = MaskReadAhead(500, inputs)
+        inputs.offer(50051500L)
+        assertFalse(consume(q, 50051L))
+        return q
+    }
+
     @Test
     fun stalePausedWorkCannotFillAfterAnotherDrawOrResetToTheSameTime() {
         for (reset in listOf(true, false)) {
             val inputs = AssInputTimes()
-            val q = MaskReadAhead(500, inputs)
-            inputs.offer(50051500L)
-            assertFalse(consume(q, 50051L))
+            val q = pausedQueue(inputs)
             val work = assertNotNull(q.prime(50051500L) { _, _, _, _ -> error("stale work") })
             if (reset) q.reset()
             assertFalse(consume(q, if (reset) 50051L else 50093L))
@@ -234,9 +241,7 @@ class MaskReadAheadTest {
     fun lateInputOverridesAPausedPredictionAndWrongBytesNeverReachTheConsumer() {
         for (refill in listOf(true, false)) {
             val inputs = AssInputTimes()
-            val q = MaskReadAhead(500, inputs)
-            inputs.offer(50051500L)
-            assertFalse(consume(q, 50051L))
+            val q = pausedQueue(inputs)
             val work = assertNotNull(q.prime(50051500L, ::store))
             work()
             inputs.offer(50092000L)
@@ -491,29 +496,28 @@ class MaskReadAheadTest {
         assertNull(normal.task(pts(2), ::store))
     }
 
+    private fun missesAfterSlip(index: Int, slippedMs: Long): List<Long> {
+        val q = MaskReadAhead(500)
+        val misses = mutableListOf<Long>()
+        for (i in 0..95) {
+            val ms = if (i == index) slippedMs else 50091L + (19L + i * 1001L) / 24
+            if (!consume(q, ms) && i > 24) misses.add(ms)
+            q.task(ms, ::store)?.invoke()
+        }
+        return misses
+    }
+
     @Test
     fun firstPredictionCycleKeepsTheObservedNokiaPhaseAfterResume() {
         // The capture starts partway through a frame. Its 38th timestamp
         // is 51634 ms instead of 51635. Frame 62 must still use 52636.
-        val q = MaskReadAhead(500)
-        val misses = mutableListOf<Long>()
-        for (i in 0..95) {
-            val ms = if (i == 37) 51634L else 50091L + (19L + i * 1001L) / 24
-            if (!consume(q, ms) && i > 24) misses.add(ms)
-            q.task(ms, ::store)?.invoke()
-        }
+        val misses = missesAfterSlip(37, 51634L)
         assertEquals(listOf(51634L), misses)
     }
 
     @Test
     fun anIrregularTrainingCycleDoesNotOverrideLaterClockCorrections() {
-        val q = MaskReadAhead(500)
-        val misses = mutableListOf<Long>()
-        for (i in 0..95) {
-            val ms = if (i == 12) 50591L else 50091L + (19L + i * 1001L) / 24
-            if (!consume(q, ms) && i > 24) misses.add(ms)
-            q.task(ms, ::store)?.invoke()
-        }
+        val misses = missesAfterSlip(12, 50591L)
         assertEquals(listOf(51593L), misses)
     }
 
@@ -575,6 +579,17 @@ class MaskReadAheadTest {
         assertNull(q.task(pts(26), ::store))
     }
 
+    private fun pausedProducer(
+        q: MaskReadAhead, entered: CountDownLatch, resume: CountDownLatch, published: CountDownLatch? = null,
+    ) = assertNotNull(q.task(pts(24)) { ms, bytes, offset, length ->
+        if (ms == pts(26)) {
+            entered.countDown()
+            resume.await(5, TimeUnit.SECONDS)
+        }
+        if (ms == pts(27)) published?.countDown()
+        store(ms, bytes, offset, length)
+    })
+
     @Test
     fun producerCanPublishWhileThePreviousMaskIsBeingBlended() {
         val q = MaskReadAhead(64)
@@ -582,14 +597,7 @@ class MaskReadAheadTest {
         val entered = CountDownLatch(1)
         val publish = CountDownLatch(1)
         val published = CountDownLatch(1)
-        val task = assertNotNull(q.task(pts(24)) { ms, bytes, offset, length ->
-            if (ms == pts(26)) {
-                entered.countDown()
-                publish.await(5, TimeUnit.SECONDS)
-            }
-            if (ms == pts(27)) published.countDown()
-            store(ms, bytes, offset, length)
-        })
+        val task = pausedProducer(q, entered, publish, published)
         val worker = thread { task() }
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -629,13 +637,7 @@ class MaskReadAheadTest {
         prime(q)
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val task = assertNotNull(q.task(pts(24)) { ms, bytes, offset, length ->
-            if (ms == pts(26)) {
-                entered.countDown()
-                release.await(5, TimeUnit.SECONDS)
-            }
-            store(ms, bytes, offset, length)
-        })
+        val task = pausedProducer(q, entered, release)
         val worker = thread { task() }
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))

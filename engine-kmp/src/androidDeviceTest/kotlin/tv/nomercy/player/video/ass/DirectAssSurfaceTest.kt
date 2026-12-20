@@ -3,22 +3,54 @@ package tv.nomercy.player.video.ass
 
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import tv.nomercy.player.video.subtitles.AssFrameCompositor
+import tv.nomercy.player.video.subtitles.AssRenderer
 import java.nio.ByteOrder
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 
 class DirectAssSurfaceTest {
+    @Before
+    fun requireSurface() {
+        assumeTrue(DirectAssSurface.available)
+    }
+
+    private fun platformRenderer(): AssRenderer {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        return assertNotNull(AssRenderers.create(AssPlatformContext(context)))
+    }
+
+    private fun AssRenderer.configureFrame(width: Int, height: Int) {
+        frameSize(width, height)
+        storageSize(width, height)
+    }
+
+    private fun AssRenderer.configureStorageFirst() {
+        storageSize(1920, 1080)
+        frameSize(1920, 1080)
+    }
+
+    private fun loadCandidates(renderers: List<NativeAssRenderer>, script: String) {
+        for (renderer in renderers) {
+            renderer.configureStorageFirst()
+            renderer.loadTrack(script)
+        }
+    }
+
+    private fun DirectAssSurface.drawRows(renderer: AssRenderer, ms: Long, out: IntArray, width: Int): IntArray {
+        assertTrue(prepare(renderer, ms))
+        readRows(out, width)
+        return out
+    }
+
     @Test
     fun fullyClippedMotionClearsBothEdgesAndReportsNoVisibleMask() {
-        assumeTrue(DirectAssSurface.available)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val renderer = directTestRenderer()
         try {
-            renderer.storageSize(1920, 1080)
-            renderer.frameSize(1920, 1080)
+            renderer.configureStorageFirst()
             renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") + buildString {
                 repeat(8) { i ->
                     val x = if (i % 2 == 0) 2 else 1886
@@ -36,8 +68,7 @@ class DirectAssSurfaceTest {
                 assertTrue(surface.replayed == (i > 0), "Expected replay after the first frame at $ms")
                 surface.preparePackedUpload()
                 surface.uploadPacked { x, y, columns, rows, buffer ->
-                    val data = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
-                    repeat(rows) { j -> data.get(image, (y + j) * 1920 + x, columns) }
+                    buffer.copyPacked1080(image, x, y, columns, rows)
                 }
                 if (i == 0) {
                     assertTrue(image[120 * 1920 + 7] != 0 && image[120 * 1920 + 1910] != 0)
@@ -61,10 +92,8 @@ class DirectAssSurfaceTest {
 
     @Test
     fun packedRectanglesSplitAtTheLimitAndEraseBothEdgesAfterASkippedPreview() {
-        assumeTrue(DirectAssSurface.available)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
-        val control = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val renderer = directTestRenderer()
+        val control = directTestRenderer()
         try {
             val script = skeletonAss().substringBefore("Dialogue:") + buildString {
                 for (i in 0..2) {
@@ -95,9 +124,7 @@ class DirectAssSurfaceTest {
                 candidate.preparePackedUpload()
                 if (ms == 2000L) continue
                 assertTrue(reference.prepare(control, ms))
-                reference.upload { y, count, buffer ->
-                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(expected, y * width, count * width)
-                }
+                reference.readRows(expected, width)
                 candidate.uploadPacked { x, y, columns, count, buffer ->
                     assertTrue(buffer.remaining() == columns * count * 4)
                     if (columns != width) {
@@ -119,12 +146,9 @@ class DirectAssSurfaceTest {
 
     @Test
     fun adaptiveBatchesUseFewerCallsWithIdenticalRgbaAndErasure() {
-        assumeTrue(DirectAssSurface.available)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val renderer = directTestRenderer()
         try {
-            renderer.storageSize(1920, 1080)
-            renderer.frameSize(1920, 1080)
+            renderer.configureStorageFirst()
             renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") +
                 """Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(80,40)\bord0\shad0\p1}m 0 0 l 880 0 880 720 0 720""")
             val small = DirectAssSurface(1920, 1080, false, true)
@@ -160,12 +184,9 @@ class DirectAssSurfaceTest {
 
     @Test
     fun separatedDrawingsDoNotUploadTheEmptyMiddleWhenTheyDisappear() {
-        assumeTrue(DirectAssSurface.available)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val renderer = directTestRenderer()
         try {
-            renderer.storageSize(1920, 1080)
-            renderer.frameSize(1920, 1080)
+            renderer.configureStorageFirst()
             renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") + buildString {
                 for (x in listOf(160, 1600)) {
                     appendLine("Dialogue: 1,0:00:01.00,0:00:03.00,Skeleton,,0,0,0,," +
@@ -181,8 +202,7 @@ class DirectAssSurfaceTest {
                 surface.preparePackedUpload()
                 surface.uploadPacked { x, y, columns, rows, buffer ->
                     assertTrue(x + columns <= 480 || x >= 1440)
-                    val data = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
-                    repeat(rows) { i -> data.get(image, (y + i) * 1920 + x, columns) }
+                    buffer.copyPacked1080(image, x, y, columns, rows)
                 }
                 if (ms == 1100L) {
                     assertTrue(image[300 * 1920 + 180] != 0 && image[300 * 1920 + 1620] != 0)
@@ -197,12 +217,9 @@ class DirectAssSurfaceTest {
 
     @Test
     fun unchangedPixelsBetweenTwoRecolouredDrawingsNeedNoUpload() {
-        assumeTrue(DirectAssSurface.available)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val renderer = directTestRenderer()
         try {
-            renderer.storageSize(1920, 1080)
-            renderer.frameSize(1920, 1080)
+            renderer.configureStorageFirst()
             renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") + buildString {
                 appendLine("Dialogue: 0,0:00:01.00,0:00:04.00,Skeleton,,0,0,0,," +
                     """{\an7\pos(100,880)\bord0\shad0\p1}m 0 0 l 1640 0 1640 100 0 100""")
@@ -219,8 +236,7 @@ class DirectAssSurfaceTest {
                 surface.preparePackedUpload()
                 surface.uploadPacked { x, y, columns, rows, buffer ->
                     if (ms == 2100L || ms == 3100L) assertTrue(x + columns <= 320 || x >= 1536)
-                    val data = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
-                    repeat(rows) { i -> data.get(image, (y + i) * 1920 + x, columns) }
+                    buffer.copyPacked1080(image, x, y, columns, rows)
                 }
                 val edge = image[930 * 1920 + 150]
                 if (ms == 1100L) original = edge
@@ -239,10 +255,8 @@ class DirectAssSurfaceTest {
 
     @Test
     fun packedHistoryTracksSubmissionsAcrossClearPreviewAndFailedWrite() {
-        assumeTrue(DirectAssSurface.available)
         val surface = DirectAssSurface(320, 180, false, true)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val renderer = directTestRenderer()
         try {
             renderer.storageSize(320, 180)
             renderer.frameSize(320, 180)
@@ -292,14 +306,12 @@ class DirectAssSurfaceTest {
 
     @Test
     fun failedPartialUploadRequiresFullRetryEvenWhenTheNextImageIsClear() {
-        assumeTrue(DirectAssSurface.available)
         val surface = DirectAssSurface(37, 19)
         assertTrue(surface.prepare(null, 0))
         var calls = 0
         surface.uploadRegions { _, _, _, _, _ -> calls++ }
         assertTrue(calls == 1)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val renderer = directTestRenderer()
         try {
             renderer.storageSize(37, 19)
             renderer.frameSize(37, 19)
@@ -323,10 +335,8 @@ class DirectAssSurfaceTest {
 
     @Test
     fun queuedMasksMatchEveryPixelAcrossMotionSeekFontTrackChangeAndClear() {
-        assumeTrue(DirectAssSurface.available)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
-        val control = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val renderer = directTestRenderer()
+        val control = directTestRenderer()
         try {
             val script = skeletonAss("DejaVu Serif").substringBefore("Dialogue:") + buildString {
                 appendLine("""Dialogue: 3,0:00:00.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(40,40)\clip(0,0,1920,1080)}Text""")
@@ -349,34 +359,16 @@ class DirectAssSurfaceTest {
             val expected = IntArray(actual.size)
             var surface = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead() }
             val reference = DirectAssSurface(1920, 1080, true, true)
-            for (r in candidates) {
-                r.storageSize(1920, 1080)
-                r.frameSize(1920, 1080)
-                r.loadTrack(script)
-            }
+            loadCandidates(candidates, script)
             var narrower = false
-            fun draw(s: DirectAssSurface, r: NativeAssRenderer, ms: Long, output: IntArray) {
-                assertTrue(s.prepare(r, ms))
-                if (s === surface) s.preparePackedUpload()
-                if (s === reference) {
-                    s.upload { y, count, buffer ->
-                        buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(output, y * 1920, count * 1920)
-                    }
-                    return
-                }
-                s.uploadPacked { x, y, columns, count, buffer ->
-                    narrower = narrower || columns < 1920
-                    assertTrue(x >= 0 && columns > 0 && x + columns <= 1920)
-                    assertTrue(buffer.remaining() == count * columns * 4)
-                    val view = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
-                    repeat(count) { row ->
-                        view.get(output, (y + row) * 1920 + x, columns)
-                    }
-                }
-            }
             fun compare(ms: Long, hit: Boolean) {
-                draw(surface, renderer, ms, actual)
-                draw(reference, control, ms, expected)
+                assertTrue(surface.prepare(renderer, ms))
+                surface.preparePackedUpload()
+                surface.uploadPacked { x, y, columns, count, buffer ->
+                    narrower = narrower || columns < 1920
+                    buffer.copyPacked1080(actual, x, y, columns, count)
+                }
+                reference.drawRows(control, ms, expected, 1920)
                 assertTrue(surface.replayed == hit, "Unexpected read-ahead result at $ms")
                 assertTrue(actual.contentEquals(expected), "Wrong pixels at $ms")
                 surface.cachePreview(ms)?.invoke()
@@ -426,10 +418,8 @@ class DirectAssSurfaceTest {
 
     @Test
     fun drawingGroupsPreserveLayerOrderAndTheExactHandoffAtBothEdges() {
-        assumeTrue(DirectAssSurface.available)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8, true)
-        val control = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 1000, 8)
+        val renderer = directTestRenderer(parallelMasks = true)
+        val control = directTestRenderer()
         try {
             val script = skeletonAss("DejaVu Serif") + buildString {
                 appendLine("""Dialogue: 3,0:00:01.00,0:00:05.00,Skeleton,,0,0,0,,{\an7\pos(40,40)\clip(0,0,1920,1080)}Top""")
@@ -444,34 +434,21 @@ class DirectAssSurfaceTest {
             val expected = IntArray(actual.size)
             val surface = DirectAssSurface(1920, 1080, true, true)
             val reference = DirectAssSurface(1920, 1080, true, true)
-            for (r in candidates) {
-                r.storageSize(1920, 1080)
-                r.frameSize(1920, 1080)
-                r.loadTrack(script)
-            }
+            loadCandidates(candidates, script)
             var narrower = false
-            fun draw(s: DirectAssSurface, r: NativeAssRenderer, ms: Long, output: IntArray) {
-                assertTrue(s.prepare(r, ms))
-                if (s === reference) {
-                    s.upload { y, count, buffer ->
-                        buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(output, y * 1920, count * 1920)
-                    }
-                    return
-                }
-                s.uploadRegions { x, y, columns, count, buffer ->
+            fun compare(ms: Long, grouped: Boolean) {
+                assertTrue(surface.prepare(renderer, ms))
+                surface.uploadRegions { x, y, columns, count, buffer ->
                     narrower = narrower || columns < 1920
                     assertTrue(x >= 0 && columns > 0 && x + columns <= 1920)
                     assertTrue(buffer.remaining() == ((count - 1) * 1920 + columns) * 4)
                     val view = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
                     repeat(count) { row ->
                         view.position(row * 1920)
-                        view.get(output, (y + row) * 1920 + x, columns)
+                        view.get(actual, (y + row) * 1920 + x, columns)
                     }
                 }
-            }
-            fun compare(ms: Long, grouped: Boolean) {
-                draw(surface, renderer, ms, actual)
-                draw(reference, control, ms, expected)
+                reference.drawRows(control, ms, expected, 1920)
                 assertTrue(renderer.lastGrouped == grouped)
                 assertTrue(actual.contentEquals(expected), "Changed pixels at $ms")
             }
@@ -502,24 +479,18 @@ class DirectAssSurfaceTest {
 
     @Test
     fun aLateFaceInvalidatesThePausedStaticSurface() {
-        assumeTrue(DirectAssSurface.available)
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val renderer = assertNotNull(AssRenderers.create(AssPlatformContext(context)))
+        val width = 640
+        val height = 360
+        val renderer = platformRenderer()
         try {
-            val width = 640
-            val height = 360
-            renderer.frameSize(width, height)
-            renderer.storageSize(width, height)
+            renderer.configureFrame(width, height)
             val track = skeletonAss("DejaVu Serif").replace("Hello", """{\clip(0,0,1920,1080)}Hello""")
             assertTrue(assertNotNull(StaticAssSpans.index(track.encodeToByteArray())).sameStill(2000L, 2000L))
             renderer.loadTrack(track)
             val surface = DirectAssSurface(width, height)
             val actual = IntArray(width * height)
             fun picture(): IntArray {
-                assertTrue(surface.prepare(renderer, 2000L))
-                surface.upload { y, count, buffer ->
-                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(actual, y * width, count * width)
-                }
+                surface.drawRows(renderer, 2000L, actual, width)
                 assertTrue(actual.any { it != 0 })
                 return actual.copyOf()
             }
@@ -538,25 +509,16 @@ class DirectAssSurfaceTest {
 
     @Test
     fun cachePreviewLeavesTheOldTextureAloneUntilTheExactBoundary() {
-        assumeTrue(DirectAssSurface.available)
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val renderer = assertNotNull(AssRenderers.create(AssPlatformContext(context)))
+        val width = 640
+        val height = 360
+        val renderer = platformRenderer()
         try {
-            val width = 640
-            val height = 360
-            renderer.frameSize(width, height)
-            renderer.storageSize(width, height)
+            renderer.configureFrame(width, height)
             renderer.loadTrack(skeletonAss() +
                 """Dialogue: 1,0:00:02.00,0:00:03.00,Skeleton,,0,0,0,,{\clip(0,0,400,400)\an7\pos(10,10)\p1}m 0 0 l 70 0 70 70 0 70""")
             val surface = DirectAssSurface(width, height)
             val actual = IntArray(width * height)
-            fun picture(ms: Long): IntArray {
-                assertTrue(surface.prepare(renderer, ms))
-                surface.upload { y, count, buffer ->
-                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(actual, y * width, count * width)
-                }
-                return actual.copyOf()
-            }
+            fun picture(ms: Long) = surface.drawRows(renderer, ms, actual, width).copyOf()
             val before = picture(1500)
             val after = picture(2000)
             assertFalse(before.contentEquals(after))
@@ -574,9 +536,7 @@ class DirectAssSurfaceTest {
 
     @Test
     fun largeOverlapsRaiseTheBudgetOnlyForLaterFramesAndLeavePixelsUnchanged() {
-        assumeTrue(DirectAssSurface.available)
-        val lib = com.sun.jna.Native.load("ass", LibAss::class.java)
-        val renderer = NativeAssRenderer(lib, assertNotNull(lib.ass_library_init()), 2500, 8)
+        val renderer = directTestRenderer(2500)
         try {
             val width = 1920
             val height = 1080
@@ -590,13 +550,7 @@ class DirectAssSurfaceTest {
             })
             val surface = DirectAssSurface(width, height, spareTexture = true, allowMotionCache = true)
             val actual = IntArray(width * height)
-            fun picture(ms: Long): IntArray {
-                assertTrue(surface.prepare(renderer, ms))
-                surface.upload { y, count, buffer ->
-                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(actual, y * width, count * width)
-                }
-                return actual
-            }
+            fun picture(ms: Long) = surface.drawRows(renderer, ms, actual, width)
             val expected = picture(2027).copyOf()
             assertTrue(renderer.appliedMiB == 15)
             picture(2069)
@@ -651,32 +605,23 @@ class DirectAssSurfaceTest {
     }
 
     private fun compareWithReference(width: Int, height: Int, script: String) {
-        assumeTrue(DirectAssSurface.available)
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val renderer = assertNotNull(AssRenderers.create(AssPlatformContext(context)))
+        val renderer = platformRenderer()
         try {
-            renderer.frameSize(width, height)
-            renderer.storageSize(width, height)
+            renderer.configureFrame(width, height)
             renderer.loadTrack(script)
             val first = DirectAssSurface(width, height)
             val second = DirectAssSurface(width, height)
             val actual = IntArray(width * height) { -1 }
             val compositor = AssFrameCompositor()
             fun upload() {
-                first.upload { y, count, buffer ->
-                    buffer.order(ByteOrder.nativeOrder()).asIntBuffer().get(actual, y * width, count * width)
-                }
+                first.readRows(actual, width)
             }
             for (ms in listOf(0L, 1000L, 2500L, 4321L, 5000L, 2010L, 1300L)) {
                 assertTrue(first.prepare(renderer, 1750))
                 assertTrue(second.prepare(renderer, ms))
                 assertTrue(first.prepare(renderer, ms))
                 upload()
-                val frame = assertNotNull(renderer.render(ms))
-                val expected = compositor.composite(frame.images.map { run ->
-                    val c = run.colour
-                    run.copy(colour = (c and 0x00ff00ff) or ((c ushr 16) and 0xff00) or ((c and 0xff00) shl 16))
-                }, width, height)
+                val expected = compositor.referencePixels(renderer, ms, width, height)
                 assertTrue(expected.contentEquals(actual), "RGBA mismatch at $ms")
                 assertTrue(first.visible == (ms in 1000L until 5000L))
             }
