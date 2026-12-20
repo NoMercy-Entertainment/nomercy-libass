@@ -218,7 +218,7 @@ class DirectAssSurfaceTest {
     }
 
     @Test
-    fun previewPacksTheLargestCopyBeforeTheDrawEvenWhenItIsAtTheBottom() {
+    fun previewFitsBothDisjointCopiesInOneBlock() {
         withDrawing("""Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(80,40)\bord0\shad0\p1}m 0 0 l 32 0 32 32 0 32
 Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(280,680)\bord0\shad0\p1}m 0 0 l 500 0 500 150 0 150""") { renderer, surface, image ->
             for (ms in listOf(0L, 1100L, 2500L)) {
@@ -230,10 +230,36 @@ Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(280,680)\bord0\shad
                     if (columns != 1920 && rows > 1) packed += columns * rows
                 }
                 if (ms == 0L) continue
-                assertTrue(surface.stagedPixels >= 75000 && surface.drawCopyPixels in 1..2048)
+                assertTrue(surface.stagedPixels >= 76024 && surface.drawCopyPixels == 0)
                 assertTrue(surface.stagedPixels + surface.drawCopyPixels == packed)
                 if (ms == 1100L) {
                     assertTrue(image[50 * 1920 + 90] != 0 && image[720 * 1920 + 330] != 0)
+                } else assertTrue(image.all { it == 0 })
+            }
+        }
+    }
+
+    @Test
+    fun previewSkipsAnOversizedSecondCopyButStagesTheThirdBeforeReusingTheBlock() {
+        withDrawing("""Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(10,20)\bord0\shad0\p1}m 0 0 l 800 0 800 250 0 250
+Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(250,360)\bord0\shad0\p1}m 0 0 l 500 0 500 200 0 200
+Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(980,710)\bord0\shad0\p1}m 0 0 l 80 0 80 100 0 100""") { renderer, surface, image ->
+            for (ms in listOf(0L, 1100L, 2500L)) {
+                assertTrue(surface.prepare(renderer, ms))
+                surface.preparePackedUpload()
+                var packed = 0
+                surface.uploadPacked { x, y, columns, rows, buffer ->
+                    buffer.copyPacked1080(image, x, y, columns, rows)
+                    if (columns != 1920 && rows > 1) packed += columns * rows
+                    buffer.position(buffer.limit())
+                }
+                if (ms == 0L) continue
+                assertTrue(surface.stagedPixels in 208000..262144, "staged at $ms = ${surface.stagedPixels}")
+                assertTrue(surface.drawCopyPixels in 100000..104000, "draw at $ms = ${surface.drawCopyPixels}")
+                assertTrue(surface.stagedPixels + surface.drawCopyPixels == packed)
+                if (ms == 1100L) {
+                    assertTrue(image[180 * 1920 + 100] != 0 && image[450 * 1920 + 550] != 0)
+                    assertTrue(image[760 * 1920 + 1000] != 0 && image[760 * 1920 + 550] == 0)
                 } else assertTrue(image.all { it == 0 })
             }
         }

@@ -481,7 +481,10 @@ The counter pass also requires the exact stamp at every timestamp.
 For each frame, `uploads` counts the contiguous writes and `upload_pixels`
 sums their areas, including erasure of the previous image. These are CPU
 copies into the test texture. No GL calls or display events are timed.
-`plan_ns` measures preparation of the rectangles and first staging batch.
+`plan_ns` measures preparation of the rectangles and staging block.
+Preview packs the largest batch first. When that rectangle fits in full,
+it adds any remaining whole rectangles that fit in the unused space.
+The draw consumes these disjoint regions before reusing the block.
 `staged_pixels` counts pixels packed during preview. `draw_copy_pixels`
 counts the remaining pixels copied into the staging block during submission.
 Full rows and single-row uploads need neither copy.

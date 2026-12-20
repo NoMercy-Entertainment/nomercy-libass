@@ -229,17 +229,40 @@ public class DirectAssSurface(
             rects[length++] = (w shl 16) or h
         }
         if (stagedPixels > 0) {
-            // The rectangles are disjoint. Submit the largest copy first
-            // so that it can use the staging block before GL reuses it.
-            val start = rects[largest]
-            val size = rects[largest + 1]
-            val w = size ushr 16
-            val offset = ((start and 65535) * width + (start ushr 16)) * 4
-            check(copyUpload(rgba, stagingBuffer(), offset, width * 4, w * 4, stagedPixels / w))
-            rects[largest] = rects[0]
-            rects[largest + 1] = rects[1]
-            rects[0] = start
-            rects[1] = size
+            // Keep all prepacked rectangles in a prefix. They are disjoint,
+            // so submit them before reusing the block for any other copies.
+            val block = stagingBuffer()
+            val capacity = block.capacity() / 4
+            fun stage(index: Int, prefix: Int, packed: Int, pixels: Int) {
+                val start = rects[index]
+                val size = rects[index + 1]
+                val w = size ushr 16
+                val offset = ((start and 65535) * width + (start ushr 16)) * 4
+                block.clear()
+                block.position(packed * 4)
+                // JNI addresses the start of the view, ignoring its position.
+                val target = if (packed == 0) block else block.slice()
+                check(copyUpload(rgba, target, offset, width * 4, w * 4, pixels / w))
+                rects[index] = rects[prefix]
+                rects[index + 1] = rects[prefix + 1]
+                rects[prefix] = start
+                rects[prefix + 1] = size
+            }
+
+            stage(largest, 0, 0, stagedPixels)
+            var prefix = 2
+            // A partial first rectangle will reuse the block immediately.
+            if (stagedPixels == (rects[1] ushr 16) * (rects[1] and 65535)) {
+                for (i in 2 until length step 2) {
+                    val w = rects[i + 1] ushr 16
+                    val h = rects[i + 1] and 65535
+                    if (w != width && h > 1 && w * h <= capacity - stagedPixels) {
+                        stage(i, prefix, stagedPixels, w * h)
+                        stagedPixels += w * h
+                        prefix += 2
+                    }
+                }
+            }
         }
         planned = length
     }
@@ -278,7 +301,7 @@ public class DirectAssSurface(
         if (planned < 0) {
             stagedPixels = 0
             transfer(true, columns != null) { x, y, w, h, source ->
-                submit(x, y, w, h, source, false, write)
+                submit(x, y, w, h, source, -1, write)
             }
             return
         }
@@ -287,13 +310,16 @@ public class DirectAssSurface(
         planned = -1
         try {
             val view = rgba.duplicate()
+            var packed = 0
             for (i in 0 until length step 2) {
                 val x = rects[i] ushr 16
                 val y = rects[i] and 65535
                 val w = rects[i + 1] ushr 16
                 val h = rects[i + 1] and 65535
                 view.select(x, y, x + w, y + h)
-                submit(x, y, w, h, view, i == 0, write)
+                val offset = if (packed < stagedPixels) packed * 4 else -1
+                submit(x, y, w, h, view, offset, write)
+                packed += w * h
             }
         } catch (error: Throwable) {
             uploaded.fill(width)
@@ -303,7 +329,7 @@ public class DirectAssSurface(
     }
 
     private inline fun submit(
-        x: Int, y: Int, columns: Int, count: Int, source: ByteBuffer, staged: Boolean,
+        x: Int, y: Int, columns: Int, count: Int, source: ByteBuffer, stagedOffset: Int,
         write: (Int, Int, Int, Int, ByteBuffer) -> Unit,
     ) {
         if (columns == width || count == 1) {
@@ -316,13 +342,15 @@ public class DirectAssSurface(
         var done = 0
         while (done < count) {
             val batch = minOf(capacity, count - done)
-            if (!staged || done != 0) {
+            val prepared = stagedOffset >= 0 && done == 0
+            if (!prepared) {
                 val offset = source.position() + done * width * 4
                 check(copyUpload(source, block, offset, width * 4, bytes, batch))
                 drawCopyPixels += columns * batch
             }
             block.clear()
-            block.limit(bytes * batch)
+            if (prepared) block.position(stagedOffset)
+            block.limit(block.position() + bytes * batch)
             write(x, y + done, columns, batch, block)
             done += batch
         }
