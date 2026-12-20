@@ -182,6 +182,63 @@ class DirectAssSurfaceTest {
         }
     }
 
+    private fun withDrawing(script: String, check: (NativeAssRenderer, DirectAssSurface, IntArray) -> Unit) {
+        val renderer = directTestRenderer()
+        try {
+            renderer.configureStorageFirst()
+            renderer.loadTrack(skeletonAss().substringBefore("Dialogue:") + script)
+            val surface = DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead() }
+            check(renderer, surface, IntArray(1920 * 1080))
+        } finally {
+            renderer.release()
+        }
+    }
+
+    @Test
+    fun aWideBaseBelowANarrowStemUsesTheSameBatchesForDrawAndErase() {
+        withDrawing("""Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(80,40)\bord0\shad0\p1}m 0 0 l 80 0 80 450 1000 450 1000 600 0 600""") { renderer, surface, image ->
+            for (ms in listOf(0L, 1100L, 2400L, 1100L, 2500L)) {
+                assertTrue(surface.prepare(renderer, ms))
+                if (ms < 2500L) surface.preparePackedUpload()
+                var calls = 0
+                var pixels = 0
+                surface.uploadPacked { x, y, columns, rows, buffer ->
+                    buffer.copyPacked1080(image, x, y, columns, rows)
+                    pixels += columns * rows
+                    calls++
+                }
+                if (ms == 0L) continue
+                assertTrue(calls in 1..3 && pixels < 480000, "At $ms ms sent $pixels pixels in $calls calls")
+                if (ms == 1100L) {
+                    assertTrue(image[120 * 1920 + 100] != 0 && image[580 * 1920 + 980] != 0)
+                    assertTrue(image[120 * 1920 + 980] == 0)
+                } else assertTrue(image.all { it == 0 }, "Stale pixels after erase at $ms")
+            }
+        }
+    }
+
+    @Test
+    fun previewPacksTheLargestCopyBeforeTheDrawEvenWhenItIsAtTheBottom() {
+        withDrawing("""Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(80,40)\bord0\shad0\p1}m 0 0 l 32 0 32 32 0 32
+Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(280,680)\bord0\shad0\p1}m 0 0 l 500 0 500 150 0 150""") { renderer, surface, image ->
+            for (ms in listOf(0L, 1100L, 2500L)) {
+                assertTrue(surface.prepare(renderer, ms))
+                surface.preparePackedUpload()
+                var packed = 0
+                surface.uploadPacked { x, y, columns, rows, buffer ->
+                    buffer.copyPacked1080(image, x, y, columns, rows)
+                    if (columns != 1920 && rows > 1) packed += columns * rows
+                }
+                if (ms == 0L) continue
+                assertTrue(surface.stagedPixels >= 75000 && surface.drawCopyPixels in 1..2048)
+                assertTrue(surface.stagedPixels + surface.drawCopyPixels == packed)
+                if (ms == 1100L) {
+                    assertTrue(image[50 * 1920 + 90] != 0 && image[720 * 1920 + 330] != 0)
+                } else assertTrue(image.all { it == 0 })
+            }
+        }
+    }
+
     @Test
     fun separatedDrawingsDoNotUploadTheEmptyMiddleWhenTheyDisappear() {
         val renderer = directTestRenderer()

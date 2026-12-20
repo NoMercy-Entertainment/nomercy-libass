@@ -18,6 +18,58 @@ class PackedColumnsTest {
     }
 
     @Test
+    fun trimsEachExistingBatchAndIncludesTheOldImage() {
+        for (y in 0 until 480) plan.row(y, 1L, span(4, 28), -1)
+        plan.reset()
+        for (y in 0 until 480) {
+            // The first half only clears. The second grows across all columns.
+            if (y < 240) plan.row(y, 0, 0, -1)
+            else plan.row(y, 0, span(4, 1024), -1)
+        }
+        val result = mutableListOf<List<Int>>()
+        plan.plan(4, 0, 1024, 480, 262144) { x, y, end, stop -> result.add(listOf(x, y, end, stop)) }
+        assertEquals(listOf(listOf(4, 0, 32, 240), listOf(4, 240, 1024, 480)), result)
+    }
+
+    @Test
+    fun noMissingTilesOrExtraWritesAtEitherStagingSize() {
+        val random = kotlin.random.Random(199)
+        for (capacity in listOf(65536, 262144)) repeat(160) {
+            val left = random.nextInt(0, 96)
+            val right = random.nextInt(544, 1920)
+            val top = random.nextInt(0, 48)
+            val bottom = random.nextInt(152, 1081)
+            val area = span(left, right)
+            val mask = (1L shl ((right + 31) / 32)) - (1L shl (left / 32))
+            val changed = LongArray(bottom) { random.nextLong() and mask }
+            for (y in top until bottom) {
+                plan.row(y, mask, area, area, changed[y])
+            }
+            var calls = 0
+            var pixels = 0
+            fun countBatch(x: Int, y: Int, end: Int, stop: Int) {
+                calls += 1 + (stop - y - 1) / (capacity / (end - x))
+                pixels += (stop - y) * (end - x)
+            }
+            if (plan.split(left, top, right, bottom)) plan.forEach(::countBatch)
+            else countBatch(left, top, right, bottom)
+            plan.reset()
+            for (y in top until bottom) plan.row(y, mask, area, area, changed[y])
+            plan.plan(left, top, right, bottom, capacity) { x, y, end, stop ->
+                assertTrue(x in left until end && end <= right && y in top until stop && stop <= bottom)
+                assertTrue((end - x) * (stop - y) <= capacity)
+                calls--
+                pixels -= (end - x) * (stop - y)
+                val sent = (1L shl ((end + 31) / 32)) - (1L shl (x / 32))
+                for (row in y until stop) changed[row] = changed[row] and sent.inv()
+            }
+            assertTrue(calls >= 0 && pixels >= 0)
+            for (y in top until bottom) assertEquals(0L, changed[y])
+            plan.reset()
+        }
+    }
+
+    @Test
     fun cutsEmptyColumnsAndTrimsTheEndsWithoutLosingAnErase() {
         for (y in 0 until 360) {
             val left = y < 160

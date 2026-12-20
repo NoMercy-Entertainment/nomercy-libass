@@ -191,6 +191,10 @@ public class DirectAssSurface(
     private var historyValid = false
     private var bounds: IntArray? = null
     private var planned = -1
+    internal var stagedPixels = 0
+        private set
+    internal var drawCopyPixels = 0
+        private set
 
     private external fun updateRows(
         source: ByteBuffer, occupied: ByteBuffer, width: Int, height: Int, snapshot: ByteBuffer, valid: Boolean,
@@ -209,16 +213,33 @@ public class DirectAssSurface(
         if (columns == null || !dirty || planned >= 0) return
         // At most one rectangle per row. A split cannot exceed the
         // original number of batches, which is bounded by the row count.
+        stagedPixels = 0
         val rects = bounds ?: IntArray(height * 2).also { bounds = it }
         var length = 0
-        transfer(true, compare = true, preview = true) { x, y, w, h, source ->
-            if (length == 0 && w != width && h > 1) {
-                val block = stagingBuffer()
-                val count = minOf(h, block.capacity() / (w * 4))
-                check(copyUpload(source, block, source.position(), width * 4, w * 4, count))
+        var largest = 0
+        transfer(true, compare = true, preview = true) { x, y, w, h, _ ->
+            if (w != width && h > 1) {
+                val batch = w * minOf(h, stagingBuffer().capacity() / (w * 4))
+                if (batch > stagedPixels) {
+                    largest = length
+                    stagedPixels = batch
+                }
             }
             rects[length++] = (x shl 16) or y
             rects[length++] = (w shl 16) or h
+        }
+        if (stagedPixels > 0) {
+            // The rectangles are disjoint. Submit the largest copy first
+            // so that it can use the staging block before GL reuses it.
+            val start = rects[largest]
+            val size = rects[largest + 1]
+            val w = size ushr 16
+            val offset = ((start and 65535) * width + (start ushr 16)) * 4
+            check(copyUpload(rgba, stagingBuffer(), offset, width * 4, w * 4, stagedPixels / w))
+            rects[largest] = rects[0]
+            rects[largest + 1] = rects[1]
+            rects[0] = start
+            rects[1] = size
         }
         planned = length
     }
@@ -253,7 +274,9 @@ public class DirectAssSurface(
      * Borrow the view only in [write].
      */
     public fun uploadPacked(write: (x: Int, y: Int, columns: Int, count: Int, pixels: ByteBuffer) -> Unit) {
+        drawCopyPixels = 0
         if (planned < 0) {
+            stagedPixels = 0
             transfer(true, columns != null) { x, y, w, h, source ->
                 submit(x, y, w, h, source, false, write)
             }
@@ -296,6 +319,7 @@ public class DirectAssSurface(
             if (!staged || done != 0) {
                 val offset = source.position() + done * width * 4
                 check(copyUpload(source, block, offset, width * 4, bytes, batch))
+                drawCopyPixels += columns * batch
             }
             block.clear()
             block.limit(bytes * batch)
@@ -361,8 +385,10 @@ public class DirectAssSurface(
                 } else if (start != -1) {
                     val x = if (regions) left else 0
                     val end = if (regions) right else width
-                    if (valid && groups != null && end - x < width && groups.split(x, start, end, y)) {
-                        groups.forEach { x0, y0, x1, y1 ->
+                    if (valid && groups != null && end - x < width &&
+                        (end - x) * (y - start) > PackedColumns.BLOCK_PIXELS
+                    ) {
+                        groups.plan(x, start, end, y, stagingBuffer().capacity() / 4) { x0, y0, x1, y1 ->
                             view.select(x0, y0, x1, y1)
                             write(x0, y0, x1 - x0, y1 - y0, view)
                         }

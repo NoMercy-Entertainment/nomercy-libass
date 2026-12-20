@@ -80,6 +80,44 @@ internal class PackedColumns(height: Int) {
         }
     }
 
+    // A tall rectangle already needs several contiguous transfers. Balance
+    // their heights and tighten each one to the tiles it actually touches.
+    // The pending bits include the previous texture, so erases count too.
+    inline fun plan(left: Int, top: Int, right: Int, bottom: Int, capacity: Int,
+                    write: (Int, Int, Int, Int) -> Unit) {
+        if (split(left, top, right, bottom)) {
+            forEach { x, y, end, stop -> bands(x, y, end, stop, capacity, write) }
+        } else {
+            bands(left, top, right, bottom, capacity, write)
+        }
+    }
+
+    private inline fun bands(
+        left: Int, top: Int, right: Int, bottom: Int, capacity: Int,
+        write: (Int, Int, Int, Int) -> Unit,
+    ) {
+        val maxRows = capacity / (right - left)
+        if (bottom - top <= maxRows) {
+            write(left, top, right, bottom)
+            return
+        }
+        val count = 1 + (bottom - top - 1) / maxRows
+        val mask = columns((left shl 16) or right)
+        var y = top
+        for (i in 1..count) {
+            val end = top + (bottom - top) * i / count
+            var touched = 0L
+            for (row in y until end) touched = touched or pending[row]
+            touched = touched and mask
+            if (touched != 0L) {
+                val x0 = maxOf(left, touched.countTrailingZeroBits() * 32)
+                val x1 = minOf(right, (64 - touched.countLeadingZeroBits()) * 32)
+                write(x0, y, x1, end)
+            }
+            y = end
+        }
+    }
+
     private fun batches(width: Int, rows: Int): Int = 1 + (rows - 1) / (BLOCK_PIXELS / width)
 
     companion object {

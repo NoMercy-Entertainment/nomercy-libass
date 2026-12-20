@@ -478,6 +478,14 @@ pixels on every picture against the Kotlin compositor running on a
 separate libass instance. It checks the original and stamped tracks.
 The counter pass also requires the exact stamp at every timestamp.
 
+For each frame, `uploads` counts the contiguous writes and `upload_pixels`
+sums their areas, including erasure of the previous image. These are CPU
+copies into the test texture. No GL calls or display events are timed.
+`plan_ns` measures preparation of the rectangles and first staging batch.
+`staged_pixels` counts pixels packed during preview. `draw_copy_pixels`
+counts the remaining pixels copied into the staging block during submission.
+Full rows and single-row uploads need neither copy.
+
 Inspect `verified_pixels` and `replayed` in both CSV files. The latter is
 true when the frame came from the read-ahead queue. Zero hits means the
 run only checked on-demand rendering. The probe runs preview work

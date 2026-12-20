@@ -53,7 +53,7 @@ class EpisodeProfileTest {
             val compositor = AssFrameCompositor()
             val stamped = InstrumentationRegistry.getArguments().getString("counter") == "true"
             val rows = StringBuilder("time_ms,images,changed,render_ns,blend_ns,pixel_hash,stamp")
-            rows.appendLine(if (packed) ",verified_pixels,replayed" else "")
+            rows.appendLine(if (packed) ",verified_pixels,replayed,uploads,upload_pixels,plan_ns,staged_pixels,draw_copy_pixels" else "")
             var visible = false
             var stamp = -1
             val direct = when (mode) {
@@ -70,11 +70,18 @@ class EpisodeProfileTest {
                         assertTrue(direct.prepare(renderer, time))
                         val end = System.nanoTime()
                         var uploaded = false
+                        var uploads = 0
+                        var uploadPixels = 0
+                        var planNs = 0L
                         if (packed) {
+                            val start = System.nanoTime()
                             direct.preparePackedUpload()
+                            planNs = System.nanoTime() - start
                             direct.uploadPacked { x, y, columns, count, buffer ->
                                 buffer.copyPacked1080(actual, x, y, columns, count)
                                 uploaded = true
+                                uploads++
+                                uploadPixels += columns * count
                             }
                         } else uploaded = direct.readRows(actual, 1920)
                         if (packed || mode == "compare") {
@@ -84,7 +91,7 @@ class EpisodeProfileTest {
                         if (direct.visible) visible = true
                         if (stamped) stamp = readStamp(actual)
                         rows.append("$time,-1,$uploaded,${end - begin},0,,$stamp")
-                        rows.appendLine(if (packed) ",${actual.size},${direct.replayed}" else "")
+                        rows.appendLine(if (packed) ",${actual.size},${direct.replayed},$uploads,$uploadPixels,$planNs,${direct.stagedPixels},${direct.drawCopyPixels}" else "")
                         if (packed) direct.cachePreview(time)?.invoke()
                         continue
                     }
