@@ -12,6 +12,8 @@ import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
 import { checkSeekDuration, playSeeks, summarizeDelivery, summarizeSeeks } from './clear-seeks.mjs';
 import { installCounterReader, monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
+import { screenCoverage } from './screen-coverage.mjs';
+import { captureWindow } from './window-capture.mjs';
 import { createCapture } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
 
@@ -23,6 +25,7 @@ const { values, positionals: [output] } = parseArgs({
     browser: { type: 'string', default: 'firefox' },
     clip: { type: 'string' },
     'clearkey-clip': { type: 'string' },
+    'firefox-window': { type: 'boolean', default: false },
     'clipped-seeks': { type: 'boolean', default: false },
     'short-clear': { type: 'boolean', default: false },
     continuous: { type: 'boolean', default: false },
@@ -40,6 +43,7 @@ const buffered = values['firefox-wmf-buffered'];
 if (buffered && (values.browser !== 'firefox' || process.platform !== 'win32'))
   throw Error('--firefox-wmf-buffered requires Firefox on Windows');
 const firefoxUserPrefs = buffered ? { 'media.wmf.low-latency.enabled': false } : {};
+if (values['firefox-window']) firefoxUserPrefs['layout.css.devPixelsPerPx'] = '1.0';
 if (!!values.clip !== !!values.ass) throw Error('Supply --clip and --ass together');
 const player = path.resolve(values['player-root'] ?? path.join(root, '../nomercy-player-web'), 'packages/video-player');
 const fromPlayer = createRequire(path.join(player, 'package.json'));
@@ -59,6 +63,9 @@ const track = values.ass ?? path.join(fixtures, 'counter.ass');
 const protectedClip = values['clearkey-clip'];
 const continuous = values.continuous;
 const clipped = values['clipped-seeks'];
+const windowCapture = values['firefox-window'];
+if (windowCapture && (!clipped || clearHeight !== '1080' || values.browser !== 'firefox' || process.platform !== 'win32'))
+  throw Error('--firefox-window requires Firefox on Windows with --clipped-seeks --clear-height 1080');
 if (clipped && (protectedClip !== undefined || values.resume || values['short-clear'] || !values.clip))
   throw Error('--clipped-seeks requires a clear counter with --clip and --ass');
 if (values['short-clear'] && (values.resume || protectedClip !== undefined || !values.clip))
@@ -152,6 +159,26 @@ async function measureClear(page, errors, requested, duration) {
   });
   if (clearHeight && (canvas.width !== viewport.width || canvas.height !== viewport.height))
     throw Error('Unexpected clear counter canvas size ' + canvas.width + 'x' + canvas.height);
+  const play = () => page.evaluate(playSeeks, { targets: jumps, interval: intervalMs, clipped });
+  const { measurement, captured, rows, times } = windowCapture
+    ? await captureWindow(page, output, play) : await captureScreenshots(page, play);
+  const screen = clipped ? screenCoverage(measurement.paints, rows, times) : undefined;
+  if (measurement.missingMarker?.length) errors.push('Window reference marker disappeared');
+  const matching = rows.filter(row => Number(row[2]) > 0 && row[2] === row[3] && row[4] === '0').length;
+  const distinct = new Set(rows.map(row => row[2])).size;
+  const assessment = summarizeSeeks(measurement, requested, clipped, movieStartMs);
+  const aligned = rows.length === captured && matching === captured;
+  const delivery = clipped ? summarizeDelivery(measurement) : undefined;
+  const passed = !errors.length && assessment.confirmed && (!clipped || (delivery.passed && screen.passed)) &&
+    measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
+  const report = { browser: page.context().browser().version(), firefoxUserPrefs, duration, jumps: requested, intervalMs,
+    viewport, canvas, ...measurement, ...assessment, delivery, screen,
+    captured, distinct, matching, aligned, errors, passed };
+  fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
+  if (!passed) throw Error('Player seek timing failed. See ' + output);
+}
+
+async function captureScreenshots(page, play) {
   let captured = 0;
   let playing = true;
   const sample = async () => {
@@ -159,23 +186,11 @@ async function measureClear(page, errors, requested, duration) {
     fs.writeFileSync(path.join(output, 'shots', 's' + String(captured++).padStart(5, '0') + '.png'), image);
   };
   await sample();
-  const playback = page.evaluate(playSeeks, { targets: jumps, interval: intervalMs, clipped }).finally(() => { playing = false; });
+  const playback = play().finally(() => { playing = false; });
   const [, measurement] = await Promise.all([
     (async () => { while (playing) await sample(); })(), playback,
   ]);
-  const rows = decodeCounters(false);
-  const matching = rows.filter(row => Number(row[2]) > 0 && row[2] === row[3] && row[4] === '0').length;
-  const distinct = new Set(rows.map(row => row[2])).size;
-  const assessment = summarizeSeeks(measurement, requested, clipped, movieStartMs);
-  const aligned = rows.length === captured && matching === captured;
-  const delivery = clipped ? summarizeDelivery(measurement) : undefined;
-  const passed = !errors.length && assessment.confirmed && (!clipped || delivery.passed) &&
-    measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
-  const report = { browser: page.context().browser().version(), firefoxUserPrefs, duration, jumps: requested, intervalMs,
-    viewport, canvas, ...measurement, ...assessment, delivery,
-    captured, distinct, matching, aligned, errors, passed };
-  fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
-  if (!passed) throw Error('Player seek timing failed. See ' + output);
+  return { measurement, captured, rows: decodeCounters(false) };
 }
 
 function decodeCounters(timed) {
@@ -281,7 +296,7 @@ const server = await createServer({
 async function withBrowser(test) {
   const browser = values.browser === 'chrome'
     ? await chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome' })
-    : await firefox.launch({ firefoxUserPrefs });
+    : await firefox.launch({ firefoxUserPrefs, headless: !windowCapture });
   try {
     await test(browser);
   } finally {

@@ -230,6 +230,37 @@ preview was already visible. The reader checks the preview and its successor. `c
 the seek and pair checks separately. Use the top-level `passed` for the
 complete result.
 
+For clipped seeks, `screen` compares the ordered sequence of picture
+changes on the canvas with the sequence in the recording. It collapses
+repeats and excludes the initial playback around 5 seconds before the
+paused seek to 20 seconds. A repeated visit needs a separate observation.
+`missed` lists submissions absent from the capture. `unexpected` lists
+changes seen only in the capture. A missing observation can mean that
+the recorder missed a refresh. It does not by itself prove a display
+drop. The run fails if screen coverage is incomplete, even when every
+sampled pair matches.
+
+### Check the Firefox window on Windows
+
+For an independent reading, add `--clear-height 1080 --firefox-window`
+to the clipped Firefox command above. This opens a dedicated Firefox
+test window at 100% scaling. Keep it visible, unobstructed and at its
+original size. Use Python 3.11 or newer with NumPy. The probe samples
+a 48-pixel strip of the test window about every 5 ms, without saving
+screenshots. It checks a white marker in the gap between the counters.
+A missing marker invalidates the run. Only the generated clear fixture
+is supported.
+
+`surface.csv` records monotonic sample times in milliseconds, minimum
+marker brightness, and both counter readings. `pairs.txt` uses seconds
+relative to probe start. `screen.longestSampleMs` measures recorder gaps.
+With complete coverage and valid timestamps, `screen.late` reports gaps
+over 60 ms between distinct window pictures during continuous playback.
+Otherwise it is null because request boundaries cannot be assigned
+reliably. Both recorder and playback gaps over 60 ms fail the run.
+Window pixels describe the browser surface. Physical display timing
+still needs separate device testing.
+
 ### Live seeks in the player with Clear Key
 
 Use the sibling `nomercy-player-web` checkout with its video player dependencies
