@@ -584,6 +584,28 @@ it.each([true, false])('pins a scheduled successor within one refresh only with 
   presenter.reset();
 });
 
+it.each(['confirmed', 'unchanged', 'another PTS', 'expired', 'too far', 'seek'])(
+  'checks the display deadline of an indexed RGB tick (%s)', async mode => {
+    const { presenter, renderer, video, time } = await playingRgb();
+    Object.assign(video, { paused: false, playbackRate: 1, currentTime: mode === 'too far' ? 0.045 : 0.058 });
+    if (mode !== 'unchanged') video.frames++;
+    vi.useFakeTimers();
+    await vi.advanceTimersByTimeAsync(1);
+    const display = submission(false);
+    if (mode === 'expired') await vi.advanceTimersByTimeAsync(8);
+    const job = presenter.present({ ...time, mediaTimeMs: mode === 'another PTS' ? 79 : 80, display }, video);
+    await vi.advanceTimersByTimeAsync(6);
+    expect(renderer.render).toHaveBeenCalledOnce();
+    if (mode === 'seek') presenter.seek();
+    await vi.advanceTimersByTimeAsync(2);
+    expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual(mode === 'confirmed' ? [40, 80] : [40]);
+    await vi.advanceTimersByTimeAsync(35);
+    await job;
+    presenter.reset();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
 function submission(due: boolean, presentedFrames = 1) {
   const presentationTime = performance.now();
   return { presentationTime, expectedDisplayTime: presentationTime + (due ? 0 : 7), presentedFrames };
@@ -1053,6 +1075,39 @@ async function beginLiveSeek() {
 	state.presenter.seek();
 	return state;
 }
+
+it.each(['early', 'on time', 'elapsed', 'seek', 'reset', 'pause', 'switch', 'keys', 'rate', 'buffering'])(
+  'paces only an early indexed successor of a live RGB seek (%s)', async mode => {
+    const { presenter, paint, renderer, video } = await beginLiveSeek();
+    Object.assign(video, { paused: false, playbackRate: 1, currentTime: 0.077 });
+    const time = { rate: 1, discontinuity: 1 };
+    const preview = presenter.present({ ...time, mediaTimeMs: 77 }, video);
+    await vi.advanceTimersByTimeAsync(1);
+    await preview;
+    expect(presenter.indexedFrameCount(video)).toBe(video.frames);
+    if (mode === 'elapsed') await vi.advanceTimersByTimeAsync(30);
+    paint.mockClear();
+    video.frames++;
+    video.currentTime = mode === 'on time' ? 0.081 : 0.077;
+    const job = presenter.present({ ...time, mediaTimeMs: 80, display: submission(true) }, video);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([140, 40, 80]);
+    const immediate = mode === 'elapsed' || mode === 'on time';
+    expect(paint).toHaveBeenCalledTimes(immediate ? 1 : 0);
+    if (mode === 'seek') presenter.seek();
+    if (mode === 'reset') presenter.reset();
+    if (mode === 'pause') Object.assign(video, { paused: true });
+    if (mode === 'switch') Object.assign(video, { currentSrc: 'other.mp4' });
+    if (mode === 'keys') Object.assign(video, { mediaKeys: {} });
+    if (mode === 'rate') video.playbackRate = 2;
+    if (mode === 'buffering') video.readyState = 1;
+    if (mode !== 'seek' && mode !== 'reset') await vi.advanceTimersByTimeAsync(9);
+    await job;
+    expect(paint.mock.calls.filter(call => call[1])).toHaveLength(immediate || mode === 'early' ? 1 : 0);
+    presenter.reset();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 it.each([
 	{ steps: 2, queued: false },

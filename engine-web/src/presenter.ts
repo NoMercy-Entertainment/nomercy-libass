@@ -72,6 +72,7 @@ export class FramePresenter {
   // Keep this set across pauses, seeks and resets until a mask reaches paint.
   private unpaintedOverlay = false;
   private cancelPreview: (() => void) | undefined;
+  private finishPreview: (() => void) | undefined;
   private serial = 0;
   private boundary: number | null = null;
   private pending: VideoFrame | undefined;
@@ -85,6 +86,7 @@ export class FramePresenter {
     time: PresentationTime;
     count: number | undefined;
     clippedSubmission?: number | undefined;
+    previewAt?: number | undefined;
     pinned: VideoFrame | undefined;
   } | undefined;
   private expiry: ReturnType<typeof setTimeout> | undefined;
@@ -130,6 +132,7 @@ export class FramePresenter {
   }
 
   private cancelQueue(): void {
+    this.finishPreview?.();
     this.waiting?.cancel();
     this.waiting = undefined;
     this.running = undefined;
@@ -362,6 +365,7 @@ export class FramePresenter {
   }
 
   private releaseVideo(): void {
+    this.finishPreview?.();
     if (this.paired?.seeking) {
       this.cancelPreview?.();
       this.cancelPreview = undefined;
@@ -484,6 +488,32 @@ export class FramePresenter {
         : await this.render(renderTime);
       const superseded = () => serial !== this.serial || source.seeking || source.currentSrc !== url;
       if (superseded()) return frame;
+      // A clipped RGB preview and its successor can reach the same
+      // refresh. Capture and render first, then give the previous pair
+      // its remaining display time, reserving one refresh for upload.
+      // Bound the wait to half a refresh and stop once playback catches up.
+      let paced = false;
+      const lead = last?.previewAt !== undefined ? at - source.currentTime * 1000 : 0;
+      if (last?.previewAt !== undefined && !jumped && time.rate === 1 && source.playbackRate === 1 &&
+          !source.paused && !source.mediaKeys && source === last.source && url === last.url &&
+          lead > 0 && lead <= shortTailMs && advanceVideoTime(source, last.time.mediaTimeMs, 1) === at) {
+        const elapsed = performance.now() - last.previewAt;
+        const wait = Math.min(shortTailMs / 2, at - last.time.mediaTimeMs - shortTailMs - elapsed);
+        if (wait > 0) {
+          paced = true;
+          this.unpaintedOverlay = true;
+          await new Promise<void>(resolve => {
+            this.finishPreview = () => {
+              clearTimeout(timer);
+              this.finishPreview = undefined;
+              resolve();
+            };
+            const timer = setTimeout(this.finishPreview, Math.ceil(wait));
+          });
+          if (superseded() || !this.pending || source.mediaKeys || source.error || source.paused ||
+              source.playbackRate !== 1 || source.readyState < 2) return frame;
+        }
+      }
       // Installing a font can invalidate the first render after a seek.
       // There is no next callback while paused. Reuse the same pixels and
       // sample once, without crossing a track change or reviving a seek.
@@ -526,7 +556,10 @@ export class FramePresenter {
         const pinned = held ?? (this.callbackClock && (!time.rate || origin !== undefined) ? video : undefined);
         if (!held) last?.pinned?.close();
         const clippedSubmission = anchor && at < time.mediaTimeMs - 0.001 ? lateSubmission : undefined;
-        this.paired = { source, url, timestamped, frame, untimed, time: sample, count: origin, pinned, clippedSubmission };
+        const previewAt = (paced || (anchor && last?.seeking)) && time.rate === 1 &&
+          source.playbackRate === 1 && !source.paused ? performance.now() : undefined;
+        this.paired = { source, url, timestamped, frame, untimed, time: sample, count: origin, pinned,
+          clippedSubmission, previewAt };
         if (!time.rate) clearTimeout(this.expiry);
         // Safari can leave over 250 ms between the clipped seek picture
         // and the next callback. An untimed packet cannot be resampled.
@@ -761,9 +794,10 @@ export class FramePresenter {
       const delay = ((at ?? time.mediaTimeMs) - clock) / time.rate;
       // A scheduled callback can already expose the indexed picture.
       // If the decoder and callback agree, another timer may skip it.
-      const counted = display && delay > 0 && delay <= shortTailMs && time.rate === 1 &&
-        last?.source === video && !last.seeking && last.count !== undefined && count === last.count + 1 &&
+      const tick = display && delay > 0 && time.rate === 1 && last?.source === video &&
+        !last.seeking && last.count !== undefined && count === last.count + 1 &&
         at !== undefined && nextVideoSample(video, clock) === at;
+      const counted = tick && delay <= shortTailMs;
       const buffered = !video.mediaKeys && at === undefined && display && last?.source === video &&
         last.time.discontinuity === time.discontinuity &&
         time.mediaTimeMs - clock > 125 + Math.max(0, display.expectedDisplayTime - display.presentationTime)
@@ -807,8 +841,17 @@ export class FramePresenter {
       const due = firstDue || sampled ||
         ((displayDue || counted) && at !== undefined && Math.abs(at - time.mediaTimeMs) <= 0.001);
       if (!due && delay > 0 && delay < 250) {
+        // Firefox's playback clock can stay on the preceding sample for
+        // a whole frame. Once the counter and the MP4 index both confirm
+        // the scheduled picture, wait only until its display deadline.
+        const scheduled = tick && at !== undefined && displayDue === false && !snapshot && delay <= 2 * shortTailMs &&
+          video.playbackRate === 1 && !video.paused && last.url === video.currentSrc &&
+          Math.abs(time.mediaTimeMs - at) <= 0.001 &&
+          advanceVideoTime(video, last.time.mediaTimeMs, 1) === at;
+        const remaining = scheduled ? display.expectedDisplayTime - performance.now() : NaN;
+        const wait = remaining > 0 && remaining < delay ? remaining : delay;
         const serial = ++this.serial;
-        await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
+        await new Promise(resolve => setTimeout(resolve, Math.ceil(wait)));
         if (serial !== this.serial || video.seeking || video.paused)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
         const after = counter();
