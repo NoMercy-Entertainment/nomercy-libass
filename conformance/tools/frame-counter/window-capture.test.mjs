@@ -17,6 +17,21 @@ test('reject unreadable, impossible, reversed or frozen refresh counts', () => {
   assert.equal(summarizeRefresh(ticks, []).valid, false);
 });
 
+test('allows tied commits on either side of a callback and rejects impossible ordering', () => {
+  const ticks = [1, 16, 16, 30];
+  const check = paints => summarizeRefresh(ticks, [1, 2, 4], paints);
+  assert.equal(check([]).valid, false);
+  const ties = [1, 2, 3].map(refresh => ({ refresh, at: 16 }));
+  assert.equal(check([{ at: 0, refresh: 0 }, ...ties, { at: 31, refresh: 4 }]).valid, true);
+  assert.deepEqual(check([ties[2], ties[1]]).invalidPaints, [1]);
+  for (const paint of [{ refresh: 2, at: 17 }, { refresh: 3, at: 15 }, { refresh: 5, at: 33 },
+    { refresh: -1, at: 0 }, { refresh: 1.5, at: 16 }, { at: 16 }, { refresh: 1, at: NaN }]) {
+    const result = check([paint]);
+    assert.equal(result.valid, false);
+    assert.deepEqual(result.invalidPaints, [0]);
+  }
+});
+
 test('reject invalid callback timestamps and 16-bit overflow', () => {
   for (const ticks of [[2, 1], [1, Infinity], [-1, 1], Array(65536).fill(1)])
     assert.equal(summarizeRefresh(ticks, [1, 2]).valid, false);

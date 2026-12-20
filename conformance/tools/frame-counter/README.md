@@ -23,8 +23,13 @@ In `timing.json`, `requests`, `starts`, `seeks` and `paints` use the page
 clock in milliseconds. Each event has a zero-based request number.
 `onTarget` counts requests with exactly one native seeking and seeked
 event and a final position within half a second of the target.
+A missing event affects its own request. The run still requires a complete
+sequence of both kinds of events in request order (`ordered`).
 `submitted` counts requests whose first paired canvas submission lies
 within the same tolerance after seeking starts and before another request.
+Each clipped paint must use a capture from its own request. A missing
+first paint or missing capture appears in `previews.changes` with the
+reason `missing-paint` or `missing-capture`, without a guessed timestamp.
 A late event cannot satisfy two visits to the same position. Both counts
 must cover every request. `observations` reports the first media timestamp
 and the delay from the request to that submission. A submission does
@@ -334,6 +339,14 @@ update that never reached the window or a missed sample. This counter
 cannot establish physical display timing. An unreadable, reversed or
 frozen reference invalidates the diagnostic run. All player and screen
 checks still apply, including the 60 ms limit.
+
+Each entry in `paints` records the last callback ID at commit as `refresh`.
+For consecutive commits with IDs A and B, callbacks A+1 through B ran
+between them, even if the millisecond timestamps tie. Check which of these
+IDs appear in the surface samples. A callback alone cannot establish
+that Windows displayed the corresponding picture. A missing, reversed or
+impossible ID fails the probe and its paint index appears in
+`refresh.invalidPaints`.
 
 The probe also writes `beginMs` for the start of each sample. Each late
 interval lists the zero-based sample indices `from` and `to` and the change

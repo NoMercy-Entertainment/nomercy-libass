@@ -58,6 +58,25 @@ test('rejects a completion after the next request even with the right number of 
   assert.deepEqual(result.observations.map(x => x.onTarget), [false, false, true]);
 });
 
+for (const list of ['starts', 'seeks']) {
+  test('a missing event in ' + list + ' leaves subsequent requests measurable', () => {
+    const trial = run();
+    trial[list].splice(1, 1);
+    const result = summarizeSeeks(trial, trial.targets);
+    assert.deepEqual(result.observations.map(x => x.onTarget), [true, false, true]);
+    assert.equal(result.onTarget, 2);
+    assert.equal(result.confirmed, false);
+  });
+
+  test('rejects reordered ' + list + ' even when each visit has matching timestamps', () => {
+    const trial = run();
+    trial[list].reverse();
+    const result = summarizeSeeks(trial, trial.targets);
+    assert.equal(result.ordered, false);
+    assert.equal(result.confirmed, false);
+  });
+}
+
 test('requires sequence evidence for a paint tied with the next seek on the Firefox clock', () => {
   const trial = run();
   const paint = trial.paints[0];
@@ -103,7 +122,7 @@ for (const reason of ['before', 'after', 'clock', 'missing', 'seeking', 'timesta
 for (const mode of ['valid', 'previous', 'blank', 'wrong time', 'unreadable', 'lost capture', 'late capture']) {
   test('checks every clipped composite before a later correction (' + mode + ')', () => {
     const trial = run();
-    trial.events = trial.paints.map(p => ({ type: 'capture', at: p.at - 1, format: 'BGRA' }));
+    trial.events = trial.paints.map(p => ({ type: 'capture', request: p.request, at: p.at - 1, format: 'BGRA' }));
     trial.paints.forEach((p, index) => {
       const code = Math.round(p.mediaTimeMs * 24 / 1001);
       Object.assign(p, { picture: code, subtitle: code, captureIndex: index });
@@ -132,7 +151,7 @@ test('checks movie PTS against the source edit and packet without shifting the R
     const picture = Math.round(p.mediaTimeMs * 24 / 1001);
     const mediaTimeMs = picture * 1001 / 24 + (index ? 83 : 0);
     Object.assign(p, { picture, subtitle: picture, mediaTimeMs, captureIndex: index });
-    return { type: 'capture', at: p.at, format: index ? 'NV12' : 'BGRA',
+    return { type: 'capture', request: p.request, at: p.at, format: index ? 'NV12' : 'BGRA',
       timestamp: index ? Math.round(mediaTimeMs * 1000) : 20 };
   });
   assert.equal(summarizeSeeks(trial, trial.targets, true, 83).confirmed, true);
@@ -179,7 +198,7 @@ test('refuses to infer continuous delivery from isolated matching seek previews'
 
 function previews(picture, seconds, format = 'NV12', target = 8) {
   const requests = [{ target }];
-  const events = [{ type: 'capture', format, seconds }];
+  const events = [{ type: 'capture', request: 0, format, seconds }];
   const first = { picture, request: 0, captureIndex: 0 };
   return summarizePreviews({ requests, events, paints: [first, { ...first, picture: 189 }] }, 83);
 }
@@ -212,9 +231,28 @@ test('requires a first paint on each repeated visit to the same target', () => {
   const result = summarizePreviews({
     requests: [{ target: 8 }, { target: 8 }],
     paints: [{ request: 0, picture: 189, captureIndex: 0 }],
-    events: [{ type: 'capture', format: 'NV12', seconds: 8 }],
+    events: [{ type: 'capture', request: 0, format: 'NV12', seconds: 8 }],
   }, 83);
   assert.equal(result.exact, 1);
   assert.equal(result.passed, false);
-  assert.equal(result.changes[0].request, 1);
+  assert.deepEqual(result.changes[0], { request: 1, target: 8, reason: 'missing-paint', due: false });
+});
+
+test('rejects a matching RGB capture reused on a later visit to the same target', () => {
+  const trial = run();
+  trial.events = trial.paints.map((p, index) => {
+    const seconds = trial.targets[index];
+    const picture = Math.floor(seconds * 24_000 / 1001);
+    Object.assign(p, { picture, subtitle: picture, mediaTimeMs: picture * 1001 / 24, captureIndex: index });
+    return { type: 'capture', request: index, at: p.at, format: 'BGRA', seconds };
+  });
+  assert.equal(summarizeSeeks(trial, trial.targets, true).confirmed, true);
+  assert.equal(summarizePreviews(trial, 83).passed, true);
+  trial.paints[2].captureIndex = 0;
+  const result = summarizeSeeks(trial, trial.targets, true);
+  assert.equal(result.confirmed, false);
+  assert.deepEqual(result.failedPaints, [2]);
+  const previews = summarizePreviews(trial, 83);
+  assert.equal(previews.passed, false);
+  assert.deepEqual(previews.changes, [{ request: 2, target: 20, reason: 'missing-capture', due: false }]);
 });

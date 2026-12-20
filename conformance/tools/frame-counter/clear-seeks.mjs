@@ -73,6 +73,7 @@ export async function playSeeks({ targets, interval, clipped, episode }) {
       const paint = { ...info, mediaTimeMs, seeking: video.seeking, captureIndex: packets.get(packet),
         picture: -1, subtitle: -1 };
       if (episode) paint.begin = begin;
+      if (window.readRefreshCounter) paint.refresh = window.readRefreshCounter();
       paints.push(paint);
       if (packet) readPair.capture(paint);
       paint.sampledAt = performance.now();
@@ -163,7 +164,7 @@ export function summarizeSeeks({ requests, starts, seeks, paints, events }, targ
     };
     const start = starts.filter(belongs), done = seeks.filter(belongs);
     const onTarget = request?.target === target && Number.isFinite(request.at) && start.length === 1 &&
-      done.length === 1 && done[0] === seeks[i] && start[0] === starts[i] && start[0].at <= done[0].at &&
+      done.length === 1 && start[0].at <= done[0].at &&
       Number.isFinite(done[0].seconds) && Math.abs(done[0].seconds - target) < 0.5;
     const first = paints.find(belongs);
     const submitted = first?.seeking === false && Number.isFinite(first.mediaTimeMs) && first.at >= start[0]?.at &&
@@ -174,9 +175,13 @@ export function summarizeSeeks({ requests, starts, seeks, paints, events }, targ
   const started = starts.length, completed = seeks.length;
   const onTarget = observations.filter(item => item.onTarget).length;
   const submitted = observations.filter(item => item.submitted).length;
-  const confirmed = targets.length > 0 && [requests.length, started, completed, onTarget, submitted]
+  // A missing event must fail the run without shifting the results for
+  // every subsequent visit. Still require the full event order to pass.
+  const ordered = [starts, seeks].every(list => list.length === targets.length &&
+    list.every((event, index) => event.request === index));
+  const confirmed = ordered && targets.length > 0 && [requests.length, started, completed, onTarget, submitted]
     .every(count => count === targets.length);
-  const summary = { started, completed, observations, onTarget, submitted, confirmed };
+  const summary = { started, completed, observations, onTarget, submitted, ordered, confirmed };
   if (!clipped) return summary;
   // A later correction or a missed screenshot must not hide a bad composite.
   const failedPaints = [];
@@ -184,7 +189,8 @@ export function summarizeSeeks({ requests, starts, seeks, paints, events }, targ
     const capture = events?.[paint.captureIndex];
     const rgb = ['BGRA', 'BGRX', 'RGBA', 'RGBX'].includes(capture?.format);
     const start = rgb ? 0 : movieStartMs;
-    if (capture?.type !== 'capture' || capture.at > paint.at || !Number.isFinite(capture.at) ||
+    if (capture?.type !== 'capture' || capture.request !== paint.request ||
+        capture.at > paint.at || !Number.isFinite(capture.at) ||
         (!rgb && !(Math.abs(capture.timestamp / 1000 - paint.mediaTimeMs) <= 0.001)) ||
         !Number.isSafeInteger(paint.picture) || paint.picture <= 0 || paint.picture !== paint.subtitle ||
         paint.picture !== Math.round((paint.mediaTimeMs - start) * 24 / 1001)) failedPaints.push(index);
@@ -203,12 +209,18 @@ export function summarizePreviews({ requests, events, paints }, movieStartMs) {
   for (const [request, { target }] of requests.entries()) {
     const first = paints.find(paint => paint.request === request);
     const capture = events?.[first?.captureIndex];
+    // Without a packet from this visit we don't know the clock origin.
+    // Avoid inventing an edit offset or reusing an earlier seek's pixels.
+    if (!first || capture?.type !== 'capture' || capture.request !== request) {
+      changes.push({ request, target, reason: first ? 'missing-capture' : 'missing-paint', due: false });
+      continue;
+    }
     const rgb = ['BGRA', 'BGRX', 'RGBA', 'RGBX'].includes(capture?.format);
     const start = rgb ? 0 : movieStartMs;
     const expected = Math.floor((target * 1000 - start) * 24 / 1001);
     const observed = first?.picture;
     const capturedMs = capture?.seconds * 1000;
-    const valid = capture?.type === 'capture' && Number.isFinite(capturedMs) &&
+    const valid = Number.isFinite(capturedMs) &&
       Number.isSafeInteger(observed) && observed > 0;
     if (valid && observed === expected) {
       exact++;

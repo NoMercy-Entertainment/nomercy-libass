@@ -37,7 +37,9 @@ export async function captureWindow(page, output, playback, refresh = false, epi
         id = requestAnimationFrame(tick);
       }
       id = requestAnimationFrame(tick);
+      window.readRefreshCounter = () => callbacks.length;
       window.stopRefreshCounter = () => {
+        delete window.readRefreshCounter;
         cancelAnimationFrame(id);
         return callbacks;
       };
@@ -107,13 +109,13 @@ export async function captureWindow(page, output, playback, refresh = false, epi
   });
   fs.writeFileSync(path.join(output, 'pairs.txt'), 'rec_frame pts_s video overlay diff\n' +
     rows.map(row => row.join(' ')).join('\n') + '\n');
-  if (probe) measurement.refresh = summarizeRefresh(callbacks, probe.codes);
+  if (probe) measurement.refresh = summarizeRefresh(callbacks, probe.codes, measurement.paints);
   return { measurement: { ...measurement, missingMarker }, rows, captured: rows.length, times, probe };
 }
 
 // Compare only IDs between the first and last observed ticks. The page and
 // the recorder start at different times and have different clock origins.
-export function summarizeRefresh(callbacks, codes) {
+export function summarizeRefresh(callbacks, codes, paints) {
   const invalid = [];
   let previous, observed = 0, skipped = 0;
   for (const [i, code] of codes.entries()) {
@@ -128,5 +130,15 @@ export function summarizeRefresh(callbacks, codes) {
   }
   const valid = callbacks.length <= 0xffff && observed > 1 && !invalid.length &&
     callbacks.every((t, i) => Number.isFinite(t) && t >= 0 && (!i || t >= callbacks[i - 1]));
-  return { callbacks, observed, skipped, invalid, valid };
+  const summary = { callbacks, observed, skipped, invalid, valid };
+  if (!paints) return summary;
+  // A callback may share its millisecond with a paint. Read the actual
+  // counter at commit instead of reconstructing order from rounded times.
+  const invalidPaints = [];
+  for (const [i, { refresh, at }] of paints.entries()) {
+    if (!Number.isSafeInteger(refresh) || refresh < 0 || refresh > callbacks.length ||
+        !Number.isFinite(at) || refresh < paints[i - 1]?.refresh ||
+        callbacks[refresh - 1] > at || callbacks[refresh] < at) invalidPaints.push(i);
+  }
+  return { ...summary, invalidPaints, valid: valid && paints.length > 0 && !invalidPaints.length };
 }
