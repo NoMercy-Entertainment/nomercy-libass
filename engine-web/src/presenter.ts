@@ -947,7 +947,24 @@ export class FramePresenter {
       // observed steps first and only fill the confirmed one-tick gap.
       if (last?.count !== undefined && count !== undefined && count >= last.count &&
           last.time.discontinuity === time.discontinuity &&
-          advanceVideoTime(video, last.time.mediaTimeMs, count - last.count + 1) === at) count++;
+          advanceVideoTime(video, last.time.mediaTimeMs, count - last.count + 1) === at) {
+        // Firefox can copy the previous RGB pixels and advance the counter
+        // inside new VideoFrame(video). Retry once on that exact tick, still
+        // using the submitted PTS. A second tick needs a fresh notification.
+        if (count === last.count && last.source === video && last.url === video.currentSrc &&
+            !video.paused && time.rate === 1 && video.playbackRate === 1) {
+          const after = counter();
+          if (after !== count) {
+            packet.close();
+            packet = after === count + 1 ? this.capture(video, time.mediaTimeMs) : undefined;
+            if (!packet || counter() !== after) {
+              packet?.close();
+              return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+            }
+          }
+        }
+        count++;
+      }
       return this.composite(time, packet, video, count, at);
     }
     // A deferred submission can already expose the following picture.

@@ -637,6 +637,41 @@ it.each([
     presenter.reset();
   });
 
+it.each([
+  { ticks: [0], expected: [40, 80, 140] },
+  { ticks: [1, 0], expected: [40, 80, 140] },
+  { ticks: [2], expected: [40, 140] },
+  { ticks: [1, 1], expected: [40, 140] },
+])('pairs an immediate RGB submission across decoder ticks during capture ($ticks)', async ({ ticks, expected }) => {
+  const { presenter, renderer, video, paint } = countedVideo(0.04);
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  Object.assign(video, { paused: false, playbackRate: 1 });
+  await presenter.present(time, video);
+  video.currentTime = 0.062;
+  const packets: { picture: number; close: ReturnType<typeof vi.fn> }[] = [];
+  vi.stubGlobal('VideoFrame', class {
+    timestamp = 0;
+    format = 'BGRA';
+    close = vi.fn();
+    // Firefox can copy the previous pixels just before the decoder advances.
+    picture = ticks[0] && !packets.length ? 40 : video.frames === 22 ? 140 : 80;
+    constructor() {
+      video.frames += ticks[packets.length] ?? 0;
+      packets.push(this);
+    }
+  });
+  await presenter.present({ ...time, mediaTimeMs: 80, display: submission(true) }, video);
+  expect(packets).toHaveLength(ticks.length);
+  expect(presenter.indexedFrameCount(video)).toBe(expected.includes(80) ? 21 : 20);
+  video.frames = 22;
+  video.currentTime = 0.141;
+  await presenter.present({ ...time, mediaTimeMs: 140, display: submission(true, 2) }, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual(expected);
+  expect(paint.mock.calls.slice(1).map(([, packet]) => packet.picture)).toEqual(expected.slice(1));
+  presenter.reset();
+  for (const packet of packets) expect(packet.close).toHaveBeenCalledOnce();
+});
+
 it('does not count the first already displayed sample twice when its tick arrives late', async () => {
   const { presenter, renderer, video } = countedVideo(0.04);
   const start = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
