@@ -6,9 +6,24 @@ export function checkSeekDuration(duration, targets) {
     throw Error(`Invalid clear counter duration ${duration} s. This seek sequence requires more than ${required} s.`);
 }
 
+// The episode manifest spans pictures 2784..3861. A player that stops
+// painting early can still reach the end time with no gaps between paints.
+export function episodeCoverage(paints, rows) {
+  const submitted = new Set(paints.filter(p => p.request === 1 && p.picture === p.subtitle).map(p => p.picture));
+  const visible = new Set(rows.filter(r => r[2] === r[3] && r[4] === '0').map(r => Number(r[2])));
+  function range(first, last) {
+    const expected = last - first + 1;
+    const pictures = Array.from({ length: expected }, (_, i) => first + i);
+    return { expected, missingPaints: pictures.filter(n => !submitted.has(n)),
+      missingWindow: pictures.filter(n => !visible.has(n)) };
+  }
+  const scene = range(2784, 3861);
+  return { scene, sign: range(2839, 2907), passed: !scene.missingPaints.length && !scene.missingWindow.length };
+}
+
 // Run in the real player. Assign events to the latest *request* so that
 // one delayed seeked event cannot silently shift every subsequent result.
-export async function playSeeks({ targets, interval, clipped }) {
+export async function playSeeks({ targets, interval, clipped, episode }) {
   const player = window.player;
   const video = player.videoElement;
   const presenter = player.getPlugin(window.AssSubtitlesPlugin).presenter;
@@ -29,7 +44,7 @@ export async function playSeeks({ targets, interval, clipped }) {
   const { commit, capture, present } = presenter;
   const events = [];
   const packets = new WeakMap();
-  const readPair = clipped ? window.counterReader(video, document.querySelector('canvas.nomercy-libass-box')) : null;
+  const readPair = clipped ? window.counterReader(video, document.querySelector('canvas.nomercy-libass-box'), episode) : null;
   const sample = () => {
     const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
     return { ...stamp(), totalVideoFrames, droppedVideoFrames };
@@ -51,11 +66,13 @@ export async function playSeeks({ targets, interval, clipped }) {
     };
   }
   presenter.commit = function (frame, mediaTimeMs, packet) {
+    const begin = episode ? performance.now() : undefined;
     const result = commit.call(this, frame, mediaTimeMs, packet);
     if (requests.length && readPair) {
       const info = sample();
       const paint = { ...info, mediaTimeMs, seeking: video.seeking, captureIndex: packets.get(packet),
         picture: -1, subtitle: -1 };
+      if (episode) paint.begin = begin;
       paints.push(paint);
       if (packet) readPair.capture(paint);
       paint.sampledAt = performance.now();

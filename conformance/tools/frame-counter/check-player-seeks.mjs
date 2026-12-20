@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
-import { checkSeekDuration, playSeeks, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
+import { checkSeekDuration, episodeCoverage, playSeeks, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
 import { installCounterReader, monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
 import { screenCoverage } from './screen-coverage.mjs';
 import { captureWindow } from './window-capture.mjs';
@@ -28,6 +28,7 @@ const { values, positionals: [output] } = parseArgs({
     'chrome-screencast': { type: 'boolean', default: false },
     'firefox-refresh': { type: 'boolean', default: false },
     'firefox-window': { type: 'boolean', default: false },
+    'episode-scene': { type: 'boolean', default: false },
     'clipped-seeks': { type: 'boolean', default: false },
     'short-clear': { type: 'boolean', default: false },
     continuous: { type: 'boolean', default: false },
@@ -36,7 +37,7 @@ const { values, positionals: [output] } = parseArgs({
     'clear-height': { type: 'string' },
     ass: { type: 'string' },
     'player-root': { type: 'string' },
-    'interval-ms': { type: 'string', default: '500' },
+    'interval-ms': { type: 'string' },
     'firefox-wmf-buffered': { type: 'boolean', default: false },
   },
 });
@@ -78,7 +79,7 @@ if (clipped && (protectedClip !== undefined || values.resume || values['short-cl
 if (values['short-clear'] && (values.resume || protectedClip !== undefined || !values.clip))
   throw Error('--short-clear requires an explicit clear clip and track without --resume');
 if (values.resume && (values.clip || values.ass || protectedClip !== undefined || continuous || buffered ||
-    values['interval-ms'] !== '500'))
+    (values['interval-ms'] ?? '500') !== '500'))
   throw Error('--resume requires the generated clear counter without seek options');
 if (continuous && !protectedClip) throw Error('--continuous requires --clearkey-clip');
 if (protectedClip !== undefined) {
@@ -98,7 +99,15 @@ if (clipped) {
   if (!Number.isFinite(movieStartMs) || streams[0].avg_frame_rate !== '24000/1001')
     throw Error('Expected the generated 24000/1001 clear counter');
 }
-const intervalMs = Number(values['interval-ms']);
+const episode = values['episode-scene'];
+if (episode && (!windowCapture || movieStartMs !== 0 || values['interval-ms'] !== undefined))
+  throw Error('--episode-scene requires --firefox-window, a zero-based ep-pattern clip and no --interval-ms');
+const fontDir = path.resolve(path.dirname(track), 'fonts');
+const fonts = episode ? fs.readdirSync(fontDir, { withFileTypes: true })
+  .filter(entry => entry.isFile() && /\.(otf|ttf)$/i.test(entry.name))
+  .map(entry => path.join(fontDir, entry.name)).sort() : [];
+if (episode && !fonts.length) throw Error('Missing episode fonts');
+const intervalMs = episode ? 45000 : Number(values['interval-ms'] ?? '500');
 if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) throw Error('Expected a positive interval in milliseconds');
 const shortJumps = [8, 2, 11, 4, 9, 7, 3, 10, 5, 12];
 // The target 45 s leaves only 3.292 ms of picture 1078. Return to it
@@ -106,7 +115,8 @@ const shortJumps = [8, 2, 11, 4, 9, 7, 3, 10, 5, 12];
 // At full HD the browser can sample fewer than 100 screenshots in
 // one ordinary sequence. Repeat the jumps without slowing the cadence.
 const ordinary = values['short-clear'] ? shortJumps : [8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
-const jumps = clipped ? Array.from({ length: 12 }, () => [20, 45, 12, 45, 8, 45]).flat().concat(12)
+const jumps = episode ? [116.116]
+  : clipped ? Array.from({ length: 12 }, () => [20, 45, 12, 45, 8, 45]).flat().concat(12)
   : clearHeight === '1080' ? ordinary.concat(ordinary) : ordinary;
 if (!output || fs.existsSync(output)) throw Error('Supply a new output directory');
 fs.mkdirSync(path.join(output, 'shots'), { recursive: true });
@@ -122,13 +132,19 @@ async function measure(page, url, resume) {
   await page.goto(new URL('/e2e/fixture-full.html', url).href);
   await page.waitForFunction(() => window.__playerReady);
   await page.addStyleTag({ content: `#player{width:${viewport.width}px!important;height:${viewport.height}px!important}body{overflow:hidden}` });
-  await page.evaluate(async () => {
+  await page.evaluate(async fontCount => {
     const p = window.player;
     if (window.AssSubtitlesPlugin?.id !== 'ass-subtitles') throw Error('Expected the ass-subtitles player plugin');
-    p.addPlugin(window.AssSubtitlesPlugin, { workerUrl: '/libass-worker/renderer.js' });
+    const fonts = Array.from({ length: fontCount }, (_, i) => new URL('/episode-font/' + i, location.href).href);
+    p.addPlugin(window.AssSubtitlesPlugin, { workerUrl: '/libass-worker/renderer.js', ...(fontCount ? { fonts } : {}) });
     p.setup({ playlist: [{ id: 'one', file: new URL('/clock.mp4', location.href).href }], muted: true, autoPlay: true });
     await p.ready();
-  });
+    // The control gradient covers the top codes while paused and after a seek.
+    if (fontCount) {
+      const { DesktopUiPlugin } = await import('/src/plugins/desktop-ui/index.ts');
+      p.getPlugin(DesktopUiPlugin).disable();
+    }
+  }, fonts.length);
   await page.waitForFunction(() => window.player.videoElement.readyState >= 2);
   if (resume || clipped) await page.evaluate(installCounterReader);
   if (resume) {
@@ -145,6 +161,7 @@ async function measure(page, url, resume) {
   try {
     const duration = await page.evaluate(() => window.player.videoElement.duration);
     checkSeekDuration(duration, requested);
+    if (episode && duration < 162) throw Error('Generate at least 162 seconds with ep-pattern.py');
     return await measureClear(page, errors, requested, duration);
   } finally {
     await page.evaluate(() => window.player.dispose());
@@ -159,6 +176,8 @@ async function measureClear(page, errors, requested, duration) {
     await p.getPlugin(window.AssSubtitlesPlugin).subtitle(new URL('/clock.ass', location.href).href);
   });
   await page.waitForFunction(() => window.player.getPlugin(window.AssSubtitlesPlugin).renderer()?.stats().frames > 0);
+  if (episode) await page.waitForFunction(count =>
+    window.player.getPlugin(window.AssSubtitlesPlugin).renderer()?.stats().fonts === count, fonts.length);
   await page.waitForTimeout(200);
   const canvas = await page.evaluate(() => {
     const { width, height } = document.querySelector('canvas.nomercy-libass-box');
@@ -166,10 +185,10 @@ async function measureClear(page, errors, requested, duration) {
   });
   if (clearHeight && (canvas.width !== viewport.width || canvas.height !== viewport.height))
     throw Error('Unexpected clear counter canvas size ' + canvas.width + 'x' + canvas.height);
-  const options = { targets: jumps, interval: intervalMs, clipped };
+  const options = { targets: jumps, interval: intervalMs, clipped, episode };
   const play = () => page.evaluate(playSeeks, options);
   const recording = windowCapture
-    ? await captureWindow(page, output, play, refresh)
+    ? await captureWindow(page, output, play, refresh, episode)
     : cast ? await captureCompositor(page, options, errors) : await captureScreenshots(page, play);
   // Keep the browser and the fixture server alive only during capture.
   // Decode the JPEG/PNG sequence after both have been closed.
@@ -190,9 +209,12 @@ function verifyClear(browser, errors, requested, duration, canvas, { measurement
   const aligned = rows.length === captured && matching === captured;
   const previews = clipped ? summarizePreviews(measurement, movieStartMs) : undefined;
   const delivery = clipped ? summarizeDelivery(measurement) : undefined;
+  const coverage = episode ? episodeCoverage(measurement.paints, rows) : undefined;
+  if (episode && (!coverage.passed || measurement.finalTime < 161.035)) errors.push('Incomplete episode scene');
   const passed = !errors.length && assessment.confirmed && (!clipped || (previews.passed && delivery.passed && screen.passed)) &&
     measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
   const report = { browser, firefoxUserPrefs, duration, jumps: requested, intervalMs,
+    ...(episode && { episode: { fonts: fonts.length, complementaryCounters: true, coverage } }),
     viewport, canvas, ...measurement, ...assessment, previews, delivery, screen,
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
@@ -331,6 +353,10 @@ const server = await createServer({
           return serveFile(req, res, path.join(tools, 'media-source-fixture.mjs'), 'text/javascript');
         if (protectedClip && req.url === '/counter.cenc.mp4')
           return serveFile(req, res, protectedClip, 'video/mp4');
+        if (episode && /^\/episode-font\/\d+$/.test(req.url)) {
+          const font = fonts[Number(req.url.split('/').pop())];
+          if (font) return serveFile(req, res, font, 'application/octet-stream');
+        }
         if (req.url === '/clock.mp4') return serveFile(req, res, clip, 'video/mp4');
         if (req.url === '/clock.ass') return serveFile(req, res, track, 'text/plain');
         next();

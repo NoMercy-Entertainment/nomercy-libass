@@ -23,6 +23,18 @@ def strip(video, overlay):
 
 
 class WindowCounterTest(unittest.TestCase):
+    def test_episode_requires_two_independent_complementary_copies(self):
+        top = np.zeros((12, 1920), dtype=np.uint8)
+        for i in range(16):
+            left = (30 if 2868 & (0x8000 >> i) else 450) + i * 24
+            top[:, left:left + 24] = 255
+        self.assertEqual(probe['episode_video'](top), 2868)
+        top[:, 450:474] = 0
+        self.assertEqual(probe['episode_video'](top), -1)
+        top[:, 450:474] = 255
+        top[:, 30:54] = 128
+        self.assertEqual(probe['episode_video'](top), -1)
+
     def test_decodes_both_counters_without_correcting_a_stale_pair(self):
         self.assertEqual(sample(strip(1079, 1078)), (255, 1079, 1078))
         self.assertEqual(sample(strip(0x8001, 0x7ffe)), (255, 0x8001, 0x7ffe))

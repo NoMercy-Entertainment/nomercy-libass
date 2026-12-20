@@ -119,7 +119,7 @@ test('requires active playback, complete suppression when requested, no drops an
   assert.equal(summarizeResume({ ...series(), delivered: 0 }).passed, false);
 });
 
-function counterPage(width = 1280, fallback) {
+function counterPage(width = 1280, fallback, episode = false) {
   const window = {};
   const location = new URL('http://127.0.0.1/');
   runInNewContext('(' + installCounterReader.toString() + ')()', { window, location, URL, performance });
@@ -137,6 +137,10 @@ function counterPage(width = 1280, fallback) {
     },
     readPixels(x, y, w, h, format, type, offset) {
       const scale = width / 1280;
+      if (episode && y === canvas.height - 1 - 4 * scale) {
+        active.bytes.set(episodeRow(picture), offset);
+        return;
+      }
       assert.deepEqual([x, y, w, h, format, type], [0, canvas.height - 1 - 146 * scale, width, 1, 3, 4]);
       for (const [left, number] of [[20, picture], [748, picture + 1]]) {
         for (let bit = 0; bit < 16; bit++) {
@@ -154,7 +158,7 @@ function counterPage(width = 1280, fallback) {
     getError: () => 0,
     deleteBuffer(buffer) { assert.ok(buffers.delete(buffer)); },
   };
-  return { video, canvas, gl, buffers, reader: window.counterReader(video, canvas),
+  return { video, canvas, gl, buffers, reader: window.counterReader(video, canvas, episode),
     set: number => { picture = number; }, active: () => active, transfers: () => transfers };
 }
 
@@ -177,6 +181,51 @@ for (const width of [1280, 1920]) {
     for (const [i, paint] of paints.entries()) assert.deepEqual(paint, { picture: i + 100, subtitle: i + 101 });
   });
 }
+
+function episodeRow(picture) {
+  const data = new Uint8ClampedArray(1920 * 4).fill(255);
+  for (let i = 0; i < 16; i++) {
+    const x = picture & (0x8000 >> i) ? 450 : 30;
+    data[4 * (x + 24 * i + 12)] = 0;
+  }
+  return data;
+}
+
+test('reads complementary episode stamps across GPU pages independently of the subtitle', () => {
+  const page = counterPage(1920, undefined, true);
+  const paints = Array.from({ length: 130 }, (_, i) => {
+    const paint = {};
+    page.set(2868 + i);
+    page.reader.capture(paint);
+    return paint;
+  });
+  page.reader.finish();
+  page.reader.dispose();
+  for (const [i, paint] of paints.entries())
+    assert.deepEqual(paint, { picture: 2868 + i, subtitle: 2869 + i });
+});
+
+test('rejects damaged episode stamps even with a readable main counter', () => {
+  const top = episodeRow(2868);
+  const bars = new Uint8ClampedArray(1920 * 4).fill(255);
+  const page = counterPage(1920, {
+    getImageData(x, y) {
+      assert.ok(y === 6 || y === 219);
+      return { data: y === 6 ? top : bars };
+    },
+  }, true);
+  const first = {}, invalid = {}, ambiguous = {};
+  page.reader.capture(first);
+  assert.deepEqual(first, { picture: 2868, subtitle: 65535 });
+  top[4 * 462] = 0;
+  page.reader.capture(invalid);
+  assert.equal(invalid.picture, -1);
+  top[4 * 462] = 255;
+  top[4 * 42] = 128;
+  page.reader.capture(ambiguous);
+  assert.equal(ambiguous.picture, -1);
+  page.reader.dispose();
+});
 
 test('invalidates the reader on a changed surface or media keys', () => {
   const page = counterPage();

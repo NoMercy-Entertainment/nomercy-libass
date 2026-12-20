@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export async function captureWindow(page, output, playback, refresh = false) {
+export async function captureWindow(page, output, playback, refresh = false, episode = false) {
   const title = 'ASS-counter-' + randomUUID();
   await page.evaluate(async ({ title, refresh }) => {
     const video = window.player.videoElement;
@@ -50,6 +50,7 @@ export async function captureWindow(page, output, playback, refresh = false) {
   const script = fileURLToPath(new URL('./window-counters.py', import.meta.url));
   const args = [script, title, stop];
   if (refresh) args.push('--refresh');
+  if (episode) args.push('--episode');
   const child = spawn(process.env.PYTHON || 'python', args,
     { windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = once(child, 'close');

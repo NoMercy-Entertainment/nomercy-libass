@@ -60,7 +60,23 @@ def windows_api():
     return user, gdi
 
 
-def capture(token, stop, refresh=False):
+def episode_video(top):
+    # epcommon.BACKUP_CROPS at 1080p. Never infer the picture from
+    # the ASS counter or the playback clock when either copy is damaged.
+    def code(x):
+        squares = top[:, x:x + 384].reshape(12, 16, 24)
+        return decode(np.rint(squares.mean(axis=(0, 2))))
+
+    first, second = code(30), code(450)
+    return first if first >= 0 and second == (first ^ 0xffff) else -1
+
+
+def gray_strip(pixels):
+    gray = pixels[:, :, 1].astype(np.uint16) * 2 + pixels[:, :, 0] + pixels[:, :, 2]
+    return gray // 4
+
+
+def capture(token, stop, refresh=False, episode=False):
     user, gdi = windows_api()
     windows = []
     title, name = c.create_unicode_buffer(512), c.create_unicode_buffer(128)
@@ -83,14 +99,16 @@ def capture(token, stop, refresh=False):
         raise RuntimeError("Expected a 1920x1080 viewport at 100% scaling")
     # Browser chrome is above the viewport. The two-tone reference block
     # confirms this position on every read, including the first one.
-    y = rect.bottom - 1080 + 195
+    # Read both rows in a single BitBlt so a refresh cannot split the pair.
+    height = 243 if episode else 48
+    y = rect.bottom - 1080 + 243 - height
     memory = gdi.CreateCompatibleDC(None)
     if not memory:
         raise RuntimeError("Cannot create counter surface")
     bitmap = previous = None
     try:
         # BITMAPINFOHEADER with a top-down 32-bit RGB strip.
-        header = (c.c_int32 * 10)(40, 1920, -48, 1 | (32 << 16))
+        header = (c.c_int32 * 10)(40, 1920, -height, 1 | (32 << 16))
         bits = c.c_void_p()
         bitmap = gdi.CreateDIBSection(memory, header, 0, c.byref(bits), None, 0)
         if not bitmap or not bits.value:
@@ -98,8 +116,8 @@ def capture(token, stop, refresh=False):
         previous = gdi.SelectObject(memory, bitmap)
         if not previous:
             raise RuntimeError("Cannot select counter strip")
-        buf = (c.c_uint8 * (48 * 1920 * 4)).from_address(bits.value)
-        pixels = np.ctypeslib.as_array(buf).reshape(48, 1920, 4)
+        buf = (c.c_uint8 * (height * 1920 * 4)).from_address(bits.value)
+        pixels = np.ctypeslib.as_array(buf).reshape(height, 1920, 4)
         start = time.perf_counter()
         while not stop.exists():
             before = time.perf_counter()
@@ -109,14 +127,15 @@ def capture(token, stop, refresh=False):
             if not source:
                 raise RuntimeError("Cannot open Firefox window surface")
             try:
-                if not gdi.BitBlt(memory, 0, 0, 1920, 48, source, 0, y, 0x00CC0020) or not gdi.GdiFlush():
+                if not gdi.BitBlt(memory, 0, 0, 1920, height, source, 0, y, 0x00CC0020) or not gdi.GdiFlush():
                     raise RuntimeError("Cannot copy counter strip")
             finally:
                 user.ReleaseDC(hwnd, source)
             at = time.perf_counter()
-            gray = pixels[:, :, 1].astype(np.uint16) * 2 + pixels[:, :, 0] + pixels[:, :, 2]
-            gray //= 4
+            gray = gray_strip(pixels[-48:])
             marker, video, overlay = sample(gray)
+            if episode:
+                video = episode_video(gray_strip(pixels[:12]))
             suffix = f",{refresh_code(gray)},{(before - start) * 1000:.3f}" if refresh else ""
             print(f"{(at - start) * 1000:.3f},{marker},{video},{overlay}{suffix}", flush=True)
             time.sleep(max(0, .005 - (time.perf_counter() - before)))
@@ -129,4 +148,4 @@ def capture(token, stop, refresh=False):
 
 
 if __name__ == "__main__":
-    capture(sys.argv[1], Path(sys.argv[2]), "--refresh" in sys.argv[3:])
+    capture(sys.argv[1], Path(sys.argv[2]), "--refresh" in sys.argv[3:], "--episode" in sys.argv[3:])

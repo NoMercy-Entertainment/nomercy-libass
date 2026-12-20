@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkSeekDuration, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
+import { checkSeekDuration, episodeCoverage, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
+
+test('requires each episode picture independently on the canvas and in the window', () => {
+  const paints = Array.from({ length: 1078 }, (_, i) => ({ request: 1, picture: 2784 + i, subtitle: 2784 + i }));
+  const rows = paints.map(({ picture }, i) => [String(i), '0', String(picture), String(picture), '0']);
+  assert.ok(episodeCoverage(paints, rows).passed);
+  paints.at(-1).request = 0;
+  paints[2868 - 2784].subtitle--;
+  rows[2907 - 2784][4] = '1';
+  const result = episodeCoverage(paints, rows);
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.scene, { expected: 1078, missingPaints: [2868, 3861], missingWindow: [2907] });
+  assert.deepEqual(result.sign, { expected: 69, missingPaints: [2868], missingWindow: [2907] });
+});
 
 test('rejects targets the browser would clamp to the end of the fixture', () => {
   const targets = [20, 8, 25, 11, 45, 19, 7, 30, 20, 45, 12];

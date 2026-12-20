@@ -71,7 +71,7 @@ export function monitorCallbacks(suppress) {
 // Playwright serializes each page function separately. Install one
 // reader in the test page so resume and seek runs decode the same bars.
 export function installCounterReader() {
-  window.counterReader = (video, canvas) => {
+  window.counterReader = (video, canvas, episode = false) => {
     const { width, height } = canvas;
     const source = new URL('/clock.mp4', location.href).href;
     if (video.mediaKeys || video.currentSrc !== source ||
@@ -83,11 +83,12 @@ export function installCounterReader() {
     // Read only the centre row of the bars in the rendered player output.
     const scale = width / 1280;
     const y = Math.floor(146 * scale);
-    const row = new Uint8Array(width * 4);
-    function decode(x) {
+    const stride = width * 4;
+    const row = new Uint8Array(episode ? stride * 2 : stride);
+    function decode(x, size = 32, start = 0) {
       let code = 0;
       for (let bit = 0; bit < 16; bit++) {
-        const offset = (x + 32 * bit + 16) * scale * 4;
+        const offset = start + (x + size * bit + size / 2) * scale * 4;
         const value = row[offset];
         if ((value > 50 && value < 200) || row[offset + 3] < 220) return -1;
         code = code * 2 + Number(value >= 200);
@@ -104,7 +105,13 @@ export function installCounterReader() {
           canvas.width !== width || canvas.height !== height) throw Error('Counter surface changed');
     };
     const decodeRow = paint => {
-      paint.picture = decode(20);
+      if (episode) {
+        // The moving sign obscures the large video counter. The silent
+        // pattern also carries two complementary copies along its top.
+        const first = decode(20, 16, stride);
+        const second = decode(300, 16, stride);
+        paint.picture = first >= 0 && second === (first ^ 0xffff) ? first : -1;
+      } else paint.picture = decode(20);
       paint.subtitle = decode(748);
     };
     return {
@@ -112,6 +119,7 @@ export function installCounterReader() {
         valid();
         if (!gl) {
           row.set(ctx.getImageData(0, y, width, 1).data);
+          if (episode) row.set(ctx.getImageData(0, 4 * scale, width, 1).data, stride);
           decodeRow(paint);
           return;
         }
@@ -126,7 +134,10 @@ export function installCounterReader() {
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, page.buffer);
         try {
           if (allocate) gl.bufferData(gl.PIXEL_PACK_BUFFER, row.length * pageRows, gl.STREAM_READ);
-          gl.readPixels(0, height - 1 - y, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, page.paints.length * row.length);
+          const offset = page.paints.length * row.length;
+          gl.readPixels(0, height - 1 - y, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, offset);
+          if (episode)
+            gl.readPixels(0, height - 1 - 4 * scale, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, offset + stride);
           page.paints.push(paint);
         } finally {
           gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);

@@ -147,6 +147,32 @@ remove the counter. Both tracks retain the ASS sizes. Font substitution
 can change glyph widths. The original source recipe without `--pattern`
 uses real media, audio and fonts.
 
+### Run the moving sign in the Firefox player on Windows
+
+Generate at least 162 seconds with the current `ep-pattern.py`. Use a fresh
+output directory for each run. Keep the 1080p test window unobstructed
+as described in the Firefox window instructions above.
+
+```sh
+node conformance/tools/frame-counter/check-player-seeks.mjs build/episode-firefox --browser firefox --player-root ../nomercy-player-web --clip OUT/fixture.mp4 --ass OUT/fixture.ass --clipped-seeks --clear-height 1080 --firefox-window --firefox-refresh --episode-scene
+```
+
+This loads the TTF and OTF files in `OUT/fonts`, seeks to 20 s and then
+plays from 116.116 s for 45 s plus the final observation period. The sign
+crosses the main video code near 119 s. Both readers use the two smaller,
+complementary video codes at the top and the normal ASS code on the right.
+The test disables the desktop controls because their gradient covers the
+top codes. The window probe samples the top 243 pixels and retains numbers
+only. A damaged or missing copy fails the check. Older patterns without
+both codes must be regenerated. The test leaves the renderer unchanged.
+The report lists missing pictures separately for the scene (2784–3861)
+and the moving sign (2839–2907), both on the canvas and in the window.
+
+Keep `timing.json`, `pairs.txt` and `surface.csv`. For each paint, compare
+`events[captureIndex].at`, `begin` and `at` to separate capture-to-commit
+time from the commit itself. Window delivery and the 60 ms checks remain
+independent. This is a silent pattern with substitute fonts.
+
 Run a reference proof with a fresh output directory (Bash, 4 seconds):
 
 ```sh
