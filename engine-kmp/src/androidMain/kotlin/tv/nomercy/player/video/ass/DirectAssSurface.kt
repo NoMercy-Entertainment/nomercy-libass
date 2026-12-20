@@ -57,6 +57,12 @@ public class DirectAssSurface(
     // Until the first successful upload the entire GL texture is undefined.
     private var uploaded = IntArray(height) { width }
     private var pending = IntArray(height)
+    // Only the last submitted texture and the current CPU image matter.
+    // Previewing a different PTS must never shrink the area to erase.
+    private var uploadedTop = 0
+    private var uploadedEnd = height
+    private var top = height
+    private var endRow = 0
 
     public var visible: Boolean = false
         private set
@@ -164,7 +170,17 @@ public class DirectAssSurface(
 
     private fun markDirty() {
         planned = -1
-        visible = (0 until height).any { rows.get(it).toInt() != 0 }
+        // The first height bytes hold one occupancy flag per row. Scan
+        // eight at once without touching the column metadata that follows.
+        var first = 0
+        while (first <= height - 8 && rows.getLong(first) == 0L) first += 8
+        while (first < height && rows.get(first).toInt() == 0) first++
+        var end = height
+        while (end - first >= 8 && rows.getLong(end - 8) == 0L) end -= 8
+        while (end > first && rows.get(end - 1).toInt() == 0) end--
+        top = first
+        endRow = if (first < height) end else 0
+        visible = first < height
         dirty = true
     }
 
@@ -322,7 +338,7 @@ public class DirectAssSurface(
                 packed += w * h
             }
         } catch (error: Throwable) {
-            uploaded.fill(width)
+            invalidateUpload()
             throw error
         }
         commitUpload(true)
@@ -395,16 +411,19 @@ public class DirectAssSurface(
         var left = width
         var right = 0
         try {
-            for (y in 0..height) {
-                val span = if (y < height) rowSpan(y) else 0
-                if (y < height) pending[y] = span
-                val delta = if (changes != null && y < height) changes.getInt(y * 4) else -1
-                if (groups != null && changes != null && y < height) {
+            val bottom = maxOf(endRow, uploadedEnd)
+            // One sentinel row flushes the last region. Entries outside
+            // the committed bounds may belong to a discarded preview.
+            for (y in minOf(top, uploadedTop)..bottom) {
+                val span = if (y < bottom) rowSpan(y) else 0
+                if (y < bottom) pending[y] = span
+                val delta = if (changes != null && y < bottom) changes.getInt(y * 4) else -1
+                if (groups != null && changes != null && y < bottom) {
                     val mask = if (span == 0) 0L else rows.getLong(height * 5 + y * 8)
                     groups.row(y, mask, span, delta, changes.getLong((height + y) * 8))
                 }
                 val current = if (delta == -1) span else delta
-                val previous = if (delta == -1 && y < height) uploaded[y] else 0
+                val previous = if (delta == -1 && y >= uploadedTop && y < uploadedEnd) uploaded[y] else 0
                 if (current != 0 || previous != 0) {
                     if (start == -1) start = y
                     if (current != 0) left = minOf(left, current ushr 16)
@@ -433,13 +452,21 @@ public class DirectAssSurface(
         } catch (error: Throwable) {
             // A partial write may already have changed the texture. Retry
             // from a full image even when a new preview replaces this one.
-            if (!preview) uploaded.fill(width)
+            if (!preview) invalidateUpload()
             throw error
         }
         if (!preview) commitUpload(changes != null)
     }
 
+    private fun invalidateUpload() {
+        uploaded.fill(width)
+        uploadedTop = 0
+        uploadedEnd = height
+    }
+
     private fun commitUpload(compared: Boolean) {
+        uploadedTop = top
+        uploadedEnd = endRow
         val old = uploaded
         uploaded = pending
         pending = old

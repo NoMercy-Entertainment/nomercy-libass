@@ -337,6 +337,54 @@ Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(980,710)\bord0\shad
     }
 
     @Test
+    fun rowBoundsFollowUploadsAcrossSkippedPreviewsAndBackwardSeeks() {
+        val renderer = directTestRenderer()
+        val reference = directTestRenderer()
+        try {
+            val width = 319
+            val height = 179
+            val script = skeletonAss().substringBefore("Dialogue:") + buildString {
+                for ((i, y) in listOf(0, 510, 1050).withIndex()) {
+                    appendLine("Dialogue: 1,0:00:0$i.00,0:00:0${i + 1}.00,Skeleton,,0,0,0,," +
+                        """{\an7\pos(100,$y)\bord0\shad0\p1}m 0 0 l 72 0 72 48 0 48""")
+                }
+            }
+            for (r in listOf(renderer, reference)) {
+                r.configureFrame(width, height)
+                r.loadTrack(script)
+            }
+            val compositor = AssFrameCompositor()
+            val actual = IntArray(width * height) { -1 }
+            val surface = DirectAssSurface(width, height, false, true)
+            for ((i, ms) in listOf(3100L, 10L, 2010L, 1010L, 3100L, 2010L, 10L, 3100L).withIndex()) {
+                // Abandon an intermediate preview without touching the simulated texture.
+                if (i == 3 || i == 6) {
+                    assertTrue(surface.prepare(renderer, 1050L))
+                    surface.preparePackedUpload()
+                }
+                assertTrue(surface.prepare(renderer, ms))
+                if (i % 3 == 0) {
+                    surface.readRows(actual, width)
+                } else {
+                    if (i % 3 == 1) surface.preparePackedUpload()
+                    surface.uploadPacked { x, y, w, h, buffer ->
+                        val src = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
+                        repeat(h) { row -> src.get(actual, (y + row) * width + x, w) }
+                    }
+                }
+                val expected = compositor.referencePixels(reference, ms, width, height)
+                assertTrue(expected.contentEquals(actual), "Incorrect pixels at $ms")
+                assertTrue(surface.visible == (ms < 3000L))
+                if (ms == 10L) assertTrue(actual.take(width).any { it != 0 })
+                if (ms == 2010L) assertTrue(actual.takeLast(width).any { it != 0 })
+            }
+        } finally {
+            renderer.release()
+            reference.release()
+        }
+    }
+
+    @Test
     fun packedHistoryTracksSubmissionsAcrossClearPreviewAndFailedWrite() {
         val surface = DirectAssSurface(320, 180, false, true)
         val renderer = directTestRenderer()
