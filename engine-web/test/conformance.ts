@@ -73,6 +73,60 @@ try {
       }
       const gl = document.querySelector('canvas')?.getContext('webgl2');
       if (!gl) throw Error('No WebGL');
+      // A fresh overlay has a transparent background. Only the overlap
+      // between the clipped first two masks needs a framebuffer copy.
+      const copy = gl.copyTexSubImage2D;
+      const regions: number[][] = [];
+      gl.copyTexSubImage2D = function (...args) {
+        regions.push(args.slice(2));
+        copy.apply(this, args);
+      };
+      try {
+        const solid = (x: number, y: number, width: number, height: number, colour: number) =>
+          ({ x, y, width, height, colour, pixels: new Uint8Array(width * height).fill(255) });
+        overlay.paint({ ...mask, images: [
+          solid(-1, -1, 4, 4, 0xff000000),
+          solid(2, 1, 3, 3, 0x00ff007f),
+          solid(12, 12, 6, 6, 0x0000ff00),
+          solid(16, 1, 2, 2, 0xffffffff),
+        ] });
+        const pixel = (x: number, y: number) => {
+          const buf = new Uint8Array(4);
+          gl.readPixels(x, 15 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+          return buf.join();
+        };
+        if (pixel(0, 0) !== '255,0,0,255' || pixel(2, 1) !== '127,128,0,255' ||
+            pixel(2, 3) !== '0,128,0,128' || pixel(4, 1) !== '0,128,0,128' ||
+            pixel(6, 6) !== '0,0,0,0' || pixel(15, 15) !== '0,0,255,255')
+          throw Error('Clipped or translucent overlay blended incorrectly');
+        overlay.paint({ ...mask, images: [solid(2, 1, 3, 3, 0x00ff007f)] });
+        if (pixel(2, 1) !== '0,128,0,128' || pixel(15, 15) !== '0,0,0,0')
+          throw Error('Previous mask leaked into a transparent frame');
+        if (JSON.stringify(regions) !== '[[0,0,2,13,1,2]]')
+          throw Error('Unexpected framebuffer copies ' + JSON.stringify(regions));
+      } finally {
+        gl.copyTexSubImage2D = copy;
+      }
+      // A tiny player must not retain the old fullscreen scratch buffer.
+      const small = { width: 4, height: 4 };
+      const upload = gl.texImage2D;
+      const allocations: number[][] = [];
+      gl.texImage2D = new Proxy(upload, {
+        apply(target, self, args) {
+          if (args[2] === gl.RGBA8 && args[8] === null) allocations.push([args[3], args[4]]);
+          return Reflect.apply(target, self, args);
+        },
+      });
+      try {
+        overlay.setSurface({ videoRect: { ...small, x: 0, y: 0 }, density: 1, screen: small,
+          sourceVideo: { ...small, pixelAspect: 1 } });
+        overlay.clear();
+        if (JSON.stringify(allocations) !== '[[1,1]]') throw Error('Oversized scratch texture after resizing');
+      } finally {
+        gl.texImage2D = upload;
+      }
+      overlay.setSurface({ videoRect: { ...size, x: 2, y: 3 }, density: 1, screen: size,
+        sourceVideo: { ...size, pixelAspect: 1 } });
       verifyPair(gl);
       overlay.paint(mask);
       overlay.paint({ ...base, kind: 'held', reason: 'engine-restarting' });
