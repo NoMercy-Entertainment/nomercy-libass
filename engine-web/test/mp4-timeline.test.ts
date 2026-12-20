@@ -458,6 +458,132 @@ it.each(['ready', 'paused', 'buffering', 'switched', 'moved', 'keys', 'replaced'
   },
 );
 
+it.each(['confirmed', 'late tick', 'cancel retry', 'unchanged', 'jump', 'drop', 'rewind', 'stall', 'pause', 'seek', 'reset',
+  'switched', 'buffering', 'keys', 'rate', 'advanced', 'stationary', 'delayed clock', '12 ms', 'longer', 'no callbacks'])(
+  'checks the first RGB packet near the end of a clipped seek (%s)', async mode => {
+    vi.useFakeTimers();
+    const { presenter, paint, video, renderer } = countedVideo(0.14);
+    let drops = 0;
+    Object.assign(video, { paused: false, playbackRate: 1,
+      getVideoPlaybackQuality: () => ({ totalVideoFrames: video.frames, droppedVideoFrames: drops }),
+      requestVideoFrameCallback: mode === 'no callbacks' ? undefined : vi.fn() });
+    const first = presenter.present({ mediaTimeMs: 140, discontinuity: 0, rate: 1 }, video);
+    await vi.advanceTimersByTimeAsync(1);
+    await first;
+    const target = mode === 'longer' ? 0.060 : mode === '12 ms' ? 0.068 : 0.077;
+    Object.assign(video, { seeking: true, currentTime: target });
+    presenter.seek({ video, discontinuity: 1 });
+    Object.assign(video, { seeking: false, currentTime: target + (mode === 'stationary' || mode === 'delayed clock' ? 0 : 0.000014) });
+    paint.mockClear();
+    renderer.render.mockClear();
+    video.dispatchEvent(new Event('seeked'));
+    if (mode === 'delayed clock') video.currentTime = target + 0.000014;
+    await vi.advanceTimersByTimeAsync(2);
+    const clipped = mode === 'stationary' || mode === 'longer' || mode === 'no callbacks';
+    expect(paint).toHaveBeenCalledTimes(clipped ? 1 : 0);
+    if (mode === 'late tick' || mode === 'cancel retry') {
+      await vi.advanceTimersByTimeAsync(5);
+      if (mode === 'cancel retry') presenter.seek();
+    }
+    if (mode !== 'unchanged') video.frames += mode === 'jump' ? 2 : 1;
+    if (mode === 'drop') drops++;
+    if (mode === 'rewind') video.currentTime = target;
+    if (mode === 'advanced') video.currentTime = 0.091;
+    if (mode === 'pause') Object.assign(video, { paused: true });
+    if (mode === 'seek') presenter.seek();
+    if (mode === 'reset') presenter.reset();
+    if (mode === 'switched') Object.assign(video, { currentSrc: 'other.mp4' });
+    if (mode === 'buffering') video.readyState = 1;
+    if (mode === 'keys') Object.assign(video, { mediaKeys: {} });
+    if (mode === 'rate') video.playbackRate = 2;
+    if (mode === 'stall') Object.assign(video, { error: {} });
+    await vi.advanceTimersByTimeAsync(12);
+    expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs))
+      .toEqual(clipped ? [40] : ['confirmed', 'late tick', '12 ms', 'delayed clock'].includes(mode) ? [80] : []);
+    if (mode === 'confirmed') {
+      expect(presenter.indexedFrameCount(video)).toBe(video.frames);
+      await presenter.present({ mediaTimeMs: 80, discontinuity: 1, rate: 1, display: submission(true) }, video);
+      expect(paint).toHaveBeenCalledOnce();
+    }
+    presenter.reset();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it.each([true, false])('pins the due full RGB picture at a short seek boundary (due=%s)', async due => {
+  vi.useFakeTimers();
+  const { presenter, video, renderer } = countedVideo(0.14);
+  Object.assign(video, { paused: false, playbackRate: 1 });
+  const first = presenter.present({ mediaTimeMs: 140, discontinuity: 0, rate: 1 }, video);
+  await vi.advanceTimersByTimeAsync(1);
+  await first;
+  Object.assign(video, { seeking: true, currentTime: 0.077 });
+  presenter.seek({ video, discontinuity: 1 });
+  Object.assign(video, { seeking: false, currentTime: 0.077014 });
+  video.frames++;
+  renderer.render.mockClear();
+  const job = presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 1, display: submission(due) }, video);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(renderer.render).toHaveBeenCalledTimes(due ? 1 : 0);
+  await vi.advanceTimersByTimeAsync(6);
+  await job;
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([80]);
+  presenter.reset();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('retains the tick following a running clipped preview for the next RGB picture', async () => {
+  vi.useFakeTimers();
+  const { presenter, video, renderer } = countedVideo(0.14);
+  Object.assign(video, { paused: false, playbackRate: 1 });
+  const first = presenter.present({ mediaTimeMs: 140, discontinuity: 0, rate: 1 }, video);
+  await vi.advanceTimersByTimeAsync(1);
+  await first;
+  Object.assign(video, { seeking: true, currentTime: 0.06 });
+  presenter.seek({ video, discontinuity: 1 });
+  Object.assign(video, { seeking: false, currentTime: 0.060015 });
+  video.dispatchEvent(new Event('seeked'));
+  video.frames++;
+  await vi.advanceTimersByTimeAsync(2);
+  expect(presenter.indexedFrameCount(video)).toBe(video.frames - 1);
+  const time = { mediaTimeMs: 80, discontinuity: 1, rate: 1 };
+  await presenter.present({ ...time, display: submission(true) }, video);
+  expect(presenter.indexedFrameCount(video)).toBe(video.frames);
+  video.currentTime = 0.141;
+  video.frames++;
+  await presenter.present({ ...time, mediaTimeMs: 141, recoveredCount: video.frames }, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([140, 40, 80, 140]);
+  presenter.reset();
+});
+
+it('keeps the confirmed RGB packet when the decoder ticks again after capture', async () => {
+  const { presenter, renderer, video, time } = await playingRgb();
+  Object.assign(video, { paused: false, playbackRate: 1, currentTime: 0.08001 });
+  video.frames++;
+  const job = presenter.present({ ...time, mediaTimeMs: 80, display: submission(false) }, video);
+  video.frames++;
+  video.currentTime = 0.141;
+  await job;
+  expect(presenter.indexedFrameCount(video)).toBe(video.frames - 1);
+  await presenter.present({ ...time, mediaTimeMs: 141, recoveredCount: video.frames }, video);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80, 140]);
+  presenter.reset();
+});
+
+it.each([true, false])('pins a scheduled successor within one refresh only with a tick (tick=%s)', async tick => {
+  const { presenter, renderer, video, time } = await playingRgb();
+  Object.assign(video, { paused: false, playbackRate: 1, currentTime: 0.068 });
+  if (tick) video.frames++;
+  vi.useFakeTimers();
+  await vi.advanceTimersByTimeAsync(1);
+  const job = presenter.present({ ...time, mediaTimeMs: 80, display: submission(false) }, video);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual(tick ? [40, 80] : [40]);
+  await vi.advanceTimersByTimeAsync(15);
+  await job;
+  presenter.reset();
+});
+
 function submission(due: boolean, presentedFrames = 1) {
   const presentationTime = performance.now();
   return { presentationTime, expectedDisplayTime: presentationTime + (due ? 0 : 7), presentedFrames };

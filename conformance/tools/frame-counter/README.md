@@ -176,6 +176,43 @@ and report distinct video frames and dropped frames separately. A usable key and
 five colour checks alone do not establish frame alignment. Firefox screenshots sample
 the page and may miss intervening pictures.
 
+### Check clipped seeks on the clear 1080p counter
+
+Use ffprobe and the generated clear 24000/1001 counter with its matching ASS. Run from
+the libass repository with the player and engine built as described below.
+
+~~~sh
+node conformance/tools/frame-counter/check-player-seeks.mjs build/clipped-firefox --browser firefox --player-root ../nomercy-player-web --clip build/extra-check-11/gop48.mp4 --ass build/extra-check-11/counter.ass --interval-ms 350 --clipped-seeks
+~~~
+
+The default viewport is 1280×720 even when the input file is 1080p.
+Append `--clear-height 1080` to test at 1920×1080 with a fresh output
+directory. This option also works with ordinary clear seeks using explicit
+`--clip` and `--ass`. It checks the canvas dimensions and scales the
+screenshot crops. Both dimensions are recorded in `timing.json`.
+At 1080p ordinary runs repeat the ten jumps twice after the initial
+position. This keeps the same interval and minimum screenshot count.
+
+This run requests 74 positions, including 36 visits to 45 seconds. At that
+position picture 1078 has just 3.292 ms left. Firefox may already expose
+picture 1079. The test checks the two bar codes on every canvas update
+after the first request as well as the usual screenshots. Reading the
+canvas adds work. Run the ordinary seek test separately for comparison.
+
+When two events share a browser timestamp, the recorded `sequence` proves
+whether a paint happened before the next request. Without that evidence
+a paint at the next request time fails the check.
+
+Keep `timing.json` and `pairs.txt`. A nonzero exit indicates failure.
+`failedPaints` lists zero-based entries in `paints`. For each submitted pair,
+`captureIndex` points into `events` at the RGB capture, including the clocks
+before and after capture. The raw `timestamp` is the VideoFrame value and
+can lack subsecond precision. Compare the decoded picture and subtitle
+with `mediaTimeMs`. Timestamped packets include the initial MP4 edit measured
+as `movieStartMs`. The untimed Firefox RGB counter starts at zero.
+The draw and readback times use the page performance
+clock. They do not measure physical display latency.
+
 ### Live seeks in the player with Clear Key
 
 Use the sibling `nomercy-player-web` checkout with its video player dependencies

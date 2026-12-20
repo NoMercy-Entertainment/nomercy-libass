@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
 import { checkSeekDuration, playSeeks, summarizeSeeks } from './clear-seeks.mjs';
-import { monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
+import { installCounterReader, monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
 import { createCapture } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
 
@@ -23,10 +23,12 @@ const { values, positionals: [output] } = parseArgs({
     browser: { type: 'string', default: 'firefox' },
     clip: { type: 'string' },
     'clearkey-clip': { type: 'string' },
+    'clipped-seeks': { type: 'boolean', default: false },
     'short-clear': { type: 'boolean', default: false },
     continuous: { type: 'boolean', default: false },
     resume: { type: 'boolean', default: false },
     'resume-height': { type: 'string' },
+    'clear-height': { type: 'string' },
     ass: { type: 'string' },
     'player-root': { type: 'string' },
     'interval-ms': { type: 'string', default: '500' },
@@ -47,11 +49,18 @@ const fixtures = path.join(root, 'build/counter');
 const heightArg = values['resume-height'];
 if (heightArg !== undefined && (!values.resume || !['720', '1080'].includes(heightArg)))
   throw Error('Use --resume-height 720 or 1080 with --resume');
-const viewport = heightArg === '1080' ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
+const clearHeight = values['clear-height'];
+if (clearHeight !== undefined && (values.resume || values['clearkey-clip'] !== undefined ||
+    !values.clip || !['720', '1080'].includes(clearHeight)))
+  throw Error('Use --clear-height 720 or 1080 with an explicit clear clip and track');
+const viewport = (heightArg ?? clearHeight) === '1080' ? { width: 1920, height: 1080 } : { width: 1280, height: 720 };
 const clip = values.clip ?? path.join(fixtures, heightArg === '1080' ? 'fixture-1080.mp4' : 'fixture.mp4');
 const track = values.ass ?? path.join(fixtures, 'counter.ass');
 const protectedClip = values['clearkey-clip'];
 const continuous = values.continuous;
+const clipped = values['clipped-seeks'];
+if (clipped && (protectedClip !== undefined || values.resume || values['short-clear'] || !values.clip))
+  throw Error('--clipped-seeks requires a clear counter with --clip and --ass');
 if (values['short-clear'] && (values.resume || protectedClip !== undefined || !values.clip))
   throw Error('--short-clear requires an explicit clear clip and track without --resume');
 if (values.resume && (values.clip || values.ass || protectedClip !== undefined || continuous || buffered ||
@@ -65,10 +74,26 @@ if (protectedClip !== undefined) {
 const encryptedSamplesPerFragment = protectedClip ? inspectCounter(fs.readFileSync(protectedClip)) : [];
 fs.accessSync(clip);
 fs.accessSync(track);
+// The generated clip can have an initial empty edit. Timestamped
+// packets use movie PTS. Firefox's untimed RGB clock starts at zero.
+let movieStartMs = 0;
+if (clipped) {
+  const { streams } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=start_time,avg_frame_rate', '-of', 'json', clip], { encoding: 'utf8' }));
+  movieStartMs = Number(streams[0]?.start_time) * 1000;
+  if (!Number.isFinite(movieStartMs) || streams[0].avg_frame_rate !== '24000/1001')
+    throw Error('Expected the generated 24000/1001 clear counter');
+}
 const intervalMs = Number(values['interval-ms']);
 if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) throw Error('Expected a positive interval in milliseconds');
 const shortJumps = [8, 2, 11, 4, 9, 7, 3, 10, 5, 12];
-const jumps = values['short-clear'] ? shortJumps : [8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
+// The target 45 s leaves only 3.292 ms of picture 1078. Return to it
+// from three different GOP positions and finish with an ordinary seek.
+// At full HD the browser can sample fewer than 100 screenshots in
+// one ordinary sequence. Repeat the jumps without slowing the cadence.
+const ordinary = values['short-clear'] ? shortJumps : [8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
+const jumps = clipped ? Array.from({ length: 12 }, () => [20, 45, 12, 45, 8, 45]).flat().concat(12)
+  : clearHeight === '1080' ? ordinary.concat(ordinary) : ordinary;
 if (!output || fs.existsSync(output)) throw Error('Supply a new output directory');
 fs.mkdirSync(path.join(output, 'shots'), { recursive: true });
 
@@ -91,6 +116,7 @@ async function measure(page, url, resume) {
     await p.ready();
   });
   await page.waitForFunction(() => window.player.videoElement.readyState >= 2);
+  if (resume || clipped) await page.evaluate(installCounterReader);
   if (resume) {
     try {
       const result = await page.evaluate(playResume, { start: resume.start, ...viewport });
@@ -120,6 +146,12 @@ async function measureClear(page, errors, requested, duration) {
   });
   await page.waitForFunction(() => window.player.getPlugin(window.AssSubtitlesPlugin).renderer()?.stats().frames > 0);
   await page.waitForTimeout(200);
+  const canvas = await page.evaluate(() => {
+    const { width, height } = document.querySelector('canvas.nomercy-libass-box');
+    return { width, height };
+  });
+  if (clearHeight && (canvas.width !== viewport.width || canvas.height !== viewport.height))
+    throw Error('Unexpected clear counter canvas size ' + canvas.width + 'x' + canvas.height);
   let captured = 0;
   let playing = true;
   const sample = async () => {
@@ -127,19 +159,19 @@ async function measureClear(page, errors, requested, duration) {
     fs.writeFileSync(path.join(output, 'shots', 's' + String(captured++).padStart(5, '0') + '.png'), image);
   };
   await sample();
-  const playback = page.evaluate(playSeeks, { targets: jumps, interval: intervalMs }).finally(() => { playing = false; });
+  const playback = page.evaluate(playSeeks, { targets: jumps, interval: intervalMs, clipped }).finally(() => { playing = false; });
   const [, measurement] = await Promise.all([
     (async () => { while (playing) await sample(); })(), playback,
   ]);
   const rows = decodeCounters(false);
   const matching = rows.filter(row => Number(row[2]) > 0 && row[2] === row[3] && row[4] === '0').length;
   const distinct = new Set(rows.map(row => row[2])).size;
-  const assessment = summarizeSeeks(measurement, requested);
+  const assessment = summarizeSeeks(measurement, requested, clipped, movieStartMs);
   const aligned = rows.length === captured && matching === captured;
   const passed = !errors.length && assessment.confirmed &&
     measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
   const report = { browser: page.context().browser().version(), firefoxUserPrefs, duration, jumps: requested, intervalMs,
-    ...measurement, ...assessment,
+    viewport, canvas, ...measurement, ...assessment,
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
   if (!passed) throw Error('Player seek timing failed. See ' + output);
@@ -150,6 +182,7 @@ function decodeCounters(timed) {
   execFileSync(process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), [
     path.join(tools, 'read-offsets.py'), path.join(output, 'shots/s%05d.png'),
     ...(timed ? ['--timing', path.join(output, 'timing.json')] : []),
+    ...(clearHeight ? ['--scale', String(viewport.width / 1280)] : []),
     '--crop-left', '20,130,512,32', '--crop-right', '748,130,512,32', '--quiet', '--pairs', pairs,
   ], { stdio: 'inherit' });
   return fs.readFileSync(pairs, 'utf8').trim().split(/\r?\n/).slice(1).map(row => row.split(/\s+/));
@@ -284,7 +317,7 @@ try {
     if (!runs.every(r => r.passed)) process.exitCode = 1;
   } else {
     await withBrowser(async browser => {
-      await measure(await browser.newPage({ viewport }), url);
+      await measure(await browser.newPage({ viewport, screen: clearHeight ? viewport : undefined }), url);
     });
   }
 } finally {

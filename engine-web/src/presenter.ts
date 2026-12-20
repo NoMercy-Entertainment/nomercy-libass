@@ -4,6 +4,10 @@ import { advanceVideoTime, decodedTrackTime, nextVideoSample, subtitleOffsetMs, 
 import { mediaSourceClock, mediaSourceSample } from './media-source.js';
 import { OverlayCounter } from './overlay-counter.js';
 
+// A seek can leave less than one 60 Hz refresh on the current
+// picture. In that window the RGB decoder may expose either sample.
+const shortTailMs = 1000 / 60;
+
 // A browser may submit an RGB frame before its intended display time.
 // Keep this hint out of the cross-platform rendering clock.
 type Display = Pick<VideoFrameCallbackMetadata, 'presentationTime' | 'expectedDisplayTime' | 'presentedFrames'>;
@@ -171,7 +175,7 @@ export class FramePresenter {
     return true;
   }
 
-  // The clipped picture is already readable at seeked. The first video
+  // The clipped picture is usually readable at seeked. The first video
   // callback can be for its successor several refreshes later. Require
   // either the packet timestamp or an indexed RGB sample to identify it.
   private prepareClearSeek(video: HTMLVideoElement, discontinuity: number): void {
@@ -179,18 +183,57 @@ export class FramePresenter {
     const position = video.currentTime * 1000;
     const next = nextVideoSample(video, position);
     if (this.callbackClock && next === undefined) return;
+    const before = this.callbackClock && next !== undefined && next - position <= shortTailMs
+      ? video.getVideoPlaybackQuality?.() : undefined;
+    const valid = () => serial === this.serial && this.paired?.seeking && !video.seeking && !video.paused &&
+      !video.error && video.readyState >= 2 && video.playbackRate === 1 && !video.mediaKeys && !this.running &&
+      video.currentSrc === this.paired.url && this.current(this.paired.frame);
+    const time = { mediaTimeMs: position, rate: 1, discontinuity };
+    const showRgb = (sample: VideoTime) => {
+      void this.present(sample, video).catch(() => { /* Wait for the next callback. */ });
+    };
+    const defer = (action: () => void, delay: number) => {
+      const timer = setTimeout(action, Math.ceil(delay));
+      this.cancelPreview = () => clearTimeout(timer);
+    };
+    // Near the end of a clipped sample Firefox may expose its successor
+    // before seeked. The RGB timestamp lacks subsecond precision. Require
+    // both the indexed boundary and one decoder tick before advancing.
+    const confirm = (clock: number, retry: boolean) => {
+      this.cancelPreview = undefined;
+      if (!valid() || !before || next === undefined) return;
+      const now = video.currentTime * 1000;
+      const quality = video.getVideoPlaybackQuality?.();
+      if (now < clock || now > next || quality?.droppedVideoFrames !== before.droppedVideoFrames) return;
+      // The first timer can beat the counter. Allow one more check.
+      if (retry && quality.totalVideoFrames === before.totalVideoFrames)
+        return defer(() => confirm(clock, false), shortTailMs / 2);
+      if (quality.totalVideoFrames === before.totalVideoFrames + 1)
+        showRgb({ ...time, mediaTimeMs: next, recoveredCount: quality.totalVideoFrames });
+    };
+    let settled = false;
     const show = () => {
       this.cancelPreview = undefined;
-      if (serial !== this.serial || !this.paired?.seeking || video.seeking || video.paused || video.error ||
-          video.readyState < 2 || video.playbackRate !== 1 || video.mediaKeys || this.running ||
-          video.currentSrc !== this.paired.url || !this.current(this.paired.frame) ||
-          Math.abs(video.currentTime * 1000 - position) > 1 ||
-          (this.callbackClock && nextVideoSample(video, video.currentTime * 1000) !== next)) return;
-      const time = { mediaTimeMs: position, rate: 1, discontinuity };
+      const clock = video.currentTime * 1000;
+      if (!valid() || Math.abs(clock - position) > 1 ||
+          (this.callbackClock && nextVideoSample(video, clock) !== next)) return;
       if (this.callbackClock) {
-        // Keep the stabilization turn for a decoder tick arriving after capture.
-        void this.present(time, video).catch(() => { /* The next callback retries. */ });
-        return;
+        if (next === undefined || clock < position || !before ||
+            !Number.isSafeInteger(before.totalVideoFrames) || before.totalVideoFrames < 0 ||
+            !Number.isSafeInteger(before.droppedVideoFrames) || before.droppedVideoFrames < 0 ||
+            typeof video.requestVideoFrameCallback !== 'function') return showRgb(time);
+        // A pending decoder notification can start the clock one task
+        // after seeked. Check again before trusting a stationary sample.
+        if (clock === position) {
+          if (!settled) {
+            settled = true;
+            return defer(show, 0);
+          }
+          const quality = video.getVideoPlaybackQuality?.();
+          if (quality?.totalVideoFrames === before.totalVideoFrames &&
+              quality.droppedVideoFrames === before.droppedVideoFrames) return showRgb(time);
+        }
+        return defer(() => confirm(clock, true), next - clock);
       }
       const packet = this.capture(video, position);
       if (!packet) return;
@@ -741,7 +784,20 @@ export class FramePresenter {
         last.time.discontinuity === time.discontinuity && last.url === video.currentSrc &&
         count !== undefined && last.count !== undefined && count === last.count + 1 &&
         time.mediaTimeMs === clock && at !== undefined && nextVideoSample(video, clock) === at;
-      const due = sampled || (displayDue && at !== undefined && Math.abs(at - time.mediaTimeMs) <= 0.001);
+      // During a seek the callback may already be displaying the first
+      // complete sample while currentTime is still on the clipped tail.
+      // Another timer here risks capturing the following RGB picture.
+      const firstDue = (displayDue || (!display && count !== undefined && time.recoveredCount === count)) &&
+        at === undefined && last?.seeking && last.source === video &&
+        last.url === video.currentSrc && time.rate === 1 && video.playbackRate === 1 &&
+        delay > 0 && delay <= shortTailMs && Math.abs((nextVideoSample(video, clock) ?? NaN) - time.mediaTimeMs) <= 0.001;
+      // A scheduled callback can already expose the indexed picture.
+      // If the decoder and callback agree, another timer may skip it.
+      const counted = display && delay > 0 && delay <= shortTailMs && time.rate === 1 &&
+        last?.source === video && !last.seeking && last.count !== undefined && count === last.count + 1 &&
+        at !== undefined && nextVideoSample(video, clock) === at;
+      const due = firstDue || sampled ||
+        ((displayDue || counted) && at !== undefined && Math.abs(at - time.mediaTimeMs) <= 0.001);
       if (!due && delay > 0 && delay < 250) {
         const serial = ++this.serial;
         await new Promise(resolve => setTimeout(resolve, Math.ceil(delay)));
@@ -780,14 +836,15 @@ export class FramePresenter {
     let lateSubmission: number | undefined;
     const liveSeek = this.callbackClock && count !== undefined && time.rate > 0 &&
       last?.time.discontinuity !== time.discontinuity;
-    // A monitor tick already survived two polls. For the immediate
-    // successor, verify the count again below without yielding the
+    // A monitor tick or a matching callback confirms the immediate
+    // successor. Verify the count again below without yielding the
     // captured packet to another timer. Queued and seek frames still
     // need the stabilization turn.
-    const confirmed = video && !video.paused && !display && !snapshot && time.rate === 1 &&
+    const confirmed = video && !video.paused && !snapshot && time.rate === 1 &&
       video.playbackRate === 1 && last?.source === video && !last.seeking && last.count !== undefined &&
-      count === last.count + 1 && time.recoveredCount === count && at !== undefined &&
-      advanceVideoTime(video, last.time.mediaTimeMs, 1) === at;
+      count === last.count + 1 && at !== undefined &&
+      advanceVideoTime(video, last.time.mediaTimeMs, 1) === at &&
+      (display ? Math.abs(time.mediaTimeMs - at) <= 0.001 : time.recoveredCount === count);
     if (!confirmed && video && packet && (at !== undefined || liveSeek) && time.rate <= 1) {
       const serial = ++this.serial;
       this.pending?.close();
@@ -802,7 +859,13 @@ export class FramePresenter {
       if (liveSeek && !this.waiting) {
         const settled = counter();
         if (count !== undefined && settled === count + 1) lateSubmission = display?.presentedFrames;
-        count = settled;
+        // A running seek preview captured the clipped picture. A tick
+        // during acquisition belongs to its successor, even if the
+        // first display notification has not arrived yet.
+        const clock = video.currentTime * 1000;
+        const preview = last?.seeking && !display && time.recoveredCount === undefined &&
+          clock > time.mediaTimeMs && clock - time.mediaTimeMs <= 1;
+        if (!preview || count === undefined || settled !== count + 1) count = settled;
       }
     }
     // If playback advanced during acquisition, retry with the new counter.

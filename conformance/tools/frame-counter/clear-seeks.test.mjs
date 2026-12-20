@@ -45,6 +45,24 @@ test('rejects a completion after the next request even with the right number of 
   assert.deepEqual(result.observations.map(x => x.onTarget), [false, false, true]);
 });
 
+test('requires sequence evidence for a paint tied with the next seek on the Firefox clock', () => {
+  const trial = run();
+  const paint = trial.paints[0];
+  paint.at = trial.requests[1].at;
+  const confirmed = () => summarizeSeeks(trial, trial.targets).confirmed;
+  assert.equal(confirmed(), false);
+  trial.requests[0].sequence = 10;
+  trial.requests[1].sequence = 14;
+  for (const sequence of [undefined, NaN, 9, 10, 14, 15]) {
+    paint.sequence = sequence;
+    assert.equal(confirmed(), false);
+  }
+  paint.sequence = 13;
+  assert.equal(confirmed(), true);
+  paint.at++;
+  assert.equal(confirmed(), false);
+});
+
 test('rejects a stale first submission even if a later one is on time', () => {
   const trial = run();
   trial.paints.unshift({ request: 0, at: 304, mediaTimeMs: 5300, seeking: false });
@@ -68,3 +86,44 @@ for (const reason of ['before', 'after', 'clock', 'missing', 'seeking', 'timesta
     assert.equal(summarizeSeeks(trial, trial.targets).confirmed, false);
   });
 }
+
+for (const mode of ['valid', 'previous', 'blank', 'wrong time', 'unreadable', 'lost capture', 'late capture']) {
+  test('checks every clipped composite before a later correction (' + mode + ')', () => {
+    const trial = run();
+    trial.events = trial.paints.map(p => ({ type: 'capture', at: p.at - 1, format: 'BGRA' }));
+    trial.paints.forEach((p, index) => {
+      const code = Math.round(p.mediaTimeMs * 24 / 1001);
+      Object.assign(p, { picture: code, subtitle: code, captureIndex: index });
+    });
+    const first = { ...trial.paints[1] };
+    trial.paints.splice(1, 0, first);
+    switch (mode) {
+      case 'previous': first.picture++; break;
+      case 'blank': first.subtitle = 0; break;
+      case 'wrong time': first.mediaTimeMs += 42; break;
+      case 'unreadable': first.picture = first.subtitle = -1; break;
+      case 'lost capture': delete first.captureIndex; break;
+      case 'late capture': trial.events[1].at += 2; break;
+    }
+    const result = summarizeSeeks(trial, trial.targets, true);
+    assert.equal(result.confirmed, mode === 'valid');
+    assert.equal(result.checkedPaints, 4);
+    assert.deepEqual(result.failedPaints, mode === 'valid' ? [] : mode === 'late capture' ? [1, 2] : [1]);
+    assert.equal(summarizeSeeks(trial, trial.targets).confirmed, true);
+  });
+}
+
+test('checks movie PTS against the source edit and packet without shifting the RGB clock', () => {
+  const trial = run();
+  trial.events = trial.paints.map((p, index) => {
+    const picture = Math.round(p.mediaTimeMs * 24 / 1001);
+    const mediaTimeMs = picture * 1001 / 24 + (index ? 83 : 0);
+    Object.assign(p, { picture, subtitle: picture, mediaTimeMs, captureIndex: index });
+    return { type: 'capture', at: p.at, format: index ? 'NV12' : 'BGRA',
+      timestamp: index ? Math.round(mediaTimeMs * 1000) : 20 };
+  });
+  assert.equal(summarizeSeeks(trial, trial.targets, true, 83).confirmed, true);
+  assert.deepEqual(summarizeSeeks(trial, trial.targets, true, 0).failedPaints, [1, 2]);
+  trial.events[1].timestamp += 41708;
+  assert.deepEqual(summarizeSeeks(trial, trial.targets, true, 83).failedPaints, [1]);
+});

@@ -68,6 +68,42 @@ export function monitorCallbacks(suppress) {
   };
 }
 
+// Playwright serializes each page function separately. Install one
+// reader in the test page so resume and seek runs decode the same bars.
+export function installCounterReader() {
+  window.counterReader = (video, canvas) => {
+    const { width, height } = canvas;
+    const source = new URL('/clock.mp4', location.href).href;
+    if (video.mediaKeys || video.currentSrc !== source ||
+        !((width === 1280 && height === 720) || (width === 1920 && height === 1080)))
+      throw Error('Expected the generated clear counter canvas');
+    const gl = canvas.getContext('webgl2');
+    const ctx = gl ? null : canvas.getContext('2d');
+    // The full HD fixture scales the same 16 squares and their margins.
+    // Read only the centre row of the bars in the rendered player output.
+    const scale = width / 1280;
+    const y = Math.floor(146 * scale);
+    const row = new Uint8Array(width * 4);
+    function decode(x) {
+      let code = 0;
+      for (let bit = 0; bit < 16; bit++) {
+        const offset = (x + 32 * bit + 16) * scale * 4;
+        const value = row[offset];
+        if ((value > 50 && value < 200) || row[offset + 3] < 220) return -1;
+        code = code * 2 + Number(value >= 200);
+      }
+      return code;
+    }
+    return () => {
+      if (video.mediaKeys || video.currentSrc !== source || !canvas.isConnected ||
+          canvas.width !== width || canvas.height !== height) throw Error('Counter surface changed');
+      if (gl) gl.readPixels(0, height - 1 - y, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
+      else row.set(ctx.getImageData(0, y, width, 1).data);
+      return { picture: decode(20), subtitle: decode(748) };
+    };
+  };
+}
+
 export async function playResume({ start, width, height }) {
   const player = window.player;
   const video = player.videoElement;
@@ -85,23 +121,7 @@ export async function playResume({ start, width, height }) {
   if (video.mediaKeys || video.currentSrc !== source || video.videoWidth !== width || video.videoHeight !== height ||
       canvas?.width !== width || canvas.height !== height)
     throw Error(`Expected the generated clear ${width}×${height} counter and a matching output canvas`);
-  const gl = canvas.getContext('webgl2');
-  const ctx = gl ? null : canvas.getContext('2d');
-  // The full HD fixture scales the same 16 squares and their margins.
-  // Read only the centre row of the bars in the rendered player output.
-  const scale = width / 1280;
-  const y = Math.floor(146 * scale);
-  const row = new Uint8Array(width * 4);
-  function decode(x) {
-    let code = 0;
-    for (let bit = 0; bit < 16; bit++) {
-      const offset = (x + 32 * bit + 16) * scale * 4;
-      const value = row[offset];
-      if ((value > 50 && value < 200) || row[offset + 3] < 220) return -1;
-      code = code * 2 + Number(value >= 200);
-    }
-    return code;
-  }
+  const readPair = window.counterReader(video, canvas);
   const paints = [];
   const presenter = plugin.presenter;
   const original = presenter.commit;
@@ -132,10 +152,8 @@ export async function playResume({ start, width, height }) {
       paints.push({ beforeCommit, committed, elapsed: performance.now() - begin, mediaTimeMs, picture: -1, subtitle: -1 });
       return;
     }
-    if (gl) gl.readPixels(0, height - 1 - y, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
-    else row.set(ctx.getImageData(0, y, width, 1).data);
-    paints.push({ beforeCommit, committed, elapsed: performance.now() - begin, mediaTimeMs,
-      picture: decode(20), subtitle: decode(748) });
+    const pair = readPair();
+    paints.push({ beforeCommit, committed, elapsed: performance.now() - begin, mediaTimeMs, ...pair });
   };
   try {
     await video.play();

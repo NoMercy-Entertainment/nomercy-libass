@@ -8,27 +8,56 @@ export function checkSeekDuration(duration, targets) {
 
 // Run in the real player. Assign events to the latest *request* so that
 // one delayed seeked event cannot silently shift every subsequent result.
-export async function playSeeks({ targets, interval }) {
+export async function playSeeks({ targets, interval, clipped }) {
   const player = window.player;
   const video = player.videoElement;
   const presenter = player.getPlugin(window.AssSubtitlesPlugin).presenter;
   if (video.mediaKeys || typeof presenter?.commit !== 'function') throw Error('Expected the clear ASS counter');
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const requests = [], starts = [], seeks = [], paints = [];
-  const stamp = () => ({ request: requests.length - 1, at: performance.now(), seconds: video.currentTime });
-  const seeking = () => starts.push(stamp());
+  let sequence = 0;
+  const stamp = () => ({ sequence: sequence++, request: requests.length - 1, at: performance.now(), seconds: video.currentTime });
+  const seeking = () => starts.push(clipped ? sample() : stamp());
   const seeked = () => {
-    const event = stamp();
+    const event = clipped ? sample() : stamp();
     seeks.push({ ...event, elapsedMs: starts.length ? Math.round(event.at - starts.at(-1).at) : null });
   };
   const seek = target => {
-    requests.push({ target, at: performance.now(), pending: video.seeking });
+    requests.push({ sequence: sequence++, target, at: performance.now(), pending: video.seeking });
     video.currentTime = target;
   };
-  const commit = presenter.commit;
+  const { commit, capture, present } = presenter;
+  const events = [];
+  const packets = new WeakMap();
+  const readPair = clipped ? window.counterReader(video, document.querySelector('canvas.nomercy-libass-box')) : null;
+  const sample = () => {
+    const { totalVideoFrames, droppedVideoFrames } = video.getVideoPlaybackQuality();
+    return { ...stamp(), totalVideoFrames, droppedVideoFrames };
+  };
+  if (clipped) {
+    presenter.present = function (time, source) {
+      events.push({ ...sample(), type: 'present', mediaTimeMs: time.mediaTimeMs,
+        display: time.display, recoveredCount: time.recoveredCount });
+      return present.call(this, time, source);
+    };
+    presenter.capture = function (source, mediaTimeMs) {
+      const before = sample();
+      const packet = capture.call(this, source, mediaTimeMs);
+      if (packet) {
+        packets.set(packet, events.length);
+        events.push({ ...sample(), type: 'capture', before, mediaTimeMs, timestamp: packet.timestamp, format: packet.format });
+      }
+      return packet;
+    };
+  }
   presenter.commit = function (frame, mediaTimeMs, packet) {
     const result = commit.call(this, frame, mediaTimeMs, packet);
-    if (requests.length && packet) paints.push({ ...stamp(), mediaTimeMs, seeking: video.seeking });
+    if (requests.length && readPair) {
+      const info = sample();
+      const pair = packet ? readPair() : { picture: -1, subtitle: -1 };
+      paints.push({ ...info, mediaTimeMs, seeking: video.seeking, captureIndex: packets.get(packet),
+        ...pair, readAt: performance.now() });
+    } else if (requests.length && packet) paints.push({ ...stamp(), mediaTimeMs, seeking: video.seeking });
     return result;
   };
   video.addEventListener('seeking', seeking);
@@ -49,9 +78,13 @@ export async function playSeeks({ targets, interval }) {
     await wait(800);
     video.pause();
     await wait(300);
-    return { requests, starts, seeks, paints, finalTime: video.currentTime };
+    return { requests, starts, seeks, paints, finalTime: video.currentTime, ...(clipped && { events }) };
   } finally {
     presenter.commit = commit;
+    if (clipped) {
+      presenter.present = present;
+      presenter.capture = capture;
+    }
     video.removeEventListener('seeking', seeking);
     video.removeEventListener('seeked', seeked);
   }
@@ -59,12 +92,18 @@ export async function playSeeks({ targets, interval }) {
 
 // A native seek completion and a submitted picture are separate evidence.
 // Pixel comparisons are still mandatory, including while a seek is pending.
-export function summarizeSeeks({ requests, starts, seeks, paints }, targets) {
+export function summarizeSeeks({ requests, starts, seeks, paints, events }, targets, clipped = false, movieStartMs = 0) {
   const observations = targets.map((target, i) => {
     const request = requests[i];
-    const end = requests[i + 1]?.at ?? Infinity;
-    const belongs = event => event.request === i && Number.isFinite(event.at) &&
-      event.at >= request?.at && event.at < end;
+    const next = requests[i + 1];
+    // Firefox can quantize two consecutive tasks to the same millisecond.
+    // Accept a tie only with recorded ordering inside this request.
+    const belongs = event => {
+      if (event.request !== i || !Number.isFinite(event.at) || !(event.at >= request?.at)) return false;
+      if (!next || event.at < next.at) return true;
+      return event.at === next.at && [request.sequence, event.sequence, next.sequence].every(Number.isSafeInteger) &&
+        request.sequence < event.sequence && event.sequence < next.sequence;
+    };
     const start = starts.filter(belongs), done = seeks.filter(belongs);
     const onTarget = request?.target === target && Number.isFinite(request.at) && start.length === 1 &&
       done.length === 1 && done[0] === seeks[i] && start[0] === starts[i] && start[0].at <= done[0].at &&
@@ -80,5 +119,19 @@ export function summarizeSeeks({ requests, starts, seeks, paints }, targets) {
   const submitted = observations.filter(item => item.submitted).length;
   const confirmed = targets.length > 0 && [requests.length, started, completed, onTarget, submitted]
     .every(count => count === targets.length);
-  return { started, completed, observations, onTarget, submitted, confirmed };
+  const summary = { started, completed, observations, onTarget, submitted, confirmed };
+  if (!clipped) return summary;
+  // A later correction or a missed screenshot must not hide a bad composite.
+  const failedPaints = [];
+  for (const [index, paint] of paints.entries()) {
+    const capture = events?.[paint.captureIndex];
+    const rgb = ['BGRA', 'BGRX', 'RGBA', 'RGBX'].includes(capture?.format);
+    const start = rgb ? 0 : movieStartMs;
+    if (capture?.type !== 'capture' || capture.at > paint.at || !Number.isFinite(capture.at) ||
+        (!rgb && !(Math.abs(capture.timestamp / 1000 - paint.mediaTimeMs) <= 0.001)) ||
+        !Number.isSafeInteger(paint.picture) || paint.picture <= 0 || paint.picture !== paint.subtitle ||
+        paint.picture !== Math.round((paint.mediaTimeMs - start) * 24 / 1001)) failedPaints.push(index);
+  }
+  return { ...summary, movieStartMs, checkedPaints: paints.length, failedPaints,
+    confirmed: confirmed && paints.length > 0 && !failedPaints.length };
 }
