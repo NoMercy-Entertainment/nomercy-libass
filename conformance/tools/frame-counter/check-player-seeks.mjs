@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
-import { checkSeekDuration, playSeeks, summarizeSeeks } from './clear-seeks.mjs';
+import { checkSeekDuration, playSeeks, summarizeDelivery, summarizeSeeks } from './clear-seeks.mjs';
 import { installCounterReader, monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
 import { createCapture } from './capture-counter.mjs';
 import { serveFile } from './media-range.mts';
@@ -168,10 +168,11 @@ async function measureClear(page, errors, requested, duration) {
   const distinct = new Set(rows.map(row => row[2])).size;
   const assessment = summarizeSeeks(measurement, requested, clipped, movieStartMs);
   const aligned = rows.length === captured && matching === captured;
-  const passed = !errors.length && assessment.confirmed &&
+  const delivery = clipped ? summarizeDelivery(measurement) : undefined;
+  const passed = !errors.length && assessment.confirmed && (!clipped || delivery.passed) &&
     measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
   const report = { browser: page.context().browser().version(), firefoxUserPrefs, duration, jumps: requested, intervalMs,
-    viewport, canvas, ...measurement, ...assessment,
+    viewport, canvas, ...measurement, ...assessment, delivery,
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
   if (!passed) throw Error('Player seek timing failed. See ' + output);

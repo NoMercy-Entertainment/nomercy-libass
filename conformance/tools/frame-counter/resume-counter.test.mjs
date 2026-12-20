@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summarizeResume } from './resume-counter.mjs';
+import { runInNewContext } from 'node:vm';
+import { installCounterReader, summarizeResume } from './resume-counter.mjs';
 
 function series(suppress = false) {
   const paints = Array.from({ length: 144 }, (_, i) => ({
@@ -116,4 +117,115 @@ test('requires active playback, complete suppression when requested, no drops an
   for (const change of [{ end: 5 }, { suppressed: 0 }, { delivered: 1 }, { drops: 1 }, { errors: ['page error'] }])
     assert.equal(summarizeResume({ ...series(true), ...change }).passed, false);
   assert.equal(summarizeResume({ ...series(), delivered: 0 }).passed, false);
+});
+
+function counterPage(width = 1280, fallback) {
+  const window = {};
+  const location = new URL('http://127.0.0.1/');
+  runInNewContext('(' + installCounterReader.toString() + ')()', { window, location, URL, performance });
+  const video = { currentSrc: location.href + 'clock.mp4' };
+  const canvas = { width, height: width * 9 / 16, isConnected: true, getContext: kind => fallback ? (kind === '2d' ? fallback : null) : gl };
+  const buffers = new Set();
+  let active, transfers = 0, picture = 0;
+  const gl = {
+    PIXEL_PACK_BUFFER: 1, STREAM_READ: 2, RGBA: 3, UNSIGNED_BYTE: 4, NO_ERROR: 0,
+    createBuffer() { const buffer = {}; buffers.add(buffer); return buffer; },
+    bindBuffer(target, value) { assert.equal(target, this.PIXEL_PACK_BUFFER); active = value; },
+    bufferData(target, size, mode) {
+      assert.equal(mode, this.STREAM_READ);
+      active.bytes = new Uint8Array(size);
+    },
+    readPixels(x, y, w, h, format, type, offset) {
+      const scale = width / 1280;
+      assert.deepEqual([x, y, w, h, format, type], [0, canvas.height - 1 - 146 * scale, width, 1, 3, 4]);
+      for (const [left, number] of [[20, picture], [748, picture + 1]]) {
+        for (let bit = 0; bit < 16; bit++) {
+          const start = offset + 4 * (left + 32 * bit + 16) * scale;
+          active.bytes[start] = number & (1 << (15 - bit)) ? 255 : 0;
+          active.bytes[start + 3] = 255;
+        }
+      }
+    },
+    getBufferSubData(target, offset, data) {
+      transfers++;
+      data.set(active.bytes.subarray(offset, offset + data.length));
+    },
+    isContextLost: () => false,
+    getError: () => 0,
+    deleteBuffer(buffer) { assert.ok(buffers.delete(buffer)); },
+  };
+  return { video, canvas, gl, buffers, reader: window.counterReader(video, canvas),
+    set: number => { picture = number; }, active: () => active, transfers: () => transfers };
+}
+
+for (const width of [1280, 1920]) {
+  test('preserves every counter row across buffer boundaries at width ' + width, () => {
+    const page = counterPage(width);
+    const paints = Array.from({ length: 270 }, () => ({}));
+    for (const [i, paint] of paints.entries()) {
+      page.set(i + 100);
+      page.reader.capture(paint);
+      assert.equal(page.active(), null);
+    }
+    assert.equal(page.transfers(), 0);
+    assert.equal(page.buffers.size, 3);
+    assert.equal(page.reader.finish().mode, 'pixel-pack');
+    assert.equal(page.transfers(), 3);
+    assert.equal(page.active(), null);
+    page.reader.dispose();
+    assert.equal(page.buffers.size, 0);
+    for (const [i, paint] of paints.entries()) assert.deepEqual(paint, { picture: i + 100, subtitle: i + 101 });
+  });
+}
+
+test('invalidates the reader on a changed surface or media keys', () => {
+  const page = counterPage();
+  page.reader.capture({});
+  page.video.mediaKeys = {};
+  assert.throws(() => page.reader.capture({}), /surface changed/);
+  assert.throws(() => page.reader.finish(), /surface changed/);
+  page.video.mediaKeys = null;
+  page.canvas.isConnected = false;
+  assert.throws(() => page.reader.finish(), /surface changed/);
+  page.reader.dispose();
+  assert.equal(page.buffers.size, 0);
+});
+
+test('rejects a failed GPU transfer and releases the buffer', () => {
+  const page = counterPage();
+  page.reader.capture({});
+  page.gl.getError = () => 1;
+  assert.throws(() => page.reader.finish(), /readback failed/);
+  assert.equal(page.active(), null);
+  page.reader.dispose();
+  assert.equal(page.buffers.size, 0);
+});
+
+test('reads the Canvas 2D fallback immediately and rejects ambiguous or transparent bits', () => {
+  const data = new Uint8ClampedArray(1280 * 4).fill(255);
+  const page = counterPage(1280, {
+    getImageData(...rect) {
+      assert.deepEqual(rect, [0, 146, 1280, 1]);
+      return { data };
+    },
+  });
+  const first = {}, invalid = {};
+  page.reader.capture(first);
+  assert.deepEqual(first, { picture: 65535, subtitle: 65535 });
+  data[36 * 4] = 128;
+  data[764 * 4 + 3] = 0;
+  page.reader.capture(invalid);
+  assert.deepEqual(invalid, { picture: -1, subtitle: -1 });
+  assert.equal(page.reader.finish().mode, 'canvas');
+  page.reader.dispose();
+  assert.equal(page.buffers.size, 0);
+});
+
+test('rejects a lost context even when the error flag was already consumed', () => {
+  const page = counterPage();
+  page.reader.capture({});
+  page.gl.isContextLost = () => true;
+  assert.throws(() => page.reader.finish(), /readback failed/);
+  page.reader.dispose();
+  assert.equal(page.buffers.size, 0);
 });

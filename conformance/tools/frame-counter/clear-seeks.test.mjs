@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkSeekDuration, summarizeSeeks } from './clear-seeks.mjs';
+import { checkSeekDuration, summarizeDelivery, summarizeSeeks } from './clear-seeks.mjs';
 
 test('rejects targets the browser would clamp to the end of the fixture', () => {
   const targets = [20, 8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
@@ -126,4 +126,40 @@ test('checks movie PTS against the source edit and packet without shifting the R
   assert.deepEqual(summarizeSeeks(trial, trial.targets, true, 0).failedPaints, [1, 2]);
   trial.events[1].timestamp += 41708;
   assert.deepEqual(summarizeSeeks(trial, trial.targets, true, 83).failedPaints, [1]);
+});
+
+test('checks gaps after a paused seek without counting its intentional hold', () => {
+  const paints = [
+    { request: 0, at: 0, picture: 480 },
+    { request: 0, at: 350, picture: 481 },
+    { request: 0, at: 410, picture: 482 },
+    { request: 1, at: 510, picture: 197 },
+    { request: 1, at: 560, picture: 197 },
+    { request: 1, at: 570, picture: 198 },
+  ];
+  const check = () => summarizeDelivery({ paints, resumedAt: 300, drops: 0 });
+  assert.equal(check().intervals, 3);
+  assert.equal(summarizeDelivery({ paints, drops: 0, resumedAt: 289 }).passed, false);
+  assert.equal(summarizeDelivery({ paints, drops: 0 }).passed, false);
+  assert.equal(check().passed, true);
+  assert.equal(summarizeDelivery({ paints, resumedAt: 300, drops: 1 }).passed, false);
+  assert.equal(summarizeDelivery({ paints, resumedAt: 300 }).passed, false);
+  paints[5].at++;
+  assert.equal(check().passed, false);
+  assert.deepEqual(check().late, [{ request: 1, index: 5, from: 197, to: 198, gapMs: 61 }]);
+  paints[5].at--;
+  paints[5].picture++;
+  assert.equal(check().skipped.length, 1);
+  assert.equal(check().passed, false);
+  paints[5].picture = 196;
+  assert.equal(check().reversed.length, 1);
+  assert.equal(check().passed, false);
+  paints[5].picture = 198;
+  paints[5].at = NaN;
+  assert.equal(check().passed, false);
+});
+
+test('refuses to infer continuous delivery from isolated matching seek previews', () => {
+  const paints = [0, 1, 2].map(request => ({ request, at: request * 350, picture: 120 }));
+  assert.equal(summarizeDelivery({ paints, resumedAt: 300, drops: 0 }).passed, false);
 });

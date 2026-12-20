@@ -94,12 +94,67 @@ export function installCounterReader() {
       }
       return code;
     }
-    return () => {
+    // A synchronous readPixels can stall the player for more than a
+    // picture after a seek. Copy each bar row at commit time, before the
+    // next clear, but transfer the bytes to the CPU only after playback.
+    const pageRows = 128;
+    const pages = [];
+    const valid = () => {
       if (video.mediaKeys || video.currentSrc !== source || !canvas.isConnected ||
           canvas.width !== width || canvas.height !== height) throw Error('Counter surface changed');
-      if (gl) gl.readPixels(0, height - 1 - y, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
-      else row.set(ctx.getImageData(0, y, width, 1).data);
-      return { picture: decode(20), subtitle: decode(748) };
+    };
+    const decodeRow = paint => {
+      paint.picture = decode(20);
+      paint.subtitle = decode(748);
+    };
+    return {
+      capture(paint) {
+        valid();
+        if (!gl) {
+          row.set(ctx.getImageData(0, y, width, 1).data);
+          decodeRow(paint);
+          return;
+        }
+        let page = pages.at(-1);
+        const allocate = !page || page.paints.length === pageRows;
+        if (allocate) {
+          const buffer = gl.createBuffer();
+          if (!buffer) throw Error('Cannot allocate counter buffer');
+          page = { buffer, paints: [] };
+          pages.push(page);
+        }
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, page.buffer);
+        try {
+          if (allocate) gl.bufferData(gl.PIXEL_PACK_BUFFER, row.length * pageRows, gl.STREAM_READ);
+          gl.readPixels(0, height - 1 - y, width, 1, gl.RGBA, gl.UNSIGNED_BYTE, page.paints.length * row.length);
+          page.paints.push(paint);
+        } finally {
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        }
+      },
+      finish() {
+        valid();
+        const started = performance.now();
+        for (const { buffer, paints } of pages) {
+          const bytes = new Uint8Array(row.length * paints.length);
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+          try {
+            gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, bytes);
+          } finally {
+            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+          }
+          if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error('Counter readback failed');
+          for (const [i, paint] of paints.entries()) {
+            row.set(bytes.subarray(i * row.length, (i + 1) * row.length));
+            decodeRow(paint);
+          }
+        }
+        return { mode: gl ? 'pixel-pack' : 'canvas', drainMs: performance.now() - started };
+      },
+      dispose() {
+        for (const page of pages) gl.deleteBuffer(page.buffer);
+        pages.length = 0;
+      },
     };
   };
 }
@@ -152,8 +207,10 @@ export async function playResume({ start, width, height }) {
       paints.push({ beforeCommit, committed, elapsed: performance.now() - begin, mediaTimeMs, picture: -1, subtitle: -1 });
       return;
     }
-    const pair = readPair();
-    paints.push({ beforeCommit, committed, elapsed: performance.now() - begin, mediaTimeMs, ...pair });
+    const paint = { beforeCommit, committed, mediaTimeMs, picture: -1, subtitle: -1 };
+    paints.push(paint);
+    readPair.capture(paint);
+    paint.elapsed = performance.now() - begin;
   };
   try {
     await video.play();
@@ -165,10 +222,11 @@ export async function playResume({ start, width, height }) {
       await new Promise(resolve => setTimeout(resolve, 5));
     return { start, end: video.currentTime, wallMs: performance.now() - begin, requests, paints, drops: quality() - dropped,
       delivered: window.resumeCounts.delivered - before.delivered,
-      suppressed: window.resumeCounts.suppressed - before.suppressed };
+      suppressed: window.resumeCounts.suppressed - before.suppressed, readback: readPair.finish() };
   } finally {
     presenter.present = present;
     presenter.commit = original;
+    readPair.dispose();
     video.pause();
   }
 }

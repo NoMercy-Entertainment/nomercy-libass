@@ -74,12 +74,20 @@ The request log records when the player asked for each render, the
 reported submission and display deadlines when available, and the count
 used for recovery. Times are in milliseconds from play, except for media
 timestamps. Each paint records `beforeCommit`, `committed` and `elapsed`
-after reading the row. Each entry in `lateTransitions` names both picture
+after submitting the row copy. Each entry in `lateTransitions` names both picture
 codes and the zero-based paint index where the transition ended.
 `lateCommits` uses the return time of the drawing call before readback.
 Both intervals must meet the 60 ms limit. `longestReadbackMs` measures
-the slowest individual read. Missing or decreasing times invalidate a
-run, including on redraws.
+the slowest individual row submission. Missing or decreasing times
+invalidate a run, including on redraws.
+
+For both resume and clipped seeks the WebGL reader copies the bar row
+from the current framebuffer into its own slot before the next draw.
+The CPU retrieves and decodes all slots at the end. `readback.mode`
+identifies this path as `pixel-pack` and `readback.drainMs` measures the
+final transfer and decoding time separately. Canvas 2D still reads
+synchronously. Invalid rows, changed surfaces and failed transfers cannot
+pass. These reads apply only to the generated clear counter.
 
 Results measure the canvas under readback load. They cannot establish
 physical display timing. Keep the existing screenshot and device tests.
@@ -210,8 +218,17 @@ before and after capture. The raw `timestamp` is the VideoFrame value and
 can lack subsecond precision. Compare the decoded picture and subtitle
 with `mediaTimeMs`. Timestamped packets include the initial MP4 edit measured
 as `movieStartMs`. The untimed Firefox RGB counter starts at zero.
-The draw and readback times use the page performance
-clock. They do not measure physical display latency.
+The draw time `at` and row submission time `sampledAt` use the page
+performance clock. They do not measure physical display latency.
+
+The clipped run also requires zero browser drops and continuous picture
+delivery. `delivery` reports skipped picture numbers, reversals and intervals
+over 60 ms between distinct pictures within each request. Repainting an
+unchanged picture does not restart this interval. The first request starts
+paused. Its first interval starts at the play request (`resumedAt`) if the
+preview was already visible. The reader checks the preview and its successor. `confirmed` tracks
+the seek and pair checks separately. Use the top-level `passed` for the
+complete result.
 
 ### Live seeks in the player with Clear Key
 

@@ -54,21 +54,25 @@ export async function playSeeks({ targets, interval, clipped }) {
     const result = commit.call(this, frame, mediaTimeMs, packet);
     if (requests.length && readPair) {
       const info = sample();
-      const pair = packet ? readPair() : { picture: -1, subtitle: -1 };
-      paints.push({ ...info, mediaTimeMs, seeking: video.seeking, captureIndex: packets.get(packet),
-        ...pair, readAt: performance.now() });
+      const paint = { ...info, mediaTimeMs, seeking: video.seeking, captureIndex: packets.get(packet),
+        picture: -1, subtitle: -1 };
+      paints.push(paint);
+      if (packet) readPair.capture(paint);
+      paint.sampledAt = performance.now();
     } else if (requests.length && packet) paints.push({ ...stamp(), mediaTimeMs, seeking: video.seeking });
     return result;
   };
   video.addEventListener('seeking', seeking);
   video.addEventListener('seeked', seeked);
   try {
+    const initialDrops = clipped ? video.getVideoPlaybackQuality().droppedVideoFrames : undefined;
     await video.play();
     await wait(1200);
     video.pause();
     await wait(350);
     seek(20);
     await wait(350);
+    const resumedAt = performance.now();
     await video.play();
     await wait(600);
     for (const target of targets) {
@@ -78,16 +82,52 @@ export async function playSeeks({ targets, interval, clipped }) {
     await wait(800);
     video.pause();
     await wait(300);
-    return { requests, starts, seeks, paints, finalTime: video.currentTime, ...(clipped && { events }) };
+    return { requests, starts, seeks, paints, finalTime: video.currentTime, ...(clipped && {
+      events, resumedAt, drops: video.getVideoPlaybackQuality().droppedVideoFrames - initialDrops, readback: readPair.finish(),
+    }) };
   } finally {
     presenter.commit = commit;
     if (clipped) {
       presenter.present = present;
       presenter.capture = capture;
+      readPair.dispose();
     }
     video.removeEventListener('seeking', seeking);
     video.removeEventListener('seeked', seeked);
   }
+}
+
+// Alignment can be perfect even when the canvas skips a picture. Restrict
+// cadence checks to continuous playback within each request. Start the
+// clock for the initial paused preview when the player requests play.
+export function summarizeDelivery({ paints, drops, resumedAt }) {
+  const skipped = [], reversed = [], late = [];
+  let previous, lastAt = 0, intervals = 0, longestMs = 0;
+  let valid = Number.isFinite(resumedAt) && resumedAt >= 0;
+  for (const [index, paint] of paints.entries()) {
+    if (!Number.isSafeInteger(paint.request) || paint.request < 0 ||
+        !Number.isSafeInteger(paint.picture) || paint.picture <= 0 ||
+        !Number.isFinite(paint.at) || paint.at < lastAt) valid = false;
+    lastAt = paint.at;
+    if (paint.seeking || previous?.request !== paint.request) {
+      previous = paint.seeking ? undefined : paint;
+      continue;
+    }
+    if (paint.picture === previous.picture) continue;
+    const step = paint.picture - previous.picture;
+    const begin = paint.request === 0 ? Math.max(previous.at, resumedAt) : previous.at;
+    const gapMs = paint.at - begin;
+    if (gapMs < 0) valid = false;
+    const transition = { request: paint.request, index, from: previous.picture, to: paint.picture, gapMs };
+    if (step > 1) skipped.push(transition);
+    if (step < 0) reversed.push(transition);
+    intervals++;
+    longestMs = Math.max(longestMs, gapMs);
+    if (gapMs > 60) late.push(transition);
+    previous = paint;
+  }
+  return { intervals, longestMs, skipped, reversed, late, valid,
+    passed: valid && intervals > 0 && drops === 0 && !skipped.length && !reversed.length && !late.length };
 }
 
 // A native seek completion and a submitted picture are separate evidence.
