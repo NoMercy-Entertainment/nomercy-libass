@@ -758,6 +758,12 @@ export class FramePresenter {
       // Firefox may count the new picture a few milliseconds before it
       // becomes readable. Never pin those old pixels for a future sample.
       const clock = video.currentTime * 1000;
+      const delay = ((at ?? time.mediaTimeMs) - clock) / time.rate;
+      // A scheduled callback can already expose the indexed picture.
+      // If the decoder and callback agree, another timer may skip it.
+      const counted = display && delay > 0 && delay <= shortTailMs && time.rate === 1 &&
+        last?.source === video && !last.seeking && last.count !== undefined && count === last.count + 1 &&
+        at !== undefined && nextVideoSample(video, clock) === at;
       const buffered = !video.mediaKeys && at === undefined && display && last?.source === video &&
         last.time.discontinuity === time.discontinuity &&
         time.mediaTimeMs - clock > 125 + Math.max(0, display.expectedDisplayTime - display.presentationTime)
@@ -771,10 +777,17 @@ export class FramePresenter {
         // An MSE URL has no file index. After the clipped seek sample,
         // verify the next PTS in the buffered fragment before skipping.
         const next = batch ? mediaSourceSample(video, buffered, true) : nextVideoSample(video, clock);
-        if (next !== undefined && time.mediaTimeMs > next + 0.001)
-          return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+        if (next !== undefined && time.mediaTimeMs > next + 0.001) {
+          // A far-future Firefox callback can consume the only notification
+          // for a valid decoder tick. Keep the indexed successor only when
+          // the same source advanced exactly once. The normal clock wait
+          // and counter recheck below still apply to this early picture.
+          const adjacent = counted && at === next && time.mediaTimeMs - clock >= 250 &&
+            video.playbackRate === 1 && !video.paused && last.url === video.currentSrc &&
+            last.time.rate === 1 && advanceVideoTime(video, last.time.mediaTimeMs, 1) === at;
+          if (!adjacent) return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+        }
       }
-      const delay = ((at ?? time.mediaTimeMs) - clock) / time.rate;
       // A confirmed RGB tick can be readable while the media clock still
       // reports the preceding picture, including the paused sample on
       // resume. Only skip the wait for the next indexed picture.
@@ -791,11 +804,6 @@ export class FramePresenter {
         at === undefined && last?.seeking && last.source === video &&
         last.url === video.currentSrc && time.rate === 1 && video.playbackRate === 1 &&
         delay > 0 && delay <= shortTailMs && Math.abs((nextVideoSample(video, clock) ?? NaN) - time.mediaTimeMs) <= 0.001;
-      // A scheduled callback can already expose the indexed picture.
-      // If the decoder and callback agree, another timer may skip it.
-      const counted = display && delay > 0 && delay <= shortTailMs && time.rate === 1 &&
-        last?.source === video && !last.seeking && last.count !== undefined && count === last.count + 1 &&
-        at !== undefined && nextVideoSample(video, clock) === at;
       const due = firstDue || sampled ||
         ((displayDue || counted) && at !== undefined && Math.abs(at - time.mediaTimeMs) <= 0.001);
       if (!due && delay > 0 && delay < 250) {

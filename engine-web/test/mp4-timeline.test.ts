@@ -1094,6 +1094,49 @@ it('lets the next sample through when a seek callback skips ahead of the decoder
 	presenter.reset();
 });
 
+it.each([
+  { ticks: 1, clock: 0.075, expected: [40, 80] },
+  { ticks: 0, clock: 0.075, expected: [40] },
+  { ticks: 2, clock: 0.075, expected: [40] },
+  { ticks: 1, clock: 0.045, expected: [40] },
+])('checks an outlying RGB callback against the adjacent decoder tick ($ticks at $clock)',
+  async ({ ticks, clock, expected }) => {
+    const { presenter, renderer, video } = countedVideo(0.04);
+    video.playbackRate = 1;
+    const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+    await presenter.present(time, video);
+    video.frames += ticks;
+    video.currentTime = clock;
+    // The reported PTS was 380 ms ahead. The indexed successor was
+    // five milliseconds away, then the next callback named a later frame.
+    await presenter.present({ ...time, mediaTimeMs: 455, display: submission(true) }, video);
+    expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual(expected);
+    if (expected.length === 2) {
+      video.frames++;
+      video.currentTime = 0.14;
+      await presenter.present({ ...time, mediaTimeMs: 140, display: submission(true, 2) }, video);
+      expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80, 140]);
+    }
+    presenter.reset();
+  });
+
+it('cancels the indexed recovery if a new seek arrives before the picture is due', async () => {
+  const { presenter, renderer, video } = countedVideo(0.04);
+  video.playbackRate = 1;
+  const time = { mediaTimeMs: 40, rate: 1, discontinuity: 0 };
+  await presenter.present(time, video);
+  vi.useFakeTimers();
+  video.frames++;
+  video.currentTime = 0.075;
+  const pending = presenter.present({ ...time, mediaTimeMs: 455, display: submission(true) }, video);
+  await vi.advanceTimersByTimeAsync(2);
+  presenter.seek();
+  await vi.advanceTimersByTimeAsync(20);
+  expect((await pending).kind).toBe('unchanged');
+  expect(renderer.render).toHaveBeenCalledTimes(1);
+  presenter.reset();
+});
+
 it('bounds a decoder count that runs ahead during a delayed RGB capture', async () => {
 	const { presenter, renderer, video } = countedVideo(0);
 	const start = { mediaTimeMs: 0, rate: 1, discontinuity: 0 };
