@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkSeekDuration, summarizeDelivery, summarizeSeeks } from './clear-seeks.mjs';
+import { checkSeekDuration, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
 
 test('rejects targets the browser would clamp to the end of the fixture', () => {
   const targets = [20, 8, 25, 11, 45, 19, 7, 30, 20, 45, 12];
@@ -162,4 +162,46 @@ test('checks gaps after a paused seek without counting its intentional hold', ()
 test('refuses to infer continuous delivery from isolated matching seek previews', () => {
   const paints = [0, 1, 2].map(request => ({ request, at: request * 350, picture: 120 }));
   assert.equal(summarizeDelivery({ paints, resumedAt: 300, drops: 0 }).passed, false);
+});
+
+function previews(picture, seconds, format = 'NV12', target = 8) {
+  const requests = [{ target }];
+  const events = [{ type: 'capture', format, seconds }];
+  const first = { picture, request: 0, captureIndex: 0 };
+  return summarizePreviews({ requests, events, paints: [first, { ...first, picture: 189 }] }, 83);
+}
+
+test('flags early first pictures even when the subsequent delivery is continuous', () => {
+  const early = previews(190, 8.0003);
+  assert.equal(early.passed, false);
+  assert.equal(early.exact, 0);
+  assert.equal(early.changes[0].expected, 189);
+  assert.equal(early.changes[0].observed, 190);
+  assert.equal(previews(189, 8.0003).passed, true);
+  assert.equal(previews(188, 8.0003).passed, false);
+  assert.equal(previews(191, 8.0003).passed, false);
+  assert.equal(previews(190, undefined).passed, false);
+});
+
+test('reports every clipped tail, including an immediate successor inside the upload margin', () => {
+  const short = previews(1077, 45.0002, 'I420', 45);
+  assert.equal(short.passed, true);
+  assert.equal(short.exact, 0);
+  assert.equal(short.changes.length, 1);
+  assert.equal(short.changes[0].expected, 1076);
+  assert.equal(previews(190, 8.004).passed, true);
+  assert.equal(previews(190, 8.003).passed, false);
+  assert.equal(previews(191, 8.0003, 'BGRA').exact, 1);
+  assert.equal(previews(192, 8.0003, 'BGRA').passed, false);
+});
+
+test('requires a first paint on each repeated visit to the same target', () => {
+  const result = summarizePreviews({
+    requests: [{ target: 8 }, { target: 8 }],
+    paints: [{ request: 0, picture: 189, captureIndex: 0 }],
+    events: [{ type: 'capture', format: 'NV12', seconds: 8 }],
+  }, 83);
+  assert.equal(result.exact, 1);
+  assert.equal(result.passed, false);
+  assert.equal(result.changes[0].request, 1);
 });

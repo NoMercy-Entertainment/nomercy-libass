@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectCounter, setupProtectedCounter, summarizeProtected } from './protected-seeks.mjs';
-import { checkSeekDuration, playSeeks, summarizeDelivery, summarizeSeeks } from './clear-seeks.mjs';
+import { checkSeekDuration, playSeeks, summarizeDelivery, summarizeSeeks, summarizePreviews } from './clear-seeks.mjs';
 import { installCounterReader, monitorCallbacks, playResume, summarizeResume } from './resume-counter.mjs';
 import { screenCoverage } from './screen-coverage.mjs';
 import { captureWindow } from './window-capture.mjs';
@@ -184,13 +184,15 @@ function verifyClear(browser, errors, requested, duration, canvas, { measurement
   const distinct = new Set(rows.map(row => row[2])).size;
   const assessment = summarizeSeeks(measurement, requested, clipped, movieStartMs);
   const aligned = rows.length === captured && matching === captured;
+  const previews = clipped ? summarizePreviews(measurement, movieStartMs) : undefined;
   const delivery = clipped ? summarizeDelivery(measurement) : undefined;
-  const passed = !errors.length && assessment.confirmed && (!clipped || (delivery.passed && screen.passed)) &&
+  const passed = !errors.length && assessment.confirmed && (!clipped || (previews.passed && delivery.passed && screen.passed)) &&
     measurement.finalTime > jumps.at(-1) + 0.5 && captured > 100 && distinct > 50 && aligned;
   const report = { browser, firefoxUserPrefs, duration, jumps: requested, intervalMs,
-    viewport, canvas, ...measurement, ...assessment, delivery, screen,
+    viewport, canvas, ...measurement, ...assessment, previews, delivery, screen,
     captured, distinct, matching, aligned, errors, passed };
   fs.writeFileSync(path.join(output, 'timing.json'), JSON.stringify(report, null, 2) + '\n');
+  if (cast) fs.unlinkSync(path.join(output, 'pending.json'));
   if (!passed) throw Error('Player seek timing failed. See ' + output);
 }
 
@@ -198,6 +200,12 @@ async function captureCompositor(page, options, errors) {
   const recorder = await createCapture(page, path.join(output, 'shots'), errors, false, true);
   const { measurement, capture, changes } = await recordPlayback(page, recorder,
     () => page.evaluateHandle(playSeeks, options));
+  // Windows can block profile cleanup after Chrome has exited. Preserve
+  // the raw counters and capture clock until the full verdict is on disk.
+  fs.writeFileSync(path.join(output, 'pending.json'), JSON.stringify({
+    passed: false, verified: false, browser: page.context().browser().version(),
+    movieStartMs, changes, measurement, capture, errors,
+  }), { flag: 'wx' });
   return () => decodeCompositor(measurement, capture, changes);
 }
 

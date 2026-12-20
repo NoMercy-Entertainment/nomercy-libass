@@ -231,7 +231,11 @@ export class FramePresenter {
     const show = () => {
       this.cancelPreview = undefined;
       const clock = video.currentTime * 1000;
-      if (!valid() || Math.abs(clock - position) > 1 ||
+      // A busy browser can dispatch seeked after the clock has moved.
+      // Only extend the preview if the same indexed sample is still due.
+      const delayed = Math.abs(clock - position) > 1;
+      const boundary = delayed && !this.callbackClock ? nextVideoSample(video, position) : undefined;
+      if (!valid() || (delayed && (boundary === undefined || clock < position || clock >= boundary)) ||
           (this.callbackClock && nextVideoSample(video, clock) !== next)) return;
       if (this.callbackClock) {
         if (next === undefined || clock < position || !before ||
@@ -255,6 +259,10 @@ export class FramePresenter {
       if (!packet) return;
       if (this.callbackClock || trackRgb(packet) || untimedNv12(packet) ||
           Math.abs(packet.timestamp / 1000 - video.currentTime * 1000) > 250) {
+        packet.close();
+        return;
+      }
+      if (delayed && advanceVideoTime(video, packet.timestamp / 1000, 1) !== boundary) {
         packet.close();
         return;
       }
@@ -396,7 +404,10 @@ export class FramePresenter {
     }
   }
 
-  private capture(video: HTMLVideoElement, at: number): VideoFrame | undefined {
+  private capture(video: HTMLVideoElement, at: number, pinned?: VideoFrame): VideoFrame | undefined {
+    // A retry must reuse the originally validated native successor.
+    // The browser may already expose a different picture.
+    if (pinned) return this.recovery?.select(pinned, undefined) ?? pinned;
     if (this.overlayOnly || typeof VideoFrame === 'undefined' || video.mediaKeys ||
         video.seeking || video.readyState < 2) return;
     let frame: VideoFrame;
@@ -412,9 +423,12 @@ export class FramePresenter {
     // Use the callback and, after seeks, the source sample table.
     this.callbackClock = !transfer && ['BGRA', 'BGRX', 'RGBA', 'RGBX'].includes(frame.format ?? '');
     const sdr = transfer && ['bt709', 'iec61966-2-1', 'smpte170m'].includes(transfer);
-    if (this.recovery && this.paired?.timestamped && !this.paired.seeking && this.paired.source === video &&
-        sdr && !untimedNv12(frame) && Math.abs(frame.timestamp / 1000 - at) <= 250)
-      return this.recovery.select(frame, this.paired.time.mediaTimeMs);
+    if (this.recovery && this.paired?.timestamped && this.paired.source === video &&
+        sdr && !untimedNv12(frame) && Math.abs(frame.timestamp / 1000 - at) <= 250) {
+      // A queued callback must not consume the pending preview.
+      if (this.paired.seeking && this.running) return frame;
+      return this.recovery.select(frame, this.paired.seeking ? undefined : this.paired.time.mediaTimeMs);
+    }
     if (this.callbackClock || (sdr && (untimedNv12(frame) || Math.abs(frame.timestamp / 1000 - at) <= 250)) ||
         (trackRgb(frame) && Number.isFinite(frame.timestamp))) return frame;
     frame.close();
@@ -470,6 +484,20 @@ export class FramePresenter {
     else this.watchPlayback(250, undefined, source);
     try {
       const url = source.currentSrc;
+      // Keep later callbacks in the normal presentation queue while the
+      // decoder finishes the first pair. Never postpone a due successor.
+      const retry = this.paired?.seeking && this.paired.timestamped && !this.callbackClock &&
+        time.rate === 1 && !untimedNv12(video) && this.recovery?.waitForPreview(video.timestamp);
+      if (retry) {
+        const ready = await retry;
+        if (serial !== this.serial || this.pending !== video || source.seeking || source.currentSrc !== url ||
+            source.paused || source.error || source.mediaKeys || source.playbackRate !== 1 || source.readyState < 2)
+          return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
+        if (ready) {
+          video = this.capture(source, time.mediaTimeMs, video) ?? video;
+          this.pending = video;
+        }
+      }
       const untimed = untimedNv12(video);
       let at = untimed ? time.mediaTimeMs : this.callbackClock ? indexedTime ?? time.mediaTimeMs : video.timestamp / 1000;
       const last = this.paired;

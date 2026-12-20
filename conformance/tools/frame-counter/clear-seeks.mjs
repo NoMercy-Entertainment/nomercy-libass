@@ -40,9 +40,9 @@ export async function playSeeks({ targets, interval, clipped }) {
         display: time.display, recoveredCount: time.recoveredCount });
       return present.call(this, time, source);
     };
-    presenter.capture = function (source, mediaTimeMs) {
+    presenter.capture = function (source, mediaTimeMs, ...args) {
       const before = sample();
-      const packet = capture.call(this, source, mediaTimeMs);
+      const packet = capture.call(this, source, mediaTimeMs, ...args);
       if (packet) {
         packets.set(packet, events.length);
         events.push({ ...sample(), type: 'capture', before, mediaTimeMs, timestamp: packet.timestamp, format: packet.format });
@@ -174,4 +174,33 @@ export function summarizeSeeks({ requests, starts, seeks, paints, events }, targ
   }
   return { ...summary, movieStartMs, checkedPaints: paints.length, failedPaints,
     confirmed: confirmed && paints.length > 0 && !failedPaints.length };
+}
+
+// Continuous delivery after a seek says nothing about the first picture.
+// Compare every visit with the actual 24000/1001 counter at the target.
+// Keep even sub-refresh differences visible in the report. The immediate
+// successor is due for upload 4 ms before its PTS (see SeekRecovery).
+export function summarizePreviews({ requests, events, paints }, movieStartMs) {
+  const changes = [];
+  let exact = 0;
+  for (const [request, { target }] of requests.entries()) {
+    const first = paints.find(paint => paint.request === request);
+    const capture = events?.[first?.captureIndex];
+    const rgb = ['BGRA', 'BGRX', 'RGBA', 'RGBX'].includes(capture?.format);
+    const start = rgb ? 0 : movieStartMs;
+    const expected = Math.floor((target * 1000 - start) * 24 / 1001);
+    const observed = first?.picture;
+    const capturedMs = capture?.seconds * 1000;
+    const valid = capture?.type === 'capture' && Number.isFinite(capturedMs) &&
+      Number.isSafeInteger(observed) && observed > 0;
+    if (valid && observed === expected) {
+      exact++;
+      continue;
+    }
+    const nextMs = start + (expected + 1) * 1001 / 24;
+    const remainingMs = nextMs - capturedMs;
+    const due = valid && observed === expected + 1 && remainingMs <= 4 && remainingMs > -1001 / 24;
+    changes.push({ request, target, expected, observed, capturedMs, remainingMs, due });
+  }
+  return { exact, total: requests.length, changes, passed: requests.length > 0 && changes.every(c => c.due) };
 }

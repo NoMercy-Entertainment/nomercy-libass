@@ -108,9 +108,12 @@ function setup(mode = '') {
     decode(chunk: EncodedVideoChunk) {
       const frame = packet(chunk.timestamp, mode === 'hdr' ? 'pq' : 'bt709');
       frames.set(chunk.timestamp, frame);
-      this.init.output(frame);
+      if (mode === 'late') setTimeout(() => this.init.output(frame), 4);
+      else this.init.output(frame);
     }
-    async flush() {}
+    async flush() {
+      if (mode === 'late') await new Promise(resolve => setTimeout(resolve, 5));
+    }
     close = closed;
   });
   const video = Object.assign(new EventTarget(), {
@@ -234,8 +237,8 @@ it('avoids reading protected, foreign, paused, mobile and low-resource video', (
   expect(request).not.toHaveBeenCalled();
 });
 
-async function preview() {
-  const { video, frames } = setup();
+async function preview(first = 80000, clock = 0.09, waitForIndex = false, mode = '') {
+  const { video, frames } = setup(mode);
   let stamp = 200000;
   vi.stubGlobal('VideoFrame', class {
     constructor() { return packet(stamp); }
@@ -249,12 +252,94 @@ async function preview() {
   await presenter.present({ mediaTimeMs: 200, discontinuity: 0, rate: 1 }, video);
   Object.assign(video, { seeking: true, currentTime: 0.09 });
   expect(presenter.seek({ video, discontinuity: 1 })).toBe(true);
-  stamp = 80000;
-  Object.assign(video, { seeking: false });
+  stamp = first;
+  if (waitForIndex) await vi.advanceTimersByTimeAsync(1);
+  Object.assign(video, { seeking: false, currentTime: clock });
   video.dispatchEvent(new Event('seeked'));
   await vi.advanceTimersByTimeAsync(1);
   return { video, frames, shown, presenter, render, timestamp: (us: number) => { stamp = us; } };
 }
+
+it.each([
+  { first: 120000, clock: 0.0902, expected: 80000 },
+  { first: 119999, clock: 0.0902, expected: 80000 },
+  { first: 120000, clock: 0.092, expected: 80000 },
+  { first: 80000, clock: 0.092, expected: 80000 },
+  { first: 160000, clock: 0.0902, expected: 160000 },
+  { first: 120000, clock: 0.089, expected: 120000 },
+])('checks the exact decoded seek picture before the first timestamped upload ($first at $clock)',
+  async ({ first, clock, expected }) => {
+    const { presenter, shown, render, frames } = await preview(first, clock, true);
+    expect(shown).toEqual([200000, expected]);
+    expect(render.mock.calls.at(-1)?.[0].mediaTimeMs).toBe(expected / 1000);
+    presenter.reset();
+    expectReleased(frames);
+  });
+
+it.each(['play', 'pause', 'seek', 'reset', 'expired', 'changed'])(
+  'rechecks a delayed first pair without reviving an obsolete seek (%s)', async action => {
+    const { presenter, shown, video, frames } = await preview(120000, 0.0902, true, 'late');
+    expect(shown).toEqual([200000]);
+    if (action === 'pause') {
+      Object.assign(video, { paused: true });
+      video.dispatchEvent(new Event('pause'));
+    }
+    if (action === 'seek') presenter.seek();
+    if (action === 'reset') presenter.reset();
+    if (action === 'expired') video.currentTime = 0.121;
+    if (action === 'changed') Object.assign(video, { currentSrc: 'https://media.test/other.mp4' });
+    await vi.advanceTimersByTimeAsync(8);
+    const first = action === 'play' ? 80000 : action === 'expired' ? 120000 : undefined;
+    expect(shown).toEqual(first ? [200000, first] : [200000]);
+    presenter.reset();
+    expectReleased(frames);
+  });
+
+it('preserves the first packet while an early browser callback queues its successor', async () => {
+  const { presenter, video, shown, timestamp, frames } = await preview(120000, 0.0902, true, 'late');
+  const queued = presenter.present({ mediaTimeMs: 120, discontinuity: 1, rate: 1, recoveredCount: 6 }, video);
+  timestamp(160000);
+  await vi.advanceTimersByTimeAsync(4);
+  expect(shown.slice(0, 2)).toEqual([200000, 80000]);
+  await vi.advanceTimersByTimeAsync(20);
+  await queued;
+  expect(shown).toEqual([200000, 80000, 120000]);
+  presenter.reset();
+  expectReleased(frames);
+});
+
+it('bounds a retry by the upload margin and does not retry unrelated timestamps', async () => {
+  const { video, frames } = setup('late');
+  const recovery = SeekRecovery.start(video, () => undefined, vi.fn())!;
+  await vi.advanceTimersByTimeAsync(1);
+  video.currentTime = 0.115;
+  expect(recovery.waitForPreview(160000)).toBeUndefined();
+  const retry = recovery.waitForPreview(120000);
+  expect(recovery.waitForPreview(120000)).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(retry).resolves.toBe(false);
+  await vi.advanceTimersByTimeAsync(6);
+  recovery.close();
+  expectReleased(frames);
+});
+
+it('keeps the native preview when the recovery decoder has no picture ready', async () => {
+  const { presenter, shown, frames } = await preview(120000);
+  expect(shown).toEqual([200000, 120000]);
+  presenter.reset();
+  expectReleased(frames);
+});
+
+it.each([0.116, 0.12, 0.121])('never inserts a clipped seek picture at or past the upload deadline (%s)', async clock => {
+  const { video, frames } = setup();
+  const recovery = SeekRecovery.start(video, () => undefined, vi.fn())!;
+  await vi.advanceTimersByTimeAsync(1);
+  const packet = frames.get(120000)!;
+  video.currentTime = clock;
+  expect(recovery.select(packet, undefined)).toBe(packet);
+  recovery.close();
+  expectReleased(frames);
+});
 
 it.each(['play', 'seek', 'pause'])('holds an early timestamped successor for a short preview (%s)', async action => {
   const { video, shown, presenter, timestamp } = await preview();

@@ -39,6 +39,8 @@ export class SeekRecovery {
   private until = 0;
   private recovered: number | undefined;
   private readonly url: string;
+  private readonly position: number;
+  private previewReady: ((ready: boolean) => void) | undefined;
 
   static start(video: HTMLVideoElement, previous: () => number | undefined, poll: () => void) {
     if (typeof VideoDecoder === 'undefined' || typeof EncodedVideoChunk === 'undefined' ||
@@ -63,13 +65,15 @@ export class SeekRecovery {
     this.expiry = setTimeout(this.close, deadline);
     for (const event of ['emptied', 'pause', 'ratechange', 'encrypted', 'error'])
       video.addEventListener(event, this.close, { signal: this.controller.signal });
-    void this.prepare(video.currentTime * 1000).catch(this.close);
+    this.position = video.currentTime * 1000;
+    void this.prepare(this.position).catch(this.close);
   }
 
   close = (): void => {
     this.controller.abort();
     clearTimeout(this.timer);
     clearTimeout(this.expiry);
+    this.previewReady?.(false);
     if (this.decoder && this.decoder.state !== 'closed') this.decoder.close();
     this.decoder = undefined;
     for (const frame of this.frames.values()) frame.close();
@@ -113,7 +117,11 @@ export class SeekRecovery {
     const decoder = this.decoder = new VideoDecoder({
       error: this.close,
       output: frame => {
-        if (!this.valid() || !this.targets.includes(frame.timestamp) || this.frames.has(frame.timestamp) ||
+        // The native surface can already show the successor at seeked.
+        // Count the clipped sample against the same eight-frame limit.
+        const preview = frame.timestamp === this.anchor && this.previewDue();
+        if (!this.valid() || (!preview && !this.targets.includes(frame.timestamp)) ||
+            this.frames.size >= 8 || this.frames.has(frame.timestamp) ||
             frame.displayWidth !== this.video.videoWidth || frame.displayHeight !== this.video.videoHeight ||
             !['bt709', 'iec61966-2-1', 'smpte170m'].includes(frame.colorSpace?.transfer ?? '') ||
             !['I420', 'NV12'].includes(frame.format ?? '')) {
@@ -121,6 +129,8 @@ export class SeekRecovery {
           return;
         }
         this.frames.set(frame.timestamp, frame);
+        if (this.previewReady && this.frames.has(this.anchor) && this.frames.has(this.targets[0]!))
+          this.previewReady(true);
         if (this.timer === undefined) this.timer = setTimeout(this.check, 0);
       },
     });
@@ -133,6 +143,31 @@ export class SeekRecovery {
     await decoder.flush();
     if (decoder.state !== 'closed') decoder.close();
     this.decoder = undefined;
+  }
+
+  // The decoder may be finishing the first pair when the browser
+  // announces the successor. Leave enough time to upload that successor.
+  waitForPreview(timestamp: number): Promise<boolean> | undefined {
+    const next = this.targets[0];
+    if (!this.decoder || this.previewReady || !this.valid() || this.video.seeking ||
+        next === undefined || Math.abs(next - timestamp) > 1 || !this.previewDue() ||
+        (this.frames.has(this.anchor) && this.frames.has(next))) return;
+    const remaining = next / 1000 - this.video.currentTime * 1000 - uploadMs;
+    return new Promise(resolve => {
+      this.previewReady = ready => {
+        clearTimeout(timeout);
+        this.previewReady = undefined;
+        resolve(ready && this.previewDue());
+      };
+      const timeout = setTimeout(this.previewReady, Math.min(6, remaining), false);
+    });
+  }
+
+  private previewDue(): boolean {
+    const next = this.targets[0];
+    const now = this.video.currentTime * 1000;
+    return next !== undefined && now >= this.position && this.position >= this.anchor / 1000 &&
+      now + uploadMs < next / 1000;
   }
 
   // The clipped seek time can differ from the actual native packet.
@@ -168,8 +203,20 @@ export class SeekRecovery {
 
   // Prefer the native picture. Never replace it with an expired sample or
   // a prediction. A returned frame transfers ownership to the presenter.
-  select(packet: VideoFrame, last: number): VideoFrame {
+  select(packet: VideoFrame, last: number | undefined): VideoFrame {
     if (!this.valid() || this.video.seeking) return packet;
+    if (last === undefined) {
+      // Only replace an early, immediate successor if both exact pictures
+      // are decoded. The caller owns the packet until this handoff.
+      const first = this.frames.get(this.anchor);
+      const next = this.targets[0];
+      if (!first || next === undefined || Math.abs(packet.timestamp - next) > 1 ||
+          !this.frames.has(next) || !this.previewDue()) return packet;
+      this.frames.delete(this.anchor);
+      this.recovered = this.anchor / 1000;
+      packet.close();
+      return first;
+    }
     const next = this.next(last);
     if (next === undefined || Math.abs(packet.timestamp - next) <= 1) return packet;
     const frame = this.frames.get(next);

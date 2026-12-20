@@ -207,6 +207,16 @@ picture 1079. The test checks the two bar codes on every canvas update
 after the first request as well as the usual screenshots. Reading the
 canvas adds work. Run the ordinary seek test separately for comparison.
 
+Check `previews` separately from `delivery` and `screen`. The latter two
+start with the first submitted picture, so they cannot detect an early
+advance on that picture. For each seek, `previews.exact` counts an exact
+match to the sample containing the requested position. `previews.changes`
+keeps every difference, with the time remaining at capture. An immediate
+successor can already be due within the 4 ms upload margin, but never
+counts as exact. A missing, old, premature or skipped preview fails the
+run. The timestamped path includes the movie’s initial empty edit. For
+example, with an 83 ms edit, picture 1076 ends at 45,002.875 ms.
+
 When two events share a browser timestamp, the recorded `sequence` proves
 whether a paint happened before the next request. Without that evidence
 a paint at the next request time fails the check.
@@ -249,6 +259,9 @@ numbers when comparing `pairs.txt` to the JPEGs. Compression can finish
 out of order. Two 16-pixel corner markers update about every 20 ms so
 Chrome keeps sending screenshots during pauses. Both are outside the
 counter strips. Recording stops before the event log is copied to Node.
+If Chrome shutdown or JPEG decoding fails, `pending.json` keeps the
+unverified counters, capture metadata and marker count. Such a recording
+cannot pass. The completed `timing.json` replaces this provisional file.
 `timing.json` includes the marker update count (`screencast.markerChanges`),
 the capture times in milliseconds
 (`screencast.frameMs`), arrival times in seconds (`receiptSeconds`) and
