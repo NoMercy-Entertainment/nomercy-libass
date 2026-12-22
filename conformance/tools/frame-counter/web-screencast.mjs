@@ -182,7 +182,7 @@ async function render(now, metadata) {
     : await presenter.present({ ...time, display: metadata }, source);
   if (manual && time.discontinuity === discontinuity) overlay.paint(frame);
   measurements.push({ mediaTimeMs, clockMs, totalFrames, droppedFrames, discontinuity: time.discontinuity, presented: metadata.presentedFrames,
-    presentationTime: metadata.presentationTime, expectedDisplayTime: metadata.expectedDisplayTime,
+    callbackTime: now, presentationTime: metadata.presentationTime, expectedDisplayTime: metadata.expectedDisplayTime,
     renderMs: performance.now() - now, kind: frame.kind });
 }
 window.start = async () => {
@@ -219,8 +219,15 @@ window.start = async () => {
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 };
 let firstQuality;
+const refreshes = [];
+let refresh;
+function observeRefresh(now) {
+  refreshes.push(now);
+  refresh = requestAnimationFrame(observeRefresh);
+}
 window.playClip = async () => {
   firstQuality = video.getVideoPlaybackQuality?.();
+  if (${browserName === 'webkit'}) refresh = requestAnimationFrame(observeRefresh);
   callback = video.requestVideoFrameCallback(draw);
   await video.play();
   playing = true;
@@ -232,6 +239,7 @@ window.playClip = async () => {
 };
 window.stopCapture = async () => {
   video.pause();
+  if (refresh !== undefined) cancelAnimationFrame(refresh);
   video.cancelVideoFrameCallback(callback);
   release?.();
   await Promise.all(rendering);
@@ -245,7 +253,7 @@ window.stopCapture = async () => {
     ? finalQuality.droppedVideoFrames - firstQuality.droppedVideoFrames : null;
   const usable = !key || Array.from(fixture.session.keyStatuses.values()).includes('usable');
   await fixture?.close();
-  return { protected: !!key, reads, usable, measurements, seeks, interrupted, initialPacket, decoder, packetTimes, paintError, received, queued, skipped, paired, canvas, droppedByBrowser };
+  return { protected: !!key, reads, usable, measurements, refreshes, seeks, interrupted, initialPacket, decoder, packetTimes, paintError, received, queued, skipped, paired, canvas, droppedByBrowser };
 };
 window.ready = true;
 </script>`;
@@ -308,9 +316,6 @@ try {
     // play() can resolve before the media clock advances. Retain every
     // screenshot for the full wall interval and cover the media interval too.
     do {
-      // Sample at the page's actual refresh cadence. A host-side timer
-      // can drift into the compositor's video upload on the next refresh.
-      if (sampleClip) await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
       await capture.sample(sampleClip);
       if (Date.now() > until + 5000) throw Error('Playback stalled before end of sample');
     } while (Date.now() < until || !await tab.evaluate(reachedEnd, end));
