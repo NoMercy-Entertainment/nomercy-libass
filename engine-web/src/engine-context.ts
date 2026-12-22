@@ -67,8 +67,9 @@ export class EngineContext {
 		this.limits = { ...ENGINE_DEFAULTS, ...options.governor };
 		this.fps = options.targetFps;
 
-		this.bridge = new Bridge(options.workerUrl ?? new URL('./worker/renderer.js', import.meta.url),
-			this.limits.renderWatchdogMs, crashed, workerFiles(options.workerUrl));
+		const assets = workerFiles(options.workerUrl);
+
+		this.bridge = new Bridge(assets, this.limits.renderWatchdogMs, crashed);
 
 		this.storage = options.storage ?? memoryStorage(this.limits.maxFontBytes);
 		this.assets = new Assets({ ...options, storage: this.storage }, this.report);

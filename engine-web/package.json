@@ -19,7 +19,7 @@
 		"./worker/*": "./dist/worker/*"
 	},
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json && esbuild src/worker/entry.ts --bundle --format=iife --target=chrome92 --outfile=dist/worker/renderer.js",
+		"build": "tsc -p tsconfig.build.json && esbuild src/worker-files.ts --bundle --format=esm --target=chrome92 --outfile=dist/worker-files.js && esbuild src/worker/entry.ts --bundle --format=iife --target=chrome92 --outfile=dist/worker/renderer.js",
 		"postbuild": "node scripts/check-boundary.ts",
 		"test": "vitest run",
 		"test:package": "node test/packed-vite.ts",
@@ -29,6 +29,11 @@
 		"lint:fix": "eslint . --fix",
 		"typecheck": "tsc --noEmit",
 		"check": "strict-typescript check"
+	},
+	"overrides": {
+		"@typescript-eslint/typescript-estree": {
+			"minimatch": "11.0.22"
+		}
 	},
 	"devDependencies": {
 		"@nomercy-entertainment/strict-typescript": "0.2.1",

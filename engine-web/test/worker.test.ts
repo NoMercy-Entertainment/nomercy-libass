@@ -1,9 +1,34 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { maxCanvasBytes, prepareCanvas } from '../src/canvas-painter.js';
 import { Bridge } from '../src/worker/bridge.js';
+import pkg from '../package.json' with { type: 'json' };
+import { workerFiles } from '../src/worker-files.js';
 import { valid } from '../src/worker/protocol.js';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('versions all five self-hosted addresses and preserves the host query', () => {
+	const url = new URL('https://example.test/lib/renderer.js?host=one&v=old&host=two');
+	const { renderer, files } = workerFiles(url);
+
+	expect(url.searchParams.get('v')).toBe('old');
+
+	for (const address of [renderer.href, ...Object.values(files)]) {
+		const target = new URL(address);
+
+		expect(target.searchParams.getAll('host')).toEqual(['one', 'two']);
+		expect(target.searchParams.getAll('v')).toEqual([pkg.version]);
+		expect(target.pathname.startsWith('/lib/')).toBe(true);
+	}
+});
+
+it('leaves bundled asset versions to the bundler', () => {
+	const { renderer, files } = workerFiles();
+
+	for (const address of [renderer.href, ...Object.values(files)]) {
+		expect(new URL(address).searchParams.has('v')).toBe(false);
+	}
+});
 
 it('correlates concurrent requests and rejects outstanding work on teardown', async () => {
 	class WorkerMock {
@@ -19,7 +44,8 @@ it('correlates concurrent requests and rejects outstanding work on teardown', as
 		}
 	});
 
-	const bridge = new Bridge(new URL('https://example.test/worker.js'));
+	const assets = workerFiles(new URL('https://example.test/worker.js'));
+	const bridge = new Bridge(assets);
 	const requests = Array.from({ length: 60 }, () =>
 		bridge.send({ kind: 'clear' }));
 
@@ -29,10 +55,10 @@ it('correlates concurrent requests and rejects outstanding work on teardown', as
 		id: 1,
 		command: { kind: 'clear' },
 		files: {
-			glue: 'https://example.test/nomercy-libass-worker.js',
-			wasm: 'https://example.test/nomercy-libass-worker.wasm',
-			data: 'https://example.test/nomercy-libass-worker.data',
-			font: 'https://example.test/default.ttf',
+			glue: 'https://example.test/nomercy-libass-worker.js?v=' + pkg.version,
+			wasm: 'https://example.test/nomercy-libass-worker.wasm?v=' + pkg.version,
+			data: 'https://example.test/nomercy-libass-worker.data?v=' + pkg.version,
+			font: 'https://example.test/default.ttf?v=' + pkg.version,
 		},
 	}, []);
 

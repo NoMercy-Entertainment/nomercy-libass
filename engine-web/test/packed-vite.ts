@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser } from 'playwright';
@@ -35,12 +35,37 @@ async function install(root: string) {
 	await copyFile('../conformance/cases/fallback-size.ass', join(root, 'public/sample.ass'));
 }
 
-async function check(browser: Browser, url: string) {
+function requested(seen: Set<string>, production: boolean) {
+	const assets = new Map<string, string>();
+
+	for (const path of seen) {
+		const name = production
+			? path.replace(/-[\w-]{8}\.(?=js$|wasm$|data$|ttf$)/u, '.')
+			: path;
+
+		if (production && path === name) continue;
+
+		for (const file of files) {
+			if (name.endsWith('/' + file)) {
+				assets.set(file, path);
+			}
+		}
+	}
+
+	for (const file of files) {
+		if (!assets.has(file))
+			throw Error('Missing ' + file + ' in ' + [...seen].join(', '));
+	}
+
+	return assets;
+}
+
+async function check(browser: Browser, url: string, production: boolean) {
 	const page = await browser.newPage();
 	const seen = new Set<string>();
 
 	page.context().on('response', (response) => {
-		const path = new URL(response.url()).pathname.replace(/-[\w-]{8}\.(?=js$|wasm$|data$|ttf$)/u, '.');
+		const path = new URL(response.url()).pathname;
 
 		if (response.ok()) {
 			seen.add(path);
@@ -70,12 +95,11 @@ async function check(browser: Browser, url: string) {
 		if (!painted)
 			throw Error('Empty subtitle');
 
-		for (const file of files) {
-			if (![...seen].some((path) => path.endsWith('/' + file)))
-				throw Error('Missing ' + file + ' in ' + [...seen].join(', '));
-		}
+		const assets = requested(seen, production);
 
-		console.log(url, 'rendered a subtitle with all five files');
+		console.log(url, 'rendered a subtitle with all five files', Object.fromEntries(assets));
+
+		return assets;
 	} finally {
 		await page.close();
 	}
@@ -95,10 +119,23 @@ async function verify(root: string, browser: Browser) {
 		if (!address)
 			throw Error('Dev server did not start');
 
-		await check(browser, address);
+		await check(browser, address, false);
 	} finally {
 		await dev.close();
 	}
+
+	const before = await checkBuild(root, browser);
+	const worker = join(root, 'node_modules/@nomercy-entertainment/nomercy-libass/dist/worker/renderer.js');
+
+	await appendFile(worker, '\n// cache invalidation probe\n');
+	const after = await checkBuild(root, browser);
+
+	if (before.get('renderer.js') === after.get('renderer.js'))
+		throw Error('Browser reused the previous renderer address after a worker change');
+}
+
+async function checkBuild(root: string, browser: Browser) {
+	const config = { root, configFile: false } as const;
 
 	await build(config);
 	const production = await preview(config);
@@ -109,7 +146,7 @@ async function verify(root: string, browser: Browser) {
 		if (!address)
 			throw Error('Preview did not start');
 
-		await check(browser, address);
+		return await check(browser, address, true);
 	} finally {
 		await production.close();
 	}

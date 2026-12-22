@@ -1,5 +1,5 @@
 import { valid, type Command, type Reply, type WorkerRequest } from './protocol.js';
-import { workerFiles } from '../worker-files.js';
+import type { workerFiles } from '../worker-files.js';
 import { RendererError } from '../options.js';
 
 type Pending = {
@@ -14,10 +14,9 @@ export class Bridge {
 	private serial = 0;
 
 	constructor(
-		private url: URL,
+		private assets: ReturnType<typeof workerFiles>,
 		private timeoutMs = 10000,
 		private onCrash?: () => void,
-		private files = workerFiles(url),
 	) {}
 
 	private crashed(worker: Worker): void {
@@ -31,7 +30,7 @@ export class Bridge {
 		const first = !this.worker;
 
 		if (!this.worker) {
-			const worker = new Worker(this.url);
+			const worker = new Worker(this.assets.renderer);
 
 			worker.onerror = worker.onmessageerror = () => this.crashed(worker);
 
@@ -77,7 +76,7 @@ export class Bridge {
 				const message: WorkerRequest = { id, command };
 
 				if (first) {
-					message.files = this.files;
+					message.files = this.assets.files;
 				}
 
 				worker.postMessage(message, recycle
