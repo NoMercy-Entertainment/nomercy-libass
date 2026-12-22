@@ -1,0 +1,132 @@
+import { execFileSync } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium, type Browser } from 'playwright';
+import { build, createServer, preview } from 'vite';
+
+const files = ['renderer.js', 'nomercy-libass-worker.js', 'nomercy-libass-worker.wasm',
+	'nomercy-libass-worker.data', 'default.ttf'];
+
+async function install(root: string) {
+	const npm = process.env.npm_execpath;
+
+	if (!npm)
+		throw Error('Run with npm run test:package');
+
+	const name = execFileSync(process.execPath, [npm, 'pack', '--silent', '--pack-destination', root],
+		{ encoding: 'utf8' }).trim().split('\n').pop();
+
+	if (!name?.endsWith('.tgz'))
+		throw Error('Missing npm archive');
+
+	await writeFile(join(root, 'package.json'), '{"private":true,"type":"module"}');
+
+	execFileSync(process.execPath, [npm, 'install', '--ignore-scripts', '--no-audit', '--no-fund',
+		join(root, name)], { cwd: root });
+
+	const source = await readFile('test/vite-app.ts', 'utf8');
+
+	await writeFile(join(root, 'main.ts'),
+		source.replace('../src/index.js', '@nomercy-entertainment/nomercy-libass'));
+
+	await writeFile(join(root, 'index.html'), '<!doctype html><body><script type="module" src="./main.ts"></script>');
+	await mkdir(join(root, 'public'));
+	await copyFile('../conformance/cases/fallback-size.ass', join(root, 'public/sample.ass'));
+}
+
+async function check(browser: Browser, url: string) {
+	const page = await browser.newPage();
+	const seen = new Set<string>();
+
+	page.context().on('response', (response) => {
+		const path = new URL(response.url()).pathname.replace(/-[\w-]{8}\.(?=js$|wasm$|data$|ttf$)/u, '.');
+
+		if (response.ok()) {
+			seen.add(path);
+		}
+	});
+
+	page.on('pageerror', (error) =>
+		console.error(error));
+
+	try {
+		await page.goto(url);
+		await page.waitForFunction(() => document.title.length > 0);
+		const title = await page.title();
+
+		if (title !== 'painted')
+			throw Error(title);
+
+		const painted = await page.locator('canvas').evaluate((element) => {
+			if (!(element instanceof HTMLCanvasElement))
+				return false;
+
+			const pixels = element.getContext('2d')?.getImageData(0, 0, element.width, element.height);
+
+			return pixels?.data.some((value, index) => index % 4 === 3 && value > 0);
+		});
+
+		if (!painted)
+			throw Error('Empty subtitle');
+
+		for (const file of files) {
+			if (![...seen].some((path) => path.endsWith('/' + file)))
+				throw Error('Missing ' + file + ' in ' + [...seen].join(', '));
+		}
+
+		console.log(url, 'rendered a subtitle with all five files');
+	} finally {
+		await page.close();
+	}
+}
+
+async function verify(root: string, browser: Browser) {
+	const config = {
+		root,
+		configFile: false,
+	} as const;
+	const dev = await createServer(config);
+
+	try {
+		await dev.listen();
+		const address = dev.resolvedUrls?.local[0];
+
+		if (!address)
+			throw Error('Dev server did not start');
+
+		await check(browser, address);
+	} finally {
+		await dev.close();
+	}
+
+	await build(config);
+	const production = await preview(config);
+
+	try {
+		const address = production.resolvedUrls?.local[0];
+
+		if (!address)
+			throw Error('Preview did not start');
+
+		await check(browser, address);
+	} finally {
+		await production.close();
+	}
+}
+
+const prefix = join(tmpdir(), 'libass-vite-');
+const root = await mkdtemp(prefix);
+
+try {
+	await install(root);
+	const browser = await chromium.launch();
+
+	try {
+		await verify(root, browser);
+	} finally {
+		await browser.close();
+	}
+} finally {
+	await rm(root, { force: true, recursive: true });
+}

@@ -21,6 +21,8 @@ class WebStage(unittest.TestCase):
         self.script = self.native / "scripts/stage.py"
         self.script.parent.mkdir(parents=True)
         shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts/stage.py", self.script)
+        (self.root / "engine-kmp").mkdir()
+        (self.root / "engine-kmp/NOTICE-fonts.md").write_bytes(b"fixture notice")
         (self.native / "fonts").mkdir()
         (self.native / "fonts/default.ttf").write_bytes(b"fixture font")
         (self.native / "bootstrap.json").write_text(json.dumps({
@@ -32,7 +34,7 @@ class WebStage(unittest.TestCase):
         self.worker.mkdir(parents=True)
         (self.worker / "renderer.js").write_bytes(b"built separately")
 
-    def build(self, data=b"fixture font"):
+    def build(self, data=b"fixture fontfixture notice"):
         with tarfile.open(self.archive, "w:gz") as payload:
             for ext, body in {"js": b"glue", "wasm": b"module", "data": data}.items():
                 entry = tarfile.TarInfo("./nomercy-libass-worker." + ext)
@@ -68,7 +70,7 @@ class WebStage(unittest.TestCase):
                 run = self.stage_android({name: b"incomplete"})
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn("Incomplete android-x86_64", run.stderr)
-                self.assertFalse((self.root / "engine-kmp").exists())
+                self.assertFalse((self.root / "engine-kmp/src").exists())
                 self.assertEqual(list(self.worker.iterdir()), [self.worker / "renderer.js"])
 
     def test_isolated_worker(self):
@@ -83,6 +85,11 @@ class WebStage(unittest.TestCase):
                                          for name in expected})
         self.assertFalse((self.native / "build/runtime").exists())
         self.assertEqual((self.worker / "renderer.js").read_bytes(), b"built separately")
+
+    def test_rejects_font_only_archive_that_bundlers_merge_with_the_font(self):
+        self.build(b"fixture font")
+        self.assertNotEqual(self.stage().returncode, 0)
+        self.assertEqual(list(self.worker.iterdir()), [self.worker / "renderer.js"])
 
     def test_rejects_another_font_before_staging(self):
         self.build(b"an older font")

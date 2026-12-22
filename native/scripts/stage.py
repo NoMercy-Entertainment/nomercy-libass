@@ -108,15 +108,18 @@ def main() -> None:
         archives[target] = (archive, entries)
 
     version, = versions
-    # The current build preloads exactly fonts/default.ttf. The bootstrap
-    # release predates that font and has its own pinned archive digest.
+    # The worker archive includes the fallback font and its licensing notice.
+    # A font-only archive is byte-identical to default.ttf, so Vite merges
+    # the two URLs. The bootstrap release has its own pinned archive digest.
     font = NATIVE / "fonts/default.ttf"
     web_archive, web_files = archives["wasm"]
     if args.version:
         entry = web_files[WORKER / "nomercy-libass-worker.data"]
         with tarfile.open(web_archive, "r:gz") as payload, payload.extractfile(entry) as stream:
-            if stream.read() != font.read_bytes():
-                raise ValueError("Rebuild the Wasm worker with the current fallback font")
+            notice = (ROOT / "engine-kmp/NOTICE-fonts.md").read_bytes()
+            face = font.read_bytes()
+            if stream.read() not in (face + notice, notice + face):
+                raise ValueError("Rebuild the Wasm worker with the current fallback font and notice")
 
     # Preflight the complete set before replacing an installed runtime.
     checksums = []

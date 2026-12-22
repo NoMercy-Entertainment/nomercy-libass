@@ -269,6 +269,7 @@ jobs:
           npx playwright install --with-deps chromium
           GPU=1 node --experimental-strip-types test/conformance.ts
           CANVAS=1 node --experimental-strip-types test/conformance.ts
+          npm run test:package
           npm pack
       - name: Compare composited frames with libmpv
         run: |

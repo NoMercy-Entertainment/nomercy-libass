@@ -1,4 +1,5 @@
-import { valid, type Command, type Reply } from './protocol.js';
+import { valid, type Command, type Reply, type WorkerRequest } from './protocol.js';
+import { workerFiles } from '../worker-files.js';
 import { RendererError } from '../options.js';
 
 type Pending = {
@@ -12,7 +13,12 @@ export class Bridge {
 	private worker: Worker | undefined;
 	private serial = 0;
 
-	constructor(private url: URL, private timeoutMs = 10000, private onCrash?: () => void) {}
+	constructor(
+		private url: URL,
+		private timeoutMs = 10000,
+		private onCrash?: () => void,
+		private files = workerFiles(url),
+	) {}
 
 	private crashed(worker: Worker): void {
 		if (worker !== this.worker) return;
@@ -22,6 +28,8 @@ export class Bridge {
 	}
 
 	send(command: Command): Promise<Reply> {
+		const first = !this.worker;
+
 		if (!this.worker) {
 			const worker = new Worker(this.url);
 
@@ -66,15 +74,23 @@ export class Bridge {
 			try {
 				const recycle = command.kind === 'prepare' && command.canvas?.recycle;
 
-				if (recycle) {
-					worker.postMessage({ id, command }, [recycle]);
-				} else {
-					worker.postMessage({ id, command });
+				const message: WorkerRequest = { id, command };
+
+				if (first) {
+					message.files = this.files;
 				}
+
+				worker.postMessage(message, recycle
+					? [recycle]
+					: []);
 			} catch (error) {
 				clearTimeout(timer);
 				this.pending.delete(id);
 				reject(error);
+
+				if (first) {
+					this.crashed(worker);
+				}
 			}
 		});
 	}

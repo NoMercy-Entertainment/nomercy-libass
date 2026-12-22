@@ -25,6 +25,19 @@ it('correlates concurrent requests and rejects outstanding work on teardown', as
 
 	expect(worker.postMessage).toHaveBeenCalledTimes(60);
 
+	expect(worker.postMessage).toHaveBeenNthCalledWith(1, {
+		id: 1,
+		command: { kind: 'clear' },
+		files: {
+			glue: 'https://example.test/nomercy-libass-worker.js',
+			wasm: 'https://example.test/nomercy-libass-worker.wasm',
+			data: 'https://example.test/nomercy-libass-worker.data',
+			font: 'https://example.test/default.ttf',
+		},
+	}, []);
+
+	expect(worker.postMessage).toHaveBeenNthCalledWith(2, { id: 2, command: { kind: 'clear' } }, []);
+
 	for (let id = 60; id >= 1; id--) {
 		worker.onmessage?.({ data: { id } });
 	}

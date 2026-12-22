@@ -7,6 +7,7 @@ import type { Command } from './worker/protocol.js';
 import { memoryStorage } from './fonts/memory.js';
 import { Assets } from './fonts/assets.js';
 import { ENGINE_DEFAULTS, RendererError } from './options.js';
+import { workerFiles } from './worker-files.js';
 import { Bridge } from './worker/bridge.js';
 
 let rendererSequence = 0;
@@ -67,7 +68,7 @@ export class EngineContext {
 		this.fps = options.targetFps;
 
 		this.bridge = new Bridge(options.workerUrl ?? new URL('./worker/renderer.js', import.meta.url),
-			this.limits.renderWatchdogMs, crashed);
+			this.limits.renderWatchdogMs, crashed, workerFiles(options.workerUrl));
 
 		this.storage = options.storage ?? memoryStorage(this.limits.maxFontBytes);
 		this.assets = new Assets({ ...options, storage: this.storage }, this.report);

@@ -16,7 +16,7 @@ runs:
         echo "archive=$PWD/build/dist/libass-$LIBASS_PAYLOAD_VERSION-wasm.tar.gz" >> "$GITHUB_OUTPUT"
         echo "version=$LIBASS_PAYLOAD_VERSION" >> "$GITHUB_OUTPUT"
         echo "emsdk=$EMSCRIPTEN_VERSION" >> "$GITHUB_OUTPUT"
-        echo "tree=$(git rev-parse HEAD:native)" >> "$GITHUB_OUTPUT"
+        echo "tree=$(git rev-parse HEAD:native)-$(git rev-parse HEAD:engine-kmp/NOTICE-fonts.md)" >> "$GITHUB_OUTPUT"
 
     - name: Reuse the worker for these exact inputs
       id: archive

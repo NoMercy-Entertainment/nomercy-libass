@@ -22,6 +22,7 @@
 		"build": "tsc -p tsconfig.build.json && esbuild src/worker/entry.ts --bundle --format=iife --target=chrome92 --outfile=dist/worker/renderer.js",
 		"postbuild": "node scripts/check-boundary.ts",
 		"test": "vitest run",
+		"test:package": "node test/packed-vite.ts",
 		"prepack": "node scripts/check-package.ts",
 		"prepublishOnly": "node scripts/check-package.ts",
 		"lint": "eslint .",
@@ -39,6 +40,7 @@
 		"jscpd": "4.3.0",
 		"playwright": "1.65.1",
 		"typescript": "6.0.3",
+		"vite": "8.4.2",
 		"vitest": "5.1.2"
 	}
 }

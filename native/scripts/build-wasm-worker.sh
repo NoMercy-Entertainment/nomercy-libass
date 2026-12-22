@@ -45,7 +45,8 @@ emcc \
     -s EXPORTED_FUNCTIONS="$EXPORTS" \
     -s EXPORTED_RUNTIME_METHODS='["ccall","cwrap","HEAPU8","HEAPU32","HEAP32","FS"]' \
     -s OFFSCREENCANVAS_SUPPORT=1 \
-    --preload-file "$ROOT/fonts@/fonts" \
+    --preload-file "$ROOT/fonts/default.ttf@/fonts/default.ttf" \
+    --preload-file "$ROOT/../engine-kmp/NOTICE-fonts.md@/fonts/NOTICE-fonts.md" \
     -o "$DIST/nomercy-libass-worker.js"
 
 echo "== wasm worker $LIBASS_VERSION"

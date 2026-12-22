@@ -1,6 +1,19 @@
 import { maxCanvasBytes, type CanvasPixels, type CanvasPlan } from '../canvas-painter.js';
 import type { SubtitleImage } from '../contract.js';
 
+export type WorkerFiles = {
+	glue: string;
+	wasm: string;
+	data: string;
+	font: string;
+};
+
+export type WorkerRequest = {
+	id: number;
+	command: Command;
+	files?: WorkerFiles;
+};
+
 export type Font = { name: string; bytes: Uint8Array };
 
 export type Command =
