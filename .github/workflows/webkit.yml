@@ -1,16 +1,15 @@
-name: WebKit subtitle timing
+name: WebKit subtitle masks
 
 on:
   workflow_dispatch:
   push:
-    branches: [master, fix/issue-11-web-timing]
+    branches: [master, feat/unified-libass]
     paths:
       - '.github/workflows/webkit.yml'
       - 'engine-web/src/**'
       - 'engine-web/package*.json'
-      - 'conformance/tools/frame-counter/**'
+      - 'engine-web/test/**'
       - '.github/actions/web-worker/**'
-      - '.github/actions/player-timing/**'
       - 'native/**'
 
 permissions:
@@ -18,8 +17,6 @@ permissions:
 
 jobs:
   webkit:
-    # Timing needs the physical Mac. The hosted VM can deliver fewer than
-    # five screenshots per second and drop a third of the video frames.
     runs-on: [self-hosted, macOS, ARM64, mac-mini]
     timeout-minutes: 20
     steps:
@@ -29,93 +26,18 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Use job-local browser and fixture tools
+      - name: Build the subtitle engine
+        working-directory: engine-web
         run: |
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/webkit-browsers" >> "$GITHUB_ENV"
-          export PATH="/opt/homebrew/bin:$PATH"
-          python3 -m venv "$RUNNER_TEMP/counter"
-          source "$RUNNER_TEMP/counter/bin/activate"
-          python3 -m pip install numpy imageio-ffmpeg
-          ln -s "$(python3 -c 'import imageio_ffmpeg as ff; print(ff.get_ffmpeg_exe())')" "$VIRTUAL_ENV/bin/ffmpeg"
-          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
-      - name: Build the presenter and install WebKit
-        working-directory: engine-web
-        run: |
           npm ci
           npm run build
-          npx playwright install webkit
-      - uses: ./.github/actions/player-timing
       - uses: ./.github/actions/web-worker
-      - name: Run subtitle engine regression tests
+      - name: Verify the transparent canvas and ASS rendering in WebKit
         working-directory: engine-web
-        run: npm test -- --maxWorkers=2
-      - name: Check frame accounting and snapshot capture
-        working-directory: conformance/tools/frame-counter
+        env:
+          BROWSER: webkit
         run: |
-          python3 -B -m unittest test_web_cadence
-          node --test capture-counter.test.mjs
-      - name: Generate the clear H.264 counter and check every screenshot
-        run: |
-          sw_vers
-          uname -m
-          ffmpeg -version
-          tool=conformance/tools/frame-counter
-          python3 "$tool/gen-ass.py" build/counter
-          python3 "$tool/gen-clip.py" build/counter/fixture.mp4
-          python3 "$tool/check-web.py" build/webkit --browser webkit --controls
-      - name: Report frame delivery independently of screenshot alignment
-        if: always()
-        run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, pathlib
-          file = pathlib.Path("build/webkit/timing.json")
-          if file.is_file():
-              result = json.loads(file.read_text())
-              captures = result["runs"] + result.get("nativeOnly", [])
-              for row in captures:
-                  print(f"**{row['case']}** offset zero {row['matching']}/{row['captures']}. "
-                        f"Timestamped packets {row['indexedPackets']}.\n")
-                  if "coverage" in row:
-                      coverage = row["coverage"]
-                      print(f"**{row['case']}** observed {coverage['observed']}/{coverage['expected']} "
-                            f"frames. Missing IDs {coverage['missing']}. Backwards steps {coverage['backwards']}. "
-                            f"Unreadable video counters {coverage['unreadable']}.\n")
-                  if "seekCoverage" in row:
-                      jumps = row["seekCoverage"]
-                      ranges = ", ".join(f"{seg['first']}–{seg['last']}" for seg in jumps["segments"])
-                      print(f"**{row['case']}** observed {ranges}. Consecutive within segments: {jumps['complete']}. "
-                            f"Unexpected steps: {jumps['gaps']}. Unreadable video counters: {jumps['unreadable']}.\n")
-              print("| Case | Canvas pairs | Canvas gaps over 60 ms | Longest canvas interval (ms) |")
-              print("| --- | ---: | ---: | ---: |")
-              for row in captures + result.get("controls", []):
-                  if "paint" in row:
-                      paint = row["paint"]
-                      print(f"| {row['case']} | {paint['pairs']} | {paint['gapsOver60ms']} | {paint['maxIntervalMs']} |")
-              print()
-              print("| Case | Native timing | Browser drops | Missed callbacks | Clock outliers | Native intervals over 60 ms |")
-              print("| --- | --- | ---: | ---: | ---: | ---: |")
-              for row in captures + result.get("controls", []):
-                  data = row["cadence"]
-                  print(f"| {row['case']} | {data['status']} | {data['browserDrops']} | "
-                        f"{data['missedCallbacks']} | {data['clockOutliers']} | {data['gapsOver60ms']} |")
-          PY
-      - name: Remove temporary screenshots after decoding
-        if: always()
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          for case in ("normal-1", "seeks", "counter-band", "seek-band", "native-band", "native-seek-band"):
-              shots = Path.cwd() / "build/webkit" / case / "shots"
-              if shots.resolve() != shots:
-                  raise RuntimeError(f"Unexpected screenshot directory {shots}")
-              for shot in shots.glob("s[0-9][0-9][0-9][0-9][0-9].png"):
-                  if shot.is_file() and not shot.is_symlink():
-                      shot.unlink()
-          PY
-      - uses: actions/upload-artifact@v7.0.1
-        if: always()
-        with:
-          name: webkit-timing
-          path: build/webkit/
-          retention-days: 7
-          if-no-files-found: error
+          npx playwright install webkit
+          npm test -- --maxWorkers=2
+          node test/font-playback.ts

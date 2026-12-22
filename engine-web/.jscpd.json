@@ -1,0 +1,6 @@
+{
+	"minTokens": 40,
+	"threshold": 2.42,
+	"reporters": ["console"],
+	"silent": true
+}

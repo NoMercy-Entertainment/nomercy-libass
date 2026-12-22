@@ -1,0 +1,5 @@
+{
+	"import": [
+		"@nomercy-entertainment/strict-typescript/cspell.json"
+	]
+}

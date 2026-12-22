@@ -17,47 +17,47 @@ const ANY_SECTION = /^\[.+\]$/u;
  * overrides inside dialogue are left as the author wrote them.
  */
 export function scaleAssFontSize(content: string, scale: number): string {
-  if (scale === 1)
-    return content;
+	if (scale === 1)
+		return content;
 
-  let inStyles = false;
-  let sizeColumn = -1;
+	let inStyles = false;
+	let sizeColumn = -1;
 
-  return content.split('\n').map((line) => {
-    const trimmed = line.trim();
+	return content.split('\n').map((line) => {
+		const trimmed = line.trim();
 
-    if (ANY_SECTION.test(trimmed)) {
-      inStyles = STYLES_SECTION.test(trimmed);
-      sizeColumn = -1;
+		if (ANY_SECTION.test(trimmed)) {
+			inStyles = STYLES_SECTION.test(trimmed);
+			sizeColumn = -1;
 
-      return line;
-    }
+			return line;
+		}
 
-    if (!inStyles)
-      return line;
+		if (!inStyles)
+			return line;
 
-    if (/^Format:/iu.test(trimmed)) {
-      sizeColumn = trimmed.slice('Format:'.length).split(',')
-        .findIndex((name) => name.trim().toLowerCase() === 'fontsize');
+		if (/^Format:/iu.test(trimmed)) {
+			sizeColumn = trimmed.slice('Format:'.length).split(',')
+				.findIndex((name) => name.trim().toLowerCase() === 'fontsize');
 
-      return line;
-    }
+			return line;
+		}
 
-    if (sizeColumn < 0 || !/^Style:/iu.test(trimmed))
-      return line;
+		if (sizeColumn < 0 || !/^Style:/iu.test(trimmed))
+			return line;
 
-    const prefixLength = line.indexOf(':') + 1;
-    const fields = line.slice(prefixLength).split(',');
-    const size = Number.parseFloat(fields[sizeColumn] ?? '');
+		const prefixLength = line.indexOf(':') + 1;
+		const fields = line.slice(prefixLength).split(',');
+		const size = Number.parseFloat(fields[sizeColumn] ?? '');
 
-    if (Number.isNaN(size))
-      return line;
+		if (Number.isNaN(size))
+			return line;
 
-    const indent = /^\s*/u.exec(fields[sizeColumn] ?? '')?.[0] ?? '';
+		const indent = /^\s*/u.exec(fields[sizeColumn] ?? '')?.[0] ?? '';
 
-    fields[sizeColumn] = `${indent}${Math.round(size * scale * 100) / 100}`;
+		fields[sizeColumn] = `${indent}${Math.round(size * scale * 100) / 100}`;
 
-    return `${line.slice(0, prefixLength)}${fields.join(',')}`;
-  })
-    .join('\n');
+		return `${line.slice(0, prefixLength)}${fields.join(',')}`;
+	})
+		.join('\n');
 }

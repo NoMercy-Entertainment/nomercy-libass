@@ -1,0 +1,31 @@
+name: Code standards
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: engine-web
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: engine-web/package-lock.json
+      - name: Verify generated bindings
+        run: |
+          node ../contract/generate.ts
+          git diff --exit-code -- ..
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npm test -- --maxWorkers=2

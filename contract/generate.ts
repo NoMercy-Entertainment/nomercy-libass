@@ -14,7 +14,7 @@ const ts = ['export const ENGINE_DEFAULTS = {'];
 const kt = ['package tv.nomercy.libass', '', 'internal object Defaults {'];
 for (const [key, value] of Object.entries(limits)) {
   if (!/^[a-z][a-zA-Z]+$/.test(key) || !Number.isSafeInteger(value) || value <= 0) throw Error(key);
-  ts.push('  ' + key + ': ' + value + ',');
+  ts.push('\t' + key + ': ' + value + ',');
   kt.push('    const val ' + key + ': Int = ' + value);
 }
 ts.push('};', '', 'const catalogue = {');
@@ -28,15 +28,22 @@ for (const row of errors) {
       !/^[a-z.-]+$/.test(suggestion) || ids.has(id) || codes.has(code)) throw Error(code);
   ids.add(id);
   codes.add(code);
-  ts.push('  "' + code + '": ' + JSON.stringify({ id, severity, suggestion }) + ',');
+  ts.push(
+    "\t'" + code + "': {",
+    '\t\tid: ' + id + ',',
+    "\t\tseverity: '" + severity + "',",
+    "\t\tsuggestion: '" + suggestion + "',",
+    '\t},',
+  );
   kt.push('    ' + code.slice(7).replace(/[/-]/g, '_').toUpperCase() + '(' +
     [code, id, severity, suggestion].map(item => JSON.stringify(item)).join(', ') + '),');
 }
 ts.push('};', '', 'export class RendererError extends Error {',
-  '  readonly id: number;', '  readonly severity: string;', '  readonly suggestion: string;',
-  '  constructor(readonly code: keyof typeof catalogue, cause?: unknown) {',
-  '    super(code, { cause });', '    const row = catalogue[code];',
-  '    this.id = row.id;', '    this.severity = row.severity;', '    this.suggestion = row.suggestion;', '  }', '}');
+  '\treadonly id: number;', '\treadonly severity: string;', '\treadonly suggestion: string;',
+  "\tconstructor(readonly code: keyof typeof catalogue, cause?: ErrorOptions['cause']) {",
+  '\t\tsuper(code, { cause });', '\t\tconst row = catalogue[code];', '',
+  '\t\tthis.id = row.id;', '\t\tthis.severity = row.severity;',
+  '\t\tthis.suggestion = row.suggestion;', '\t}', '}');
 kt.push('}');
 output('engine-web/src/options.ts', ts);
 output('engine-kmp/src/commonMain/kotlin/tv/nomercy/libass/Options.kt', kt);

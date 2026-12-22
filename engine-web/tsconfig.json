@@ -1,25 +1,33 @@
 {
-  "compilerOptions": {
-    "module": "NodeNext",
-    "target": "ES2022",
-    "lib": [
-      "ES2022",
-      "DOM",
-      "DOM.Iterable"
-    ],
-    "types": [],
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "noImplicitOverride": true,
-    "exactOptionalPropertyTypes": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "declaration": true,
-    "rootDir": "src",
-    "outDir": "dist",
-    "noEmitOnError": true
-  },
-  "include": [
-    "src"
-  ]
+	"compilerOptions": {
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"target": "ES2022",
+		"lib": [
+			"ES2023",
+			"DOM",
+			"DOM.Iterable"
+		],
+		"types": [
+			"node"
+		],
+		"strict": true,
+		"noUncheckedIndexedAccess": true,
+		"noImplicitOverride": true,
+		"exactOptionalPropertyTypes": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true,
+		"declaration": true,
+		"rootDir": ".",
+		"outDir": "dist",
+		"noEmitOnError": true,
+		"rewriteRelativeImportExtensions": true
+	},
+	"include": [
+		"src",
+		"test",
+		"scripts",
+		"eslint.config.ts"
+	],
+	"extends": "@nomercy-entertainment/strict-typescript/tsconfig/dom.json"
 }

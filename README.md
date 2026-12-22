@@ -49,7 +49,7 @@ Ninja and pkg-config installed, build the worker from this checkout.
   bash scripts/package.sh wasm wasm
 )
 python3 native/scripts/stage.py --wasm-only --version 0.17.5-3
-(cd engine-web && npm run build && node scripts/check-package.mjs)
+(cd engine-web && npm run build && node scripts/check-package.ts)
 ```
 
 Staging only Wasm also works with a matching archive in `native/build/dist`.
