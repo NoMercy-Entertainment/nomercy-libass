@@ -41,6 +41,7 @@ public class LibassEngine(
     private val assets = Assets(fetch, cache, ::report)
     private var installed = false
     private var clearBeforeUse = false
+    @kotlin.concurrent.Volatile
     public var loadedFonts: List<String> = emptyList()
         private set
 

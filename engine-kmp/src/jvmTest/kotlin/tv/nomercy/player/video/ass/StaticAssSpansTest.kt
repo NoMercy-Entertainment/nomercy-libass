@@ -99,7 +99,7 @@ class StaticAssSpansTest {
     }
 
     @Test
-    fun thePeakNeedsAFreeTextureMemoryHeadroomAndLargeMasks() {
+    fun thePeakAccountsForTextureMemoryAndRequiresHeadroomAndLargeMasks() {
         for (enabled in listOf(true, false)) for (spare in listOf(true, false)) {
             val cache = DirectMaskBudget(1920, 1080, spare, enabled)
             val small = if (spare) 15 else 8
@@ -107,7 +107,8 @@ class StaticAssSpansTest {
             cache.composed(1920 * 720 - 1)
             assertEquals(small, cache.limit(8, 10))
             cache.composed(1920 * 720)
-            assertEquals(if (enabled && spare) 32 else small, cache.limit(8, 20))
+            val peak = if (spare) 32 else 24
+            assertEquals(if (enabled) peak else small, cache.limit(8, 20))
             assertEquals(16, cache.limit(16, 20))
             cache.composed(0)
             assertEquals(small, cache.limit(8, 30))

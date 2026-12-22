@@ -37,6 +37,9 @@ public class DirectAssSurface(
         if (cache.adaptive && ahead == null) ahead = MaskReadAhead(inputs = inputs, restore = ::restoreStill)
     }
 
+    /** True when a paused preview filled the queue and a retry is unnecessary. */
+    public fun hasPreparedMasks(): Boolean = ahead?.hasPreparedMasks() == true
+
     /** Stop requesting future frames when the overlay releases its texture. */
     public fun cancelReadAhead() {
         ahead?.reset()
@@ -71,6 +74,10 @@ public class DirectAssSurface(
         address: Long, pixels: ByteBuffer, rows: ByteBuffer, width: Int, height: Int, append: Boolean,
     ): Int
 
+    /** Recheck a prepared texture after a track, geometry or font change. */
+    public fun validPreview(renderer: AssRenderer?): Boolean =
+        renderer is NativeAssRenderer && renderer === owner && renderer.acceptsMasks(id)
+
     /** False means the track is being replaced. Retry this PTS on the actual draw. */
     public fun prepare(renderer: AssRenderer?, ms: Long): Boolean {
         if (renderer !== owner) {
@@ -90,6 +97,7 @@ public class DirectAssSurface(
                 renderer.acceptsMasks(id) && replayMasks(bytes, offset, length, rgba, rows)
             }
             if (hit) {
+                renderer.maskReplayed(id, ms, queue.replayChanged)
                 replayed = true
                 markDirty()
                 return true
@@ -118,7 +126,7 @@ public class DirectAssSurface(
         val queue = ahead
         if (queue != null && renderer.shouldStartAhead(token, ms)) {
             queue.task(ms) { pts, data, offset, length ->
-                renderer.copyAhead(token, pts) { address -> packMasks(address, data, offset, length) }
+                renderer.copyAhead(token, pts, queue.change) { address -> packMasks(address, data, offset, length) }
             }?.let { return it }
         }
         return renderer.cachePreview(token, ms, cache, queue, ::packMasks)
@@ -135,7 +143,7 @@ public class DirectAssSurface(
         val token = id
         if (frameRate !in 23.975f..23.977f || !renderer.shouldStartAhead(token, timeUs / 1000L)) return null
         return queue.prime(timeUs) { pts, data, offset, length ->
-            renderer.copyAhead(token, pts) { address -> packMasks(address, data, offset, length) }
+            renderer.copyAhead(token, pts, queue.change) { address -> packMasks(address, data, offset, length) }
         }
     }
 

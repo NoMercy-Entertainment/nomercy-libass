@@ -20,12 +20,18 @@ internal class MaskReadAhead(
 ) {
     private class Slot(val ms: Long, val start: Int, val space: Int) {
         var length = 0
+        var changed = false
         var reserved = 0
         var provisional = false
         var usable = true
         var replaces: Slot? = null
     }
 
+    // Only the writer passes this buffer to libass. Publish the result
+    // with the packed bytes so later writes cannot affect the reader.
+    val change = IntArray(1)
+    var replayChanged = false
+        private set
     private val ready = ArrayDeque<Slot>()
     private val history = LongArray(24)
     // Allow two cycles while paused or after the first observed cycle.
@@ -84,6 +90,9 @@ internal class MaskReadAhead(
     }
 
     @Synchronized
+    fun hasPreparedMasks(): Boolean = ready.any { it.usable }
+
+    @Synchronized
     fun reset() {
         stills = null
         ready.clear()
@@ -102,6 +111,7 @@ internal class MaskReadAhead(
     private fun borrow(ms: Long): Slot? {
         val slot = ready.firstOrNull() ?: return null
         if (!slot.usable || slot.ms != ms) return null
+        replayChanged = slot.changed
         reading = slot
         return slot
     }
@@ -311,6 +321,7 @@ internal class MaskReadAhead(
                 synchronized(this) { disabled = true }
                 return false
             }
+            change[0] = 0
             val length = pack(slot.ms, bytes, slot.start, slot.space)
             synchronized(this) {
                 if (epoch != token) return false
@@ -319,6 +330,7 @@ internal class MaskReadAhead(
                     return false
                 }
                 slot.length = length
+                slot.changed = change[0] != 0
                 val old = slot.replaces
                 // A one-millisecond correction can change the width of
                 // compressed rows. Leave a small margin only on estimates,

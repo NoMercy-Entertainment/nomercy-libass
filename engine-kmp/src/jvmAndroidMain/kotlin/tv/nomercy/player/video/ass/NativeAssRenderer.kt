@@ -31,6 +31,7 @@ internal class NativeAssRenderer(
     private val glyphMax: Int,
     private val bitmapCacheMegabytes: Int,
     private val parallelMasks: Boolean = false,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : AssRenderer, ByteTrackRenderer {
 
     // A ReentrantLock, not `synchronized`, because [render] needs `tryLock` —
@@ -379,9 +380,10 @@ internal class NativeAssRenderer(
                 lib.ass_render_frame(target, loaded, job.next, null)
             } else {
                 val began = System.nanoTime()
-                checkNotNull(job.cache).retain(samples[samples.lastIndex])
+                val cache = checkNotNull(job.cache)
+                cache.retain(samples[samples.lastIndex])
                 releaseGroups()
-                setBudget(target, DirectMaskBudget.PEAK_MIB)
+                setBudget(target, cache.peakMiB)
                 var warmed = 0
                 for (pts in samples) {
                     // One native call cannot be interrupted. Never start the
@@ -408,21 +410,27 @@ internal class NativeAssRenderer(
     internal fun acceptsMasks(id: Any): Boolean =
         directOwner === id && synchronized(arrivals) { arrivals.isEmpty() }
 
+    private val pressure = RasterPressure()
+
+    internal fun maskReplayed(id: Any, ms: Long, changed: Boolean) =
+        pressure.replayed(id, ms, changed)
+
     private fun canReadAhead(id: Any, ms: Long): Boolean =
         !parallelMasks && bitmapCacheMegabytes == 8 && acceptsMasks(id) &&
-            width == 1920 && height == 1080 && staticSpans?.nearBurst(ms) == true
+            width == 1920 && height == 1080 &&
+            (staticSpans?.nearBurst(ms) == true || pressure.covers(id, ms))
 
     internal fun shouldStartAhead(id: Any, ms: Long): Boolean =
-        canReadAhead(id, ms) && staticSpans?.sameStill(ms, ms) == false
+        canReadAhead(id, ms) && (staticSpans?.sameStill(ms, ms) == false || pressure.covers(id, ms))
 
-    internal fun copyAhead(id: Any, ms: Long, copy: (Long) -> Int): Int {
+    internal fun copyAhead(id: Any, ms: Long, change: IntArray, copy: (Long) -> Int): Int {
         if (!lock.tryLock()) return -1
         try {
             if (!canReadAhead(id, ms)) return -1
             val target = renderer ?: return -1
             val loaded = track ?: return -1
             comparisonAhead = true
-            val image = lib.ass_render_frame(target, loaded, ms, null)
+            val image = lib.ass_render_frame(target, loaded, ms, change)
             return copy(Pointer.nativeValue(image))
         } finally {
             lock.unlock()
@@ -465,7 +473,13 @@ internal class NativeAssRenderer(
             cache?.observe(ms, same)
             lastGrouped = false
             val plan = drawingGroups
-            val limit = cache?.limit(bitmapCacheMegabytes, ms) ?: bitmapCacheMegabytes
+            val monitor = cache?.adaptive == true && bitmapCacheMegabytes == 8 &&
+                !parallelMasks && queue != null && sameOwner
+            val limit = if (pressure.keepPeak(id, ms, monitor)) {
+                checkNotNull(cache).peakMiB
+            } else {
+                cache?.limit(bitmapCacheMegabytes, ms) ?: bitmapCacheMegabytes
+            }
             val eligible = plan != null && replaceGroups != null && limit == 15 &&
                 cache?.adaptive == true && width == 1920 && height == 1080 && plan.near(ms)
             if (grouped != null && !eligible) releaseGroups()
@@ -503,8 +517,13 @@ internal class NativeAssRenderer(
                     return true
                 }
             }
+            val start = if (monitor) nanoTime() else 0L
             val head = lib.ass_render_frame(target, loaded, ms, changed)
+            val elapsed = if (monitor) nanoTime() - start else 0L
+            val expand = pressure.observe(id, ms, elapsed, changed[0] != 0, monitor)
             if (!same || comparisonAhead || restoredStill || changed[0] != 0) replace(Pointer.nativeValue(head))
+            // The replacement must finish reading the native image before a cache change.
+            if (expand) setBudget(target, checkNotNull(cache).peakMiB)
             restoredStill = false
             comparisonAhead = false
             lastTime = ms

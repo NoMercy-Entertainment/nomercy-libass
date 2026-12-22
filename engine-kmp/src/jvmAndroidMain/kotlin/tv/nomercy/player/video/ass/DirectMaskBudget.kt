@@ -3,7 +3,7 @@ package tv.nomercy.player.video.ass
 
 /**
  * One direct surface, with changes serialized by its renderer. The player
- * must opt in after checking memory pressure and releasing a spare texture.
+ * must opt in after checking memory pressure.
  * No mask, bitmap or renderer reference is kept here.
  */
 internal class DirectMaskBudget(
@@ -14,7 +14,9 @@ internal class DirectMaskBudget(
 ) {
     private val pixels = width * height
     private val base = 8 + if (spareTexture) pixels * 4 / (1024 * 1024) else 0
-    internal val adaptive = spareTexture && allowMotionCache && width == 1920 && height == 1080
+    // Retaining the extra RGBA texture costs just under 8 MiB at 1080p.
+    val peakMiB = if (spareTexture) 32 else 24
+    internal val adaptive = allowMotionCache && width == 1920 && height == 1080
     private var large = false
     private var retainUntil = -1L
     var last = -1L
@@ -45,7 +47,7 @@ internal class DirectMaskBudget(
 
     fun limit(original: Int, ms: Long): Int = when {
         original != 8 -> original
-        adaptive && (large || ms in 0..retainUntil) -> PEAK_MIB
+        adaptive && (large || ms in 0..retainUntil) -> peakMiB
         else -> base
     }
 
@@ -105,6 +107,5 @@ internal class DirectMaskBudget(
 
     companion object {
         private val RATES = intArrayOf(24, -24, 25, 30, -30, 48, -48, 50, 60, -60, 72)
-        const val PEAK_MIB = 32
     }
 }
