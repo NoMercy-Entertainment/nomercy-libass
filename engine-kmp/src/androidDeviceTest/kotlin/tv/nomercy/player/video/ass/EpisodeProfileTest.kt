@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import tv.nomercy.player.video.subtitles.AssFrameCompositor
+import tv.nomercy.player.video.subtitles.AssRenderer
 import java.io.File
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -27,26 +28,73 @@ class EpisodeProfileTest {
             require(it.matches(Regex("episode-[a-f0-9]{16}")))
             File(ctx.filesDir, it)
         }
-        val renderer = assertNotNull(AssRenderers.create(AssPlatformContext(ctx)))
+        val mode = InstrumentationRegistry.getArguments().getString("surface") ?: "default"
+        val packed = mode == "compare-packed"
+        val renderer = if (packed) {
+            directTestRenderer()
+        } else assertNotNull(AssRenderers.create(AssPlatformContext(ctx)))
+        var reference: AssRenderer? = null
         try {
-            dir?.resolve("fonts.txt")?.forEachLine { name ->
-                require(name == File(name).name)
-                renderer.addFont(name, dir.resolve(name).readBytes())
+            // A reference render on the speculative renderer would itself
+            // invalidate its read-ahead queue. Use a separate libass track.
+            if (packed) reference = assertNotNull(AssRenderers.create(AssPlatformContext(ctx)))
+            for (target in listOfNotNull(renderer, reference)) {
+                dir?.resolve("fonts.txt")?.forEachLine { name ->
+                    require(name == File(name).name)
+                    target.addFont(name, dir.resolve(name).readBytes())
+                }
+                target.frameSize(1920, 1080)
+                target.storageSize(1920, 1080)
+                target.loadTrack(dir?.resolve("track.ass")?.readText() ?: skeletonAss())
+                assertTrue(target.hasTrack())
             }
-            renderer.frameSize(1920, 1080)
-            renderer.storageSize(1920, 1080)
-            renderer.loadTrack(dir?.resolve("track.ass")?.readText() ?: skeletonAss())
-            assertTrue(renderer.hasTrack())
             val times = dir?.resolve("times.txt")?.readLines()?.map { it.toLong() }
                 ?: listOf(1000L, 1042L, 5000L)
             val compositor = AssFrameCompositor()
             val stamped = InstrumentationRegistry.getArguments().getString("counter") == "true"
-            val rows = StringBuilder("time_ms,images,changed,render_ns,blend_ns,pixel_hash,stamp\n")
+            val rows = StringBuilder("time_ms,images,changed,render_ns,blend_ns,pixel_hash,stamp")
+            rows.appendLine(if (packed) ",verified_pixels,replayed,uploads,upload_pixels,plan_ns,staged_pixels,draw_copy_pixels" else "")
             var visible = false
             var stamp = -1
+            val direct = when (mode) {
+                "default" -> null
+                "compare-packed" -> DirectAssSurface(1920, 1080, true, true).apply { enableReadAhead() }
+                "compare", "direct" -> DirectAssSurface(1920, 1080)
+                else -> error("Unknown surface mode")
+            }
+            val actual = if (direct == null) null else IntArray(1920 * 1080)
             runBlocking {
                 for ((index, time) in times.withIndex()) {
                     val begin = System.nanoTime()
+                    if (direct != null && actual != null) {
+                        assertTrue(direct.prepare(renderer, time))
+                        val end = System.nanoTime()
+                        var uploaded = false
+                        var uploads = 0
+                        var uploadPixels = 0
+                        var planNs = 0L
+                        if (packed) {
+                            val start = System.nanoTime()
+                            direct.preparePackedUpload()
+                            planNs = System.nanoTime() - start
+                            direct.uploadPacked { x, y, columns, count, buffer ->
+                                buffer.copyPacked1080(actual, x, y, columns, count)
+                                uploaded = true
+                                uploads++
+                                uploadPixels += columns * count
+                            }
+                        } else uploaded = direct.readRows(actual, 1920)
+                        if (packed || mode == "compare") {
+                            val expected = compositor.referencePixels(reference ?: renderer, time, 1920, 1080)
+                            assertTrue(expected.contentEquals(actual), "RGBA mismatch at $time ms")
+                        }
+                        if (direct.visible) visible = true
+                        if (stamped) stamp = readStamp(actual)
+                        rows.append("$time,-1,$uploaded,${end - begin},0,,$stamp")
+                        rows.appendLine(if (packed) ",${actual.size},${direct.replayed},$uploads,$uploadPixels,$planNs,${direct.stagedPixels},${direct.drawCopyPixels}" else "")
+                        if (packed) direct.cachePreview(time)?.invoke()
+                        continue
+                    }
                     val frame = assertNotNull(renderer.render(time))
                     val copied = System.nanoTime()
                     val pixels = if (frame.changed) {
@@ -67,7 +115,11 @@ class EpisodeProfileTest {
             assertTrue(visible, "No images in the sampled intervals")
             dir?.resolve("profile.csv")?.writeText(rows.toString())
         } finally {
-            renderer.release()
+            try {
+                reference?.release()
+            } finally {
+                renderer.release()
+            }
         }
     }
 

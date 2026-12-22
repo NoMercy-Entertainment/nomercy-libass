@@ -30,6 +30,7 @@ internal class NativeAssRenderer(
     private val library: Pointer,
     private val glyphMax: Int,
     private val bitmapCacheMegabytes: Int,
+    private val parallelMasks: Boolean = false,
 ) : AssRenderer, ByteTrackRenderer {
 
     // A ReentrantLock, not `synchronized`, because [render] needs `tryLock` —
@@ -60,12 +61,64 @@ internal class NativeAssRenderer(
     private var hostStorage: Boolean = false
     private var fontScale: Double = 1.0
     private val fallback = FallbackFamily()
+    private var drawingGroups: AssDrawingGroups? = null
+    private var grouped: GroupedMasks? = null
+    internal var lastGrouped = false
+        private set
+
+    private fun releaseGroups() {
+        grouped?.close()
+        grouped = null
+    }
+
     private var fontsDirty = false
     private var released: Boolean = false
 
-    override fun addFont(name: String, data: ByteArray): Unit = lock.withLock {
-        if (released) return
+    // A loader waiting on the native image list cannot fetch the next
+    // font. Conversely a GL draw which loses tryLock to addFont can go
+    // blank. Hand off a bounded set to the next direct draw instead.
+    // Never wait on the native lock while holding this monitor.
+    private val arrivals = mutableListOf<Pair<String, ByteArray>>()
+    private var directDelivery = false
+
+    override fun addFont(name: String, data: ByteArray) {
+        synchronized(arrivals) {
+            if (directDelivery && arrivals.size < MAX_ARRIVALS &&
+                data.size <= MAX_ARRIVAL_BYTES - arrivals.sumOf { it.second.size }
+            ) {
+                arrivals.add(name to data.copyOf())
+                return
+            }
+        }
+        // Large fonts and full batches retain the synchronous path and
+        // registration order without increasing the queue's memory limit.
+        lock.withLock {
+            if (released) return
+            receiveFonts(direct = false)
+            registerFont(name, data)
+        }
+    }
+
+    // Only the native lock owner may drain pending fonts. Detach first so
+    // font I/O can continue while libass consumes the previous batch.
+    private fun receiveFonts(direct: Boolean) {
+        val batch = synchronized(arrivals) {
+            directDelivery = direct
+            if (arrivals.isEmpty()) return
+            arrivals.toList().also { arrivals.clear() }
+        }
+        for ((name, data) in batch) registerFont(name, data)
+    }
+
+    private fun discardArrivals() = synchronized(arrivals) {
+        directDelivery = false
+        arrivals.clear()
+    }
+
+    private fun registerFont(name: String, data: ByteArray) {
+        releaseGroups()
         lib.ass_add_font(library, name, data, data.size)
+        directOwner = null
         fallback.add(name)
         fontsDirty = true
         lastStill = null
@@ -78,6 +131,7 @@ internal class NativeAssRenderer(
     // one the disc carried.
     override fun clearFonts(): Unit = lock.withLock {
         if (released) return
+        discardArrivals()
         // ass_clear_fonts requires every track and renderer to be released first.
         disposeRenderer()
         fontsDirty = false
@@ -96,6 +150,7 @@ internal class NativeAssRenderer(
     // Keeps [content] itself, not a copy: the caller hands it over.
     override fun loadTrackBytes(content: ByteArray): Unit = lock.withLock {
         if (released) return
+        receiveFonts(direct = false)
         // Only the header is decoded; the guard and the PlayRes keys live there.
         val header: String = content.assHeader()
         // Structural gate before ass_read_memory — see AssContentGuard.
@@ -129,6 +184,9 @@ internal class NativeAssRenderer(
         // re-trying the parse on every frame. A refusal is a track of none.
         staticSpans = StaticAssSpans.index(content)
         if (activeTrack() == null) return
+        if (parallelMasks && bitmapCacheMegabytes == 8 && staticSpans != null) {
+            drawingGroups = AssDrawingGroups.index(content)
+        }
         renderer?.let { applySize(it) }
     }
 
@@ -141,6 +199,8 @@ internal class NativeAssRenderer(
         // A host that knows the decoded size outranks the script, and keeps
         // outranking it: the next track must not quietly take the answer back.
         lastStill = null
+        directOwner = null
+        releaseGroups()
         hostStorage = width > 0 && height > 0
         storageWidth = width.coerceAtLeast(0)
         storageHeight = height.coerceAtLeast(0)
@@ -158,6 +218,8 @@ internal class NativeAssRenderer(
     override fun fontScale(scale: Double): Unit = lock.withLock {
         if (released) return
         lastStill = null
+        directOwner = null
+        releaseGroups()
         fontScale = scale
         renderer?.let { applyFontScale(it) }
     }
@@ -165,6 +227,8 @@ internal class NativeAssRenderer(
     override fun frameSize(width: Int, height: Int): Unit = lock.withLock {
         if (released) return
         lastStill = null
+        directOwner = null
+        releaseGroups()
         this.width = width.coerceAtLeast(1)
         this.height = height.coerceAtLeast(1)
         renderer?.let { applySize(it) }
@@ -187,19 +251,25 @@ internal class NativeAssRenderer(
         }
         try {
             if (released) return null
+            receiveFonts(direct = false)
             val fontsChanged = fontsDirty
             val target: Pointer = activeRenderer() ?: return null
             val loaded: Pointer = activeTrack() ?: return null
 
+            releaseGroups()
+            setBudget(target, bitmapCacheMegabytes)
             val spans = staticSpans
             val previous = lastStill
             if (previous != null && spans?.sameStill(lastTime, timeMillis) == true) return previous
             lastStill = null
+            val afterDirect = directOwner != null || comparisonAhead
+            comparisonAhead = false
+            directOwner = null
             val changed = IntArray(1)
             val head: Pointer? = lib.ass_render_frame(target, loaded, timeMillis, changed)
             val frame = AssFrame(
                 images = imageReader.read(head),
-                changed = fontsChanged || changed[0] != 0,
+                changed = afterDirect || fontsChanged || changed[0] != 0,
             )
             if (spans != null && spans.sameStill(timeMillis, timeMillis)) {
                 lastTime = timeMillis
@@ -209,6 +279,259 @@ internal class NativeAssRenderer(
         } finally {
             lock.unlock()
         }
+    }
+
+    // The texture token is deliberately separate from the surface so the
+    // renderer never retains a released direct buffer. Ordinary render() calls
+    // and geometry changes also invalidate this token.
+    @Volatile private var directOwner: Any? = null
+
+    @Volatile
+    internal var appliedMiB = bitmapCacheMegabytes
+        private set
+
+    private fun setBudget(target: Pointer, limit: Int) {
+        if (limit == appliedMiB) return
+        lib.ass_set_cache_limits(target, glyphMax, limit)
+        appliedMiB = limit
+    }
+
+    // Only the native comparison state advances during a preview. The CPU
+    // buffer, uploaded texture and lastTime still describe the displayed cue.
+    private var restoredStill = false
+    private var comparisonAhead = false
+    private class Preview(
+        val owner: Any,
+        val spans: StaticAssSpans,
+        val ms: Long,
+        val next: Long,
+        val cache: DirectMaskBudget?,
+        val samples: LongArray?,
+        val clips: LongArray?,
+        val save: ((Long, Long) -> Boolean)?,
+    ) {
+        @Volatile var cancelled = false
+    }
+    private val previewGate = Any()
+    private var warming: Preview? = null
+
+    private fun ready(id: Any, index: StaticAssSpans, ms: Long): Boolean =
+        directOwner === id && staticSpans === index && !comparisonAhead && !fontsDirty &&
+            index.sameStill(lastTime, ms) && synchronized(arrivals) { arrivals.isEmpty() }
+
+    internal fun cachePreview(
+        id: Any,
+        ms: Long,
+        cache: DirectMaskBudget? = null,
+        queue: MaskReadAhead? = null,
+        pack: ((Long, java.nio.ByteBuffer, Int, Int) -> Int)? = null,
+    ): (() -> Long?)? {
+        if (!lock.tryLock()) return null
+        try {
+            val index = staticSpans ?: return null
+            if (!ready(id, index, ms) || queue?.hasLaterStill(ms) == true) return null
+            val clips = if (cache?.adaptive == true && queue != null && pack != null) index.upcomingBlurredClip(ms) else null
+            val ticket = if (clips != null) queue?.beginStills() else null
+            val save: ((Long, Long) -> Boolean)? = if (ticket != null && queue != null && pack != null) {
+                { pts, address -> queue.saveStill(ticket, pts) { bytes, start, size -> pack(address, bytes, start, size) } }
+            } else null
+            val still = if (save == null) index.upcomingStill(ms) else clips?.last()
+            val next = still ?: index.upcomingMotion(ms) ?: return null
+            val samples = if (still != null) null else {
+                if (bitmapCacheMegabytes != 8 || width != 1920 || height != 1080) return null
+                cache?.samples(ms, next) ?: return null
+            }
+            val job = Preview(id, index, ms, next, cache, samples, clips, save)
+            return { warm(job) }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun warm(job: Preview): Long? = synchronized(job) {
+        // Publish the job atomically with acquiring the native lock. Never
+        // hold the gate during rasterization or while waiting for a draw.
+        synchronized(previewGate) {
+            if (!lock.tryLock()) return null
+            if (!ready(job.owner, job.spans, job.ms) ||
+                (job.samples != null && job.cache?.last != job.ms)
+            ) {
+                lock.unlock()
+                return null
+            }
+            warming = job
+        }
+        try {
+            val target = checkNotNull(renderer)
+            val loaded = checkNotNull(track)
+            comparisonAhead = true
+            val samples = job.samples
+            if (job.clips != null && job.save != null) {
+                val began = System.nanoTime()
+                for (pts in job.clips) {
+                    if (job.cancelled || System.nanoTime() - began >= 300_000_000L ||
+                        synchronized(arrivals) { arrivals.isNotEmpty() }
+                    ) return null
+                    val image = lib.ass_render_frame(target, loaded, pts, null)
+                    if (!job.save.invoke(pts, Pointer.nativeValue(image))) return null
+                }
+            } else if (samples == null) {
+                lib.ass_render_frame(target, loaded, job.next, null)
+            } else {
+                val began = System.nanoTime()
+                checkNotNull(job.cache).retain(samples[samples.lastIndex])
+                releaseGroups()
+                setBudget(target, DirectMaskBudget.PEAK_MIB)
+                var warmed = 0
+                for (pts in samples) {
+                    // One native call cannot be interrupted. Never start the
+                    // next one when a real draw is waiting or a font arrived.
+                    if (job.cancelled || System.nanoTime() - began >= 200_000_000L ||
+                        synchronized(arrivals) { arrivals.isNotEmpty() }
+                    ) break
+                    lib.ass_render_frame(target, loaded, pts, null)
+                    warmed++
+                }
+                if (warmed == 0) return null
+            }
+            job.next
+        } finally {
+            synchronized(previewGate) {
+                warming = null
+                lock.unlock()
+            }
+        }
+    }
+
+    // A speculative draw borrows the native renderer for one timestamp
+    // only. Owner publication follows any geometry, track or font change.
+    internal fun acceptsMasks(id: Any): Boolean =
+        directOwner === id && synchronized(arrivals) { arrivals.isEmpty() }
+
+    private fun canReadAhead(id: Any, ms: Long): Boolean =
+        !parallelMasks && bitmapCacheMegabytes == 8 && acceptsMasks(id) &&
+            width == 1920 && height == 1080 && staticSpans?.nearBurst(ms) == true
+
+    internal fun shouldStartAhead(id: Any, ms: Long): Boolean =
+        canReadAhead(id, ms) && staticSpans?.sameStill(ms, ms) == false
+
+    internal fun copyAhead(id: Any, ms: Long, copy: (Long) -> Int): Int {
+        if (!lock.tryLock()) return -1
+        try {
+            if (!canReadAhead(id, ms)) return -1
+            val target = renderer ?: return -1
+            val loaded = track ?: return -1
+            comparisonAhead = true
+            val image = lib.ass_render_frame(target, loaded, ms, null)
+            return copy(Pointer.nativeValue(image))
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    internal fun drawDirect(
+        id: Any,
+        ms: Long,
+        cache: DirectMaskBudget? = null,
+        replaceGroups: ((LongArray) -> Unit)? = null,
+        queue: MaskReadAhead? = null,
+        repaint: Boolean = false,
+        replace: (Long) -> Unit,
+    ): Boolean {
+        if (!lock.tryLock()) {
+            val job = synchronized(previewGate) { warming }
+            if (job != null) {
+                // Keep displaying the valid still while the worker is busy.
+                if (!repaint && id === job.owner && job.spans.sameStill(job.ms, ms) &&
+                    synchronized(arrivals) { arrivals.isEmpty() }
+                ) return true
+                // A seek or a font arrival must draw the real PTS. Wait only
+                // for this preview, never for a track load or unrelated I/O.
+                job.cancelled = true
+                synchronized(job) { }
+            }
+            if (!lock.tryLock()) {
+                dropped.incrementAndGet()
+                return false
+            }
+        }
+        try {
+            if (!released) receiveFonts(direct = true)
+            val sameOwner = !fontsDirty && id === directOwner
+            if (!sameOwner) queue?.discardPending()
+            // The producer may be comparing against a much later image.
+            // Recompose after replay even when the owner is unchanged.
+            val same = sameOwner && !repaint
+            cache?.observe(ms, same)
+            lastGrouped = false
+            val plan = drawingGroups
+            val limit = cache?.limit(bitmapCacheMegabytes, ms) ?: bitmapCacheMegabytes
+            val eligible = plan != null && replaceGroups != null && limit == 15 &&
+                cache?.adaptive == true && width == 1920 && height == 1080 && plan.near(ms)
+            if (grouped != null && !eligible) releaseGroups()
+            val intervals = staticSpans
+            if (same && intervals?.sameStill(lastTime, ms) == true) return true
+            if (sameOwner && intervals != null && queue?.restoreStill(intervals, ms) == true) {
+                // A stored still has no native comparison baseline. Permit
+                // another preview but force the next real composition.
+                comparisonAhead = false
+                restoredStill = true
+                lastTime = ms
+                return true
+            }
+            directOwner = null
+            lastStill = null
+            imageReader.clear()
+            val target = if (released) null else activeRenderer()
+            val loaded = if (target == null) null else activeTrack()
+            if (target == null || loaded == null) {
+                replace(0L)
+                return true
+            }
+            val changed = IntArray(1)
+            setBudget(target, limit)
+            if (eligible && plan.contains(ms)) {
+                val heads = drawGroups(plan, ms)
+                if (heads != null) {
+                    replaceGroups(heads)
+                    lastGrouped = true
+                    // The single renderer still compares with the image from
+                    // before this interval. Force replacement on the next draw.
+                    comparisonAhead = true
+                    lastTime = ms
+                    directOwner = id
+                    return true
+                }
+            }
+            val head = lib.ass_render_frame(target, loaded, ms, changed)
+            if (!same || comparisonAhead || restoredStill || changed[0] != 0) replace(Pointer.nativeValue(head))
+            restoredStill = false
+            comparisonAhead = false
+            lastTime = ms
+            directOwner = id
+            return true
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun drawGroups(plan: AssDrawingGroups, ms: Long): LongArray? {
+        try {
+            if (grouped == null) {
+                grouped = GroupedMasks.create(lib, library, plan) { part ->
+                    refreshFonts(part)
+                    applyFontScale(part)
+                    applySize(part)
+                }
+            }
+            grouped?.let { return it.draw(ms) }
+        } catch (_: Exception) {
+            // A refused part or unavailable worker falls back to the original
+            // complete track at this same timestamp. Never upload partial work.
+        }
+        releaseGroups()
+        drawingGroups = null
+        return null
     }
 
     private val imageReader = AssImageReader()
@@ -250,6 +573,7 @@ internal class NativeAssRenderer(
         // has to track the megabytes or the count evicts first and every
         // eviction sends FreeType back over a glyph it already had.
         lib.ass_set_cache_limits(created, glyphMax, bitmapCacheMegabytes)
+        appliedMiB = bitmapCacheMegabytes
         applyFontScale(created)
         applySize(created)
         renderer = created
@@ -278,7 +602,11 @@ internal class NativeAssRenderer(
     }
 
     private fun disposeTrack() {
+        releaseGroups()
+        drawingGroups = null
+        comparisonAhead = false
         lastStill = null
+        directOwner = null
         imageReader.clear()
         track?.let { lib.ass_free_track(it) }
         track = null
@@ -293,6 +621,7 @@ internal class NativeAssRenderer(
     override fun release(): Unit = lock.withLock {
         if (released) return
         released = true
+        discardArrivals()
         disposeRenderer()
         staticSpans = null
         trackBytes = null
@@ -300,6 +629,9 @@ internal class NativeAssRenderer(
     }
 
     private companion object {
+        const val MAX_ARRIVALS = 8
+        const val MAX_ARRIVAL_BYTES = 2 * 1024 * 1024
+
         // Every ASS header ends well inside this; [Events] on the densest track
         // here is line 40.
         const val HEADER_LINES = 200

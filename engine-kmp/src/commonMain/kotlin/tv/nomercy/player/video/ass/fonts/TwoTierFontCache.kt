@@ -68,13 +68,7 @@ public class TwoTierFontCache(
     // What is on disk, by normalised display name.
     private val index: MutableMap<String, IndexEntry> = mutableMapOf()
 
-    // Families already handed to the current renderer, so re-registering costs
-    // nothing.
-    //
-    // One mechanism, not two. This first carried a generation counter as well,
-    // and planting a bug showed the counter alone already handled a rebuilt
-    // renderer — the clear was doing nothing for correctness. Two mechanisms
-    // where one suffices is two things to keep in step.
+    // Content digests already handed to the current renderer.
     private val registered: MutableSet<String> = mutableSetOf()
 
     private class IndexEntry(
@@ -154,9 +148,8 @@ public class TwoTierFontCache(
     // Hands the renderer every font it needs, once each, under the name a script
     // will ask for.
     //
-    // De-duped by family rather than by file, because two files can carry the
-    // same family and libass takes the first — registering both wastes the parse
-    // and makes which one wins depend on map ordering.
+    // Family aliases select all matching faces. Two faces can have the
+    // same family and still differ in style, weight or glyph coverage.
     //
     // The time is passed in rather than read here. This class owns no clock, so
     // the code that evicts and the code that marks a font used agree about now
@@ -177,15 +170,16 @@ public class TwoTierFontCache(
 
             // A repeat request still means this font is in use, even when the
             // renderer already has every name and addFont has no work to do.
-            index[name]?.lastUsedMs = nowMs
-
-            val fresh: List<String> = names.filter { registered.add(normalise(it)) }
-            if (fresh.isEmpty()) continue
+            val entry = index[name] ?: continue
+            entry.lastUsedMs = nowMs
+            val digest = entry.path.name.substringBefore('.')
+            if (digest in registered) continue
 
             // One call per file: libass indexes the face's own names from the
             // bytes, and each call copies them again on the native heap.
             val font: CachedFont = loaded ?: get(name) ?: continue
-            renderer.addFont(fresh.first(), font.bytes)
+            renderer.addFont(names.first(), font.bytes)
+            registered.add(digest)
         }
     }
 

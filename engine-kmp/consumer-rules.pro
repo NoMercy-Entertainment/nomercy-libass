@@ -21,3 +21,6 @@
 -keepclassmembers class * extends com.sun.jna.Library { *; }
 -keepclassmembers class * implements com.sun.jna.Library { *; }
 -dontwarn java.awt.**
+
+# The SDR compositor uses a statically named JNI entry point.
+-keep class tv.nomercy.player.video.ass.DirectAssSurface { native <methods>; }

@@ -480,6 +480,58 @@ adb -s SERIAL install -t -r engine-kmp/build/outputs/apk/androidTest/engine-kmp-
 python conformance/tools/frame-counter/ep-profile.py INPUTS RESULTS --serial SERIAL
 ```
 
+To check the 897 timestamps from the Nokia 8000 scene, including the
+120995 to 121037 ms transition, build the test APK with the optional
+direct surface. Start with the same staged libass binaries as the TV
+build. On a separate test device or emulator run
+
+```sh
+python native/scripts/build-tv-surface.py
+./gradlew :engine-kmp:assembleAndroidDeviceTest
+adb -s SERIAL install -t -r engine-kmp/build/outputs/apk/androidTest/engine-kmp-androidTest.apk
+python conformance/tools/frame-counter/ep-profile.py INPUTS RESULTS --serial SERIAL --surface compare-packed --scene
+```
+
+`--scene` selects pictures 2839 through 3735 on the zero-based
+24000/1001 grid. A single missing or shifted millisecond fails the check.
+`compare-packed` keeps a 1920 × 1080 texture in memory and updates only
+the rectangles sent by the direct renderer. It compares all 2,073,600
+pixels on every picture against the Kotlin compositor running on a
+separate libass instance. It checks the original and stamped tracks.
+The counter pass also requires the exact stamp at every timestamp.
+
+Add `--scene-counters` to that command for the moving sign regression.
+The complete counter track exceeds the 4 MiB read-ahead indexing limit.
+The additional pass keeps the original script intact and inserts just the
+counter events overlapping this scene. The script checks the original
+bytes against the full track before filtering. The generated track stays
+in memory on the host. Its hash is stored under `scene-counter`.
+
+The original and scene-only passes must both reuse queued pictures at
+120995 and 121037 ms. The full counter pass still checks all 897 pictures
+and stamps even when it runs on demand. Check `scene-counter.csv` for the
+additional pixel, stamp and queue results. These CPU checks exclude video
+decoding, composition on the display and smoothness during playback.
+
+For each frame, `uploads` counts the contiguous writes and `upload_pixels`
+sums their areas, including erasure of the previous image. These are CPU
+copies into the test texture. No GL calls or display events are timed.
+`plan_ns` measures preparation of the rectangles and staging block.
+Preview packs the largest batch first. When that rectangle fits in full,
+it adds any remaining whole rectangles that fit in the unused space.
+The draw consumes these disjoint regions before reusing the block.
+`staged_pixels` counts pixels packed during preview. `draw_copy_pixels`
+counts the remaining pixels copied into the staging block during submission.
+Full rows and single-row uploads need neither copy.
+
+Inspect `verified_pixels` and `replayed` in both CSV files. The latter is
+true when the frame came from the read-ahead queue. Zero hits means the
+run only checked on-demand rendering. The probe runs preview work
+synchronously after each comparison. The reported render time excludes
+packing, transfers, preview work and reference rendering. The two
+renderers and the full reference buffer require additional memory.
+Use the normal player suite for memory, pacing and physical display tests.
+
 Run each revision twice in A/B then B/A order on the same device. Keep
 the Git revisions alongside the results. The script stages inputs under
 a unique private test directory, removes them after the run and saves

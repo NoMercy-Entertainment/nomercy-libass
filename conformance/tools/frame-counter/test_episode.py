@@ -12,6 +12,7 @@ from epcommon import require_zero_start
 HERE = Path(__file__).parent
 read = runpy.run_path(str(HERE / 'read-offsets.py'))
 pattern = runpy.run_path(str(HERE / 'ep-pattern.py'))
+profile = runpy.run_path(str(HERE / 'ep-profile.py'))
 
 
 def cells(index):
@@ -19,6 +20,52 @@ def cells(index):
 
 
 class EpisodeCounterTest(unittest.TestCase):
+    def test_scene_stamps_keep_the_original_bytes_and_half_open_boundaries(self):
+        def event(layer, start, end):
+            return f'Dialogue: {layer},0:00:00.{start:02},0:00:00.{end:02},s,,0,0,0,,x\r\n'.encode()
+
+        before = b'[Events]\r\n' + event(1, 0, 40)
+        after = b'Comment: keep\r\n'
+        original = before + after
+        active = event(1001, 10, 15) + event(1002, 15, 20) + event(1003, 10, 30)
+        stamped = before + event(1001, 0, 10) + active + event(1003, 16, 20) + after
+        select = profile['scene_counter']
+        self.assertEqual(select(original, stamped, [100, 150]), before + active + after)
+        for bad in (original, stamped.replace(b'keep', b'lost'), stamped.replace(b'1002', b'10'),
+                    stamped.replace(b'0:00:00.15', b'0:00:00.1x'), before + event(1001, 20, 10) + after):
+            with self.assertRaises(ValueError):
+                select(original, bad, [100, 150])
+        with self.assertRaises(ValueError):
+            select(original, stamped, [400])
+
+    def test_both_reported_pictures_must_actually_come_from_the_queue(self):
+        check = profile['check_transition']
+        a, b = [dict(time_ms=str(ms), replayed='true') for ms in (120995, 121037)]
+        check([a, b])
+        for rows in ([], [a], [b], [a, dict(b, replayed='false')], [b, dict(a, time_ms='120996')]):
+            with self.assertRaises(ValueError):
+                check(rows)
+
+    def test_scene_includes_both_sides_of_the_reported_gap_and_rejects_one_wrong_time(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'frames.csv'
+            frames = [f'{i},{0.083 + i * 1001 / 24000:.6f}\n' for i in range(3736)]
+            path.write_text('frame,pts\n' + ''.join(frames), encoding='utf-8')
+            times = profile['times_for'](path, scene=True)
+            self.assertEqual(len(times), 897)
+            self.assertEqual((times[120995], times[121037]), (2901, 2902))
+            frames[2902] = '2902,121.121000\n'
+            path.write_text('frame,pts\n' + ''.join(frames), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, '897'):
+                profile['times_for'](path, scene=True)
+
+    def test_packed_comparison_requires_exact_evidence_even_from_old_apks(self):
+        row = dict(verified_pixels='2073600', replayed='true')
+        self.assertEqual(profile['packed_hits']([row, dict(row, replayed='false')]), 1)
+        for rows in ([], [{}], [row, dict(row, verified_pixels='2073599')], [dict(row, replayed='')]):
+            with self.assertRaises(ValueError):
+                profile['packed_hits'](rows)
+
     def test_video_origin_must_match_the_ass_clock(self):
         require_zero_start([0, 1001, 2002], (1, 24000))
         for pts in ([], [1992, 2993], [-1992, -991]):
