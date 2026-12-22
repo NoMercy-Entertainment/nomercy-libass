@@ -58,7 +58,7 @@ if [ -z "$installs" ]; then
 fi
 while IFS= read -r line; do
     [ -n "$line" ] || continue
-    if printf '%s\n' "$line" | grep -qE 'emsdk (install|activate) +"?\$\{?EMSCRIPTEN_VERSION\}?"?'; then
+    if grep -qE 'emsdk (install|activate) +"?\$\{?EMSCRIPTEN_VERSION\}?"?' <<< "$line"; then
         ok "Dockerfile.build: ${line#*&& }"
     else
         fail "Dockerfile.build does not take the version from versions.env: ${line#*&& }"
@@ -84,7 +84,7 @@ fi
 # The compiler that will actually link, when there is one here.
 if command -v emcc >/dev/null 2>&1; then
     installed="$(emcc --version 2>/dev/null | head -n 1)"
-    if [ -n "$pin" ] && printf '%s\n' "$installed" | grep -qF " $pin "; then
+    if [ -n "$pin" ] && grep -qF " $pin " <<< "$installed"; then
         ok "installed emcc is $pin"
     else
         fail "installed emcc is not the pinned $pin: $installed"

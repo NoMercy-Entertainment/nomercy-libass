@@ -15,7 +15,7 @@ if [[ "$1" == --pattern ]]; then
 else
     EP="$(cd "$1" && pwd)"; OUT="$2"; SECS="${3:-300}"
     mkdir -p "$OUT/src" && cd "$OUT"
-    for d in video_1920x1080_SDR audio_eng_opus fonts subtitles; do [ -d "src/$d" ] || cp -r "$EP/$d" src/; done
+    for d in video_1920x1080_SDR audio_eng_opus fonts subtitles; do [ -d "src/$d" ] || cp -R "$EP/$d" src/; done
     cp -n "$EP/chapters.vtt" src/
     V=src/video_1920x1080_SDR/video_1920x1080_SDR.m3u8
     tracks=(src/subtitles/*.eng.full.ass)
