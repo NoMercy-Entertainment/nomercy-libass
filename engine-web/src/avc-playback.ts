@@ -39,7 +39,7 @@ export class AvcPlayback {
   private readonly frames = new Map<number, VideoFrame>();
   private decoder?: VideoDecoder;
   private timer?: ReturnType<typeof setTimeout>;
-  private wake?: () => void;
+  private wake: (() => void) | undefined;
   private readonly url: string;
 
   constructor(private video: HTMLVideoElement, private previous: () => number | undefined,
@@ -54,6 +54,7 @@ export class AvcPlayback {
     this.controller.abort();
     clearTimeout(this.timer);
     this.wake?.();
+    this.wake = undefined;
     if (this.decoder && this.decoder.state !== 'closed') this.decoder.close();
     for (const frame of this.frames.values()) frame.close();
     this.frames.clear();
@@ -138,12 +139,14 @@ export class AvcPlayback {
       const pts = Math.round(at * 1000);
       const packet = this.frames.get(pts);
       const delay = at - clock;
-      if (packet && delay <= 0 && delay > -28) {
+      const following = advanceVideoTime(this.video, at, 1);
+      if (packet && delay <= 0 && delay > -28 && (following === undefined || clock < following)) {
         this.frames.delete(pts);
         this.show(packet, at);
       } else if (delay > 0) wait = Math.min(20, Math.ceil(delay));
     }
     this.wake?.();
+    this.wake = undefined;
     if (this.live()) this.timer = setTimeout(this.tick, wait);
   };
 }

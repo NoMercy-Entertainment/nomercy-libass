@@ -644,7 +644,7 @@ export class FramePresenter {
         if (untimed && !this.playback && time.display && time.rate === 1 && !source.paused &&
             source.playbackRate === 1 && !source.seeking && canReadAvc(source)) {
           const discontinuity = time.discontinuity;
-          this.playback = new AvcPlayback(source, () => {
+          const playback = new AvcPlayback(source, () => {
             const pair = this.paired;
             if (pair?.source === source && pair.url === url && !pair.seeking && pair.untimed &&
                 pair.time.discontinuity === discontinuity && !this.running && !this.pending &&
@@ -652,8 +652,9 @@ export class FramePresenter {
           }, (packet, mediaTimeMs) => {
             void this.start({ mediaTimeMs, rate: 1, discontinuity, indexedPacket: true }, source, {
               packet, deferred: false, url, keys: null, count: undefined,
-            }).catch(() => this.playback?.close());
+            }).catch(() => playback.close());
           });
+          this.playback = playback;
         }
         if (!time.rate) clearTimeout(this.expiry);
         // Safari can leave over 250 ms between the clipped seek picture

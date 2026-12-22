@@ -1,7 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { canReadAvc, groupRange } from '../src/avc-playback.js';
+import { AvcPlayback, canReadAvc, groupRange } from '../src/avc-playback.js';
+import { advanceVideoTime, playbackTrack } from '../src/mp4-timeline.js';
 
-afterEach(() => vi.unstubAllGlobals());
+vi.mock('../src/mp4-timeline.js', () => ({ advanceVideoTime: vi.fn(), playbackTrack: vi.fn() }));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
 
 const avc = {
   config: { codec: 'avc1.64001f' },
@@ -33,3 +39,53 @@ it('never enables supplemental decoding on protected, remote, live or constraine
   vi.stubGlobal('navigator', { hardwareConcurrency: 8, connection: { saveData: true } });
   expect(allowed({})).toBe(false);
 });
+
+it.each(['seeking', 'pause', 'encrypted', 'emptied', 'ratechange', 'error', 'ended'])(
+  'presents only the due successor and releases every remaining packet on %s', async event => {
+    vi.useFakeTimers();
+    const video = Object.assign(new EventTarget(), {
+      currentSrc: 'https://local.test/a.mp4', videoWidth: 1280, videoHeight: 720,
+      playbackRate: 1, currentTime: 0, readyState: 4,
+    }) as HTMLVideoElement;
+    vi.mocked(playbackTrack).mockResolvedValue({ ...avc, keys: Uint32Array.of(0) });
+    vi.mocked(advanceVideoTime).mockImplementation((_, at) => at + 40);
+    const closed = vi.fn();
+    const packets: { timestamp: number; close: () => void }[] = [];
+    vi.stubGlobal('EncodedVideoChunk', class {
+      constructor(data: object) { Object.assign(this, data); }
+    });
+    vi.stubGlobal('VideoDecoder', class {
+      static async isConfigSupported() { return { supported: true }; }
+      constructor(private callbacks: VideoDecoderInit) {}
+      configure() {}
+      close = closed;
+      decodeQueueSize = 0;
+      decode({ timestamp }: EncodedVideoChunk) {
+        const packet = { timestamp, displayWidth: 1280, displayHeight: 720,
+          colorSpace: { transfer: 'bt709' }, close: vi.fn() };
+        packets.push(packet);
+        this.callbacks.output(packet as unknown as VideoFrame);
+      }
+      async flush() {}
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      status: 206, headers: new Headers({ 'Content-Length': '356', 'Content-Range': 'bytes 12-367/368' }),
+      arrayBuffer: async () => new ArrayBuffer(356),
+    })));
+    const show = vi.fn((frame: VideoFrame) => frame.close());
+    const playback = new AvcPlayback(video, () => 0, show);
+    try {
+      await vi.advanceTimersByTimeAsync(20);
+      expect(packets).toHaveLength(4);
+      expect(show).not.toHaveBeenCalled();
+      video.currentTime = 0.04;
+      await vi.advanceTimersByTimeAsync(20);
+      expect(show).toHaveBeenCalledExactlyOnceWith(packets[2], 40);
+      video.dispatchEvent(new Event(event));
+      expect(closed).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+      for (const packet of packets) expect(packet.close).toHaveBeenCalledOnce();
+    } finally {
+      playback.close();
+    }
+  });
