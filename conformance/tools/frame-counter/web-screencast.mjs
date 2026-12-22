@@ -328,6 +328,11 @@ try {
     // screenshot for the full wall interval and cover the media interval too.
     do {
       await capture.sample(sampleClip);
+      // On macOS a full PNG snapshot can block the page for ~25 ms.
+      // Leave a short task window for the browser to deliver decoder
+      // events before asking for the next snapshot. Never pace from
+      // either counter or from the presenter's own notifications.
+      if (browserName === 'webkit' && !sampleClip) await tab.waitForTimeout(4);
       if (Date.now() > until + 5000) throw Error('Playback stalled before end of sample');
     } while (Date.now() < until || !await tab.evaluate(reachedEnd, end));
     // Include the last displayed pair as well as the initial seek.
