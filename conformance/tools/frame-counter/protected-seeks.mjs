@@ -1,4 +1,4 @@
-import { child, children } from '../../../engine-web/src/mp4-boxes.ts';
+import { child, children } from '../../../build/nomercy-player-web/packages/video-player/src/frame-timing/mp4-boxes.ts';
 
 // Shaka can leave the first fragment clear while EME still reports a
 // usable key. Require the exact single-track, 8-byte IV, subsample format
