@@ -20,41 +20,43 @@ import kotlin.test.assertTrue
 // off the thing in the picture it was drawn to sit on, which is why the
 // override is selective rather than a plain font scale.
 class JvmAssFontScaleTest {
+	@Test
+	fun dialogueFollowsTheScaleAndAPositionedSignKeepsItsAuthoredSize() {
+		val renderer: AssRenderer = LibassRequirement.rendererOrSkip() ?: return
+		try {
+			renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
+			renderer.loadTrack(SCRIPT)
 
-    @Test
-    fun dialogueFollowsTheScaleAndAPositionedSignKeepsItsAuthoredSize() {
-        val renderer: AssRenderer = LibassRequirement.rendererOrSkip() ?: return
-        try {
-            renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
-            renderer.loadTrack(SCRIPT)
+			val authored: Extents = extentsAt(renderer)
+			renderer.fontScale(DOUBLE)
+			val doubled: Extents = extentsAt(renderer)
 
-            val authored: Extents = extentsAt(renderer)
-            renderer.fontScale(DOUBLE)
-            val doubled: Extents = extentsAt(renderer)
+			assertTrue(authored.dialogue > 0 && authored.sign > 0, "the script drew nothing: $authored")
+			assertTrue(
+				doubled.dialogue >= authored.dialogue * MIN_GROWTH,
+				"dialogue stayed at its authored size: $authored then $doubled",
+			)
+			assertEquals(authored.sign, doubled.sign, "the positioned sign was scaled with the dialogue")
+		} finally {
+			renderer.release()
+		}
+	}
 
-            assertTrue(authored.dialogue > 0 && authored.sign > 0, "the script drew nothing: $authored")
-            assertTrue(
-                doubled.dialogue >= authored.dialogue * MIN_GROWTH,
-                "dialogue stayed at its authored size: $authored then $doubled",
-            )
-            assertEquals(authored.sign, doubled.sign, "the positioned sign was scaled with the dialogue")
-        } finally {
-            renderer.release()
-        }
-    }
+	private fun extentsAt(renderer: AssRenderer): Extents {
+		val images: List<AssImage> = renderer.render(INSIDE_MILLIS)?.images.orEmpty()
+		return Extents(
+			dialogue = widthOf(images.filter { it.y >= SIGN_ZONE_BOTTOM }),
+			sign = widthOf(images.filter { it.y < SIGN_ZONE_BOTTOM }),
+		)
+	}
 
-    private fun extentsAt(renderer: AssRenderer): Extents {
-        val images: List<AssImage> = renderer.render(INSIDE_MILLIS)?.images.orEmpty()
-        return Extents(
-            dialogue = widthOf(images.filter { it.y >= SIGN_ZONE_BOTTOM }),
-            sign = widthOf(images.filter { it.y < SIGN_ZONE_BOTTOM }),
-        )
-    }
+	private fun widthOf(images: List<AssImage>): Int =
+		if (images.isEmpty()) 0 else images.maxOf { it.x + it.width } - images.minOf { it.x }
 
-    private fun widthOf(images: List<AssImage>): Int =
-        if (images.isEmpty()) 0 else images.maxOf { it.x + it.width } - images.minOf { it.x }
-
-    private data class Extents(val dialogue: Int, val sign: Int)
+	private data class Extents(
+		val dialogue: Int,
+		val sign: Int,
+	)
 }
 
 private const val FRAME_WIDTH = 1920

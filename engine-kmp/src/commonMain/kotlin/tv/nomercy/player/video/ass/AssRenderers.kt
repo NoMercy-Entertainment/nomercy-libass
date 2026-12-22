@@ -22,12 +22,11 @@ import tv.nomercy.player.video.subtitles.AssRenderer
 // It is expect/actual rather than a runtime lookup so that the gaps are visible
 // in the source of each platform instead of hidden behind a table.
 public expect object AssRenderers {
+	// Null when this platform has no libass binding yet — the reason says which
+	// platform and what is missing.
+	public fun create(context: AssPlatformContext): AssRenderer?
 
-    // Null when this platform has no libass binding yet — the reason says which
-    // platform and what is missing.
-    public fun create(context: AssPlatformContext): AssRenderer?
-
-    public fun whyUnavailable(): String?
+	public fun whyUnavailable(): String?
 }
 
 public fun AssRenderers.isAvailable(): Boolean = whyUnavailable() == null

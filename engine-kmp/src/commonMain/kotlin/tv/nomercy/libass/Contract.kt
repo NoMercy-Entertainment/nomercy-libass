@@ -1,35 +1,119 @@
+// -----------------------------------------------------------------------------
+//  Copyright (c) NoMercy Entertainment
+//
+//  Licensed under the Apache License, Version 2.0. See LICENSE for details.
+//
+//  SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
 package tv.nomercy.libass
 
 public typealias SubtitleImage = tv.nomercy.player.video.subtitles.AssImage
 
-public data class TrackInput(val id: String, val source: TrackSource, val fonts: FontSources = FontSources())
+public data class TrackInput(
+	val id: String,
+	val source: TrackSource,
+	val fonts: FontSources = FontSources(),
+)
+
 public sealed interface TrackSource {
-    public data class Url(val url: String) : TrackSource
-    public data class Text(val text: String) : TrackSource
+	public data class Url(
+		val url: String,
+	) : TrackSource
+
+	public data class Text(
+		val text: String,
+	) : TrackSource
 }
-public data class FontSources(val manifestUrl: String? = null, val urls: List<String> = emptyList())
-public data class LoadResult(val token: Long, val events: Int, val fontsNow: Int)
-public data class PresentationTime(val mediaTimeMs: Long, val rate: Double, val discontinuity: Long)
-public data class Size(val width: Int, val height: Int)
-public data class Surface(val videoRect: Size, val density: Double, val screen: Size, val sourceVideo: Size)
-public data class PlannedRange(val startMs: Long, val endMs: Long)
-public data class AssetRef(val url: String, val kind: AssetKind)
+
+public data class FontSources(
+	val manifestUrl: String? = null,
+	val urls: List<String> = emptyList(),
+)
+
+public data class LoadResult(
+	val token: Long,
+	val events: Int,
+	val fontsNow: Int,
+)
+
+public data class PresentationTime(
+	val mediaTimeMs: Long,
+	val rate: Double,
+	val discontinuity: Long,
+)
+
+public data class Size(
+	val width: Int,
+	val height: Int,
+)
+
+public data class Surface(
+	val videoRect: Size,
+	val density: Double,
+	val screen: Size,
+	val sourceVideo: Size,
+)
+
+public data class PlannedRange(
+	val startMs: Long,
+	val endMs: Long,
+)
+
+public data class AssetRef(
+	val url: String,
+	val kind: AssetKind,
+)
+
 public enum class AssetKind { Subtitle, Font }
+
 public enum class RendererState { Idle, Loading, Ready, Failed, Closed }
-public data class RendererStats(val token: Long, val generation: Long, val fonts: Int, val frames: Long)
+
+public data class RendererStats(
+	val token: Long,
+	val generation: Long,
+	val fonts: Int,
+	val frames: Long,
+)
+
 public fun interface RendererFetch {
-    public suspend fun fetch(url: String, kind: AssetKind): ByteArray
+	public suspend fun fetch(
+		url: String,
+		kind: AssetKind,
+	): ByteArray
 }
 
 public sealed interface RenderedFrame {
-    public val token: Long
-    public val generation: Long
-    public val nextChangeAtMs: Long?                       // null = no later event boundary
-    public data class Unchanged(override val token: Long, override val generation: Long, override val nextChangeAtMs: Long?) : RenderedFrame
-    public data class Frame(override val token: Long, override val generation: Long, override val nextChangeAtMs: Long?,
-                            val images: List<SubtitleImage>, val waitingLines: Int) : RenderedFrame
-    public data class Empty(override val token: Long, override val generation: Long, override val nextChangeAtMs: Long?) : RenderedFrame
-    public data class Held(override val token: Long, override val generation: Long, override val nextChangeAtMs: Long?,
-                           val reason: HoldReason) : RenderedFrame
+	public val token: Long
+	public val generation: Long
+	public val nextChangeAtMs: Long? // null = no later event boundary
+
+	public data class Unchanged(
+		override val token: Long,
+		override val generation: Long,
+		override val nextChangeAtMs: Long?,
+	) : RenderedFrame
+
+	public data class Frame(
+		override val token: Long,
+		override val generation: Long,
+		override val nextChangeAtMs: Long?,
+		val images: List<SubtitleImage>,
+		val waitingLines: Int,
+	) : RenderedFrame
+
+	public data class Empty(
+		override val token: Long,
+		override val generation: Long,
+		override val nextChangeAtMs: Long?,
+	) : RenderedFrame
+
+	public data class Held(
+		override val token: Long,
+		override val generation: Long,
+		override val nextChangeAtMs: Long?,
+		val reason: HoldReason,
+	) : RenderedFrame
 }
+
 public enum class HoldReason { SurfaceTooSmall, EngineRestarting }

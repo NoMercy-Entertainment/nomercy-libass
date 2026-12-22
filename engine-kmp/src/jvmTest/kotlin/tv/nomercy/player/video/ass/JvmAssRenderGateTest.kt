@@ -8,8 +8,8 @@
 
 package tv.nomercy.player.video.ass
 
-import tv.nomercy.player.video.subtitles.AssRenderer
 import tv.nomercy.player.video.subtitles.AssFrame
+import tv.nomercy.player.video.subtitles.AssRenderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -35,88 +35,89 @@ private const val FRAME_HEIGHT = 1080
 // There a skip means the install stopped working and the whole desktop path went
 // untested behind a green tick.
 class JvmAssRenderGateTest {
+	private fun rendererOrSkip(): AssRenderer? =
+		LibassRequirement.rendererOrSkip()?.let {
+			assertNotNull(it, "no renderer on a platform that reports itself available")
+		}
 
-    private fun rendererOrSkip(): AssRenderer? = LibassRequirement.rendererOrSkip()?.let {
-        assertNotNull(it, "no renderer on a platform that reports itself available")
-    }
+	@Test
+	fun oneCueRasterizesVisiblePixelsAtItsOwnTimestamp() {
+		val renderer: AssRenderer = rendererOrSkip() ?: return
+		try {
+			renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
+			renderer.loadTrack(skeletonAss())
 
-    @Test
-    fun oneCueRasterizesVisiblePixelsAtItsOwnTimestamp() {
-        val renderer: AssRenderer = rendererOrSkip() ?: return
-        try {
-            renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
-            renderer.loadTrack(skeletonAss())
+			val frame: AssFrame =
+				assertNotNull(
+					renderer.render(INSIDE_CUE_MILLIS),
+					"libass drew nothing inside the cue's own time range",
+				)
 
-            val frame: AssFrame = assertNotNull(
-                renderer.render(INSIDE_CUE_MILLIS),
-                "libass drew nothing inside the cue's own time range",
-            )
+			assertTrue(frame.images.isNotEmpty(), "the frame carried no images")
+			assertTrue(
+				frame.images.any { image -> image.pixels.any { it.toInt() != 0 } },
+				"every image was fully transparent: the cue laid out but never rasterized",
+			)
+		} finally {
+			renderer.release()
+		}
+	}
 
-            assertTrue(frame.images.isNotEmpty(), "the frame carried no images")
-            assertTrue(
-                frame.images.any { image -> image.pixels.any { it.toInt() != 0 } },
-                "every image was fully transparent: the cue laid out but never rasterized",
-            )
-        } finally {
-            renderer.release()
-        }
-    }
+	@Test
+	fun nothingIsDrawnBeforeTheCueStarts() {
+		val renderer: AssRenderer = rendererOrSkip() ?: return
+		try {
+			renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
+			renderer.loadTrack(skeletonAss())
 
-    @Test
-    fun nothingIsDrawnBeforeTheCueStarts() {
-        val renderer: AssRenderer = rendererOrSkip() ?: return
-        try {
-            renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
-            renderer.loadTrack(skeletonAss())
+			val frame: AssFrame? = renderer.render(BEFORE_CUE_MILLIS)
 
-            val frame: AssFrame? = renderer.render(BEFORE_CUE_MILLIS)
+			assertEquals(emptyList(), frame?.images.orEmpty(), "a cue drew before its start time")
+		} finally {
+			renderer.release()
+		}
+	}
 
-            assertEquals(emptyList(), frame?.images.orEmpty(), "a cue drew before its start time")
-        } finally {
-            renderer.release()
-        }
-    }
+	@Test
+	fun theImagesCarryCoverageAndAPosition() {
+		// The struct's field order is the contract with C, and getting it wrong
+		// does not crash — it reads whatever bytes are next and draws the
+		// subtitle somewhere nonsensical. A position inside the frame and a
+		// stride that matches the width is what says the layout was read
+		// correctly rather than reinterpreted.
+		val renderer: AssRenderer = rendererOrSkip() ?: return
+		try {
+			renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
+			renderer.loadTrack(skeletonAss())
+			val frame: AssFrame = assertNotNull(renderer.render(INSIDE_CUE_MILLIS))
 
-    @Test
-    fun theImagesCarryCoverageAndAPosition() {
-        // The struct's field order is the contract with C, and getting it wrong
-        // does not crash — it reads whatever bytes are next and draws the
-        // subtitle somewhere nonsensical. A position inside the frame and a
-        // stride that matches the width is what says the layout was read
-        // correctly rather than reinterpreted.
-        val renderer: AssRenderer = rendererOrSkip() ?: return
-        try {
-            renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
-            renderer.loadTrack(skeletonAss())
-            val frame: AssFrame = assertNotNull(renderer.render(INSIDE_CUE_MILLIS))
+			for (image in frame.images) {
+				assertTrue(image.width in 1..FRAME_WIDTH, "image width ${image.width} is not on the frame")
+				assertTrue(image.height in 1..FRAME_HEIGHT, "image height ${image.height} is not on the frame")
+				assertTrue(image.stride >= image.width, "stride ${image.stride} is narrower than the image")
+				assertTrue(image.x in -FRAME_WIDTH..FRAME_WIDTH, "image x ${image.x} is nowhere near the frame")
+				assertTrue(image.y in -FRAME_HEIGHT..FRAME_HEIGHT, "image y ${image.y} is nowhere near the frame")
+				assertEquals(image.stride * image.height, image.pixels.size, "the coverage buffer is the wrong size")
+			}
+		} finally {
+			renderer.release()
+		}
+	}
 
-            for (image in frame.images) {
-                assertTrue(image.width in 1..FRAME_WIDTH, "image width ${image.width} is not on the frame")
-                assertTrue(image.height in 1..FRAME_HEIGHT, "image height ${image.height} is not on the frame")
-                assertTrue(image.stride >= image.width, "stride ${image.stride} is narrower than the image")
-                assertTrue(image.x in -FRAME_WIDTH..FRAME_WIDTH, "image x ${image.x} is nowhere near the frame")
-                assertTrue(image.y in -FRAME_HEIGHT..FRAME_HEIGHT, "image y ${image.y} is nowhere near the frame")
-                assertEquals(image.stride * image.height, image.pixels.size, "the coverage buffer is the wrong size")
-            }
-        } finally {
-            renderer.release()
-        }
-    }
+	@Test
+	fun aReleasedRendererDrawsNothingRatherThanCrashing() {
+		// Rendering into a freed libass context is a segfault that takes the JVM
+		// with it, and the crash log names neither this class nor the caller.
+		val renderer: AssRenderer = rendererOrSkip() ?: return
+		renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
+		renderer.loadTrack(skeletonAss())
+		renderer.release()
 
-    @Test
-    fun aReleasedRendererDrawsNothingRatherThanCrashing() {
-        // Rendering into a freed libass context is a segfault that takes the JVM
-        // with it, and the crash log names neither this class nor the caller.
-        val renderer: AssRenderer = rendererOrSkip() ?: return
-        renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
-        renderer.loadTrack(skeletonAss())
-        renderer.release()
+		assertEquals(null, renderer.render(INSIDE_CUE_MILLIS))
+	}
 
-        assertEquals(null, renderer.render(INSIDE_CUE_MILLIS))
-    }
-
-    @Test
-    fun theCuesFontNameChangesWhatIsDrawn() {
-        verifyAttachedFaces { assertNotNull(rendererOrSkip()) }
-    }
+	@Test
+	fun theCuesFontNameChangesWhatIsDrawn() {
+		verifyAttachedFaces { assertNotNull(rendererOrSkip()) }
+	}
 }

@@ -31,27 +31,27 @@ import kotlin.test.fail
 // payload, so the Linux job that installs the distribution package still says
 // so and still fails rather than skips.
 internal object LibassRequirement {
+	private const val VARIABLE = "NOMERCY_REQUIRE_LIBASS"
 
-    private const val VARIABLE = "NOMERCY_REQUIRE_LIBASS"
+	// The renderer, or null if this machine is allowed not to have one.
+	//
+	// Never returns null where the library was required — it fails first, with
+	// the reason libass itself gave, because "not installed" and "installed but
+	// the wrong ABI" need different fixes and the message is the only thing that
+	// tells them apart.
+	fun rendererOrSkip(): AssRenderer? {
+		val reason: String? = AssRenderers.whyUnavailable()
+		if (reason == null) return AssRenderers.create(AssPlatformContext())
 
-    // The renderer, or null if this machine is allowed not to have one.
-    //
-    // Never returns null where the library was required — it fails first, with
-    // the reason libass itself gave, because "not installed" and "installed but
-    // the wrong ABI" need different fixes and the message is the only thing that
-    // tells them apart.
-    fun rendererOrSkip(): AssRenderer? {
-        val reason: String? = AssRenderers.whyUnavailable()
-        if (reason == null) return AssRenderers.create(AssPlatformContext())
+		if (isRequired()) {
+			fail("libass was required on this host and is not usable: $reason")
+		}
 
-        if (isRequired()) {
-            fail("libass was required on this host and is not usable: $reason")
-        }
+		println("skipped: $reason")
+		return null
+	}
 
-        println("skipped: $reason")
-        return null
-    }
-
-    fun isRequired(): Boolean =
-        System.getenv(VARIABLE) == "1" || System.getProperty("os.name").let { it.startsWith("Windows") || it == "Linux" }
+	fun isRequired(): Boolean =
+		System.getenv(VARIABLE) == "1" ||
+			System.getProperty("os.name").let { it.startsWith("Windows") || it == "Linux" }
 }

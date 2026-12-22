@@ -1,3 +1,11 @@
+// -----------------------------------------------------------------------------
+//  Copyright (c) NoMercy Entertainment
+//
+//  Licensed under the Apache License, Version 2.0. See LICENSE for details.
+//
+//  SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
 package tv.nomercy.player.video.ass
 
 // libass resolves each exact face first. Its single default family
@@ -15,10 +23,14 @@ internal class FallbackFamily {
 	}
 
 	fun select(header: String) {
-		val styles = header.lineSequence().map { it.trim() }
-			.filter { it.startsWith("Style:", ignoreCase = true) }
-			.map { it.substringAfter(':').split(',', limit = 3) }
-			.filter { it.size >= 2 }.toList()
+		val styles =
+			header
+				.lineSequence()
+				.map { it.trim() }
+				.filter { it.startsWith("Style:", ignoreCase = true) }
+				.map { it.substringAfter(':').split(',', limit = 3) }
+				.filter { it.size >= 2 }
+				.toList()
 		val dialogue = styles.firstOrNull { it.first().trim().equals("default", ignoreCase = true) }
 		desired = style((dialogue ?: styles.firstOrNull())?.get(1).orEmpty())
 	}

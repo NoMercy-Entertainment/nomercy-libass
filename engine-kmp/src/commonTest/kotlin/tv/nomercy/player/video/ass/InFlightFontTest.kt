@@ -1,3 +1,11 @@
+// -----------------------------------------------------------------------------
+//  Copyright (c) NoMercy Entertainment
+//
+//  Licensed under the Apache License, Version 2.0. See LICENSE for details.
+//
+//  SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
 package tv.nomercy.player.video.ass
 
 import kotlinx.coroutines.CompletableDeferred
@@ -15,50 +23,53 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class InFlightFontTest {
-    @Test
-    fun lateFontsSurviveBothFetchesAndOnlyBelongToTheirOwnTrack() = runTest {
-        val sink = RecordingRenderer()
-        val script = CompletableDeferred<ByteArray>()
-        val font = CompletableDeferred<ByteArray>()
-        val engine = LibassEngine(sink) { url, _ -> if (url == "cue") script.await() else font.await() }
-        val track = TrackInput("cue", TrackSource.Url("cue"), FontSources(urls = listOf("third.ttf")))
-        val load = async { engine.loadTrack(track) }
-        testScheduler.runCurrent()
-        engine.addFontLate("first.ttf", byteArrayOf(1))
-        script.complete(skeletonAss().encodeToByteArray())
-        testScheduler.runCurrent()
-        assertEquals(1, sink.parses)
-        assertEquals(listOf("first"), sink.added)
-        engine.addFontLate("second.ttf", byteArrayOf(2))
-        font.complete(fontWithNames("Third", "Third"))
-        assertEquals(3, load.await().fontsNow)
-        assertEquals(listOf("first.ttf", "second.ttf", "third.ttf"), engine.loadedFonts)
-        assertEquals(3, engine.stats().fonts)
-        assertEquals(3, sink.added.size)
-        assertEquals(1, sink.parses)
-        engine.loadTrack(TrackInput("next", TrackSource.Text(skeletonAss())))
-        assertTrue(sink.added.isEmpty())
-        assertTrue(engine.loadedFonts.isEmpty())
-        engine.close()
-    }
+	@Test
+	fun lateFontsSurviveBothFetchesAndOnlyBelongToTheirOwnTrack() =
+		runTest {
+			val sink = RecordingRenderer()
+			val script = CompletableDeferred<ByteArray>()
+			val font = CompletableDeferred<ByteArray>()
+			val engine = LibassEngine(sink) { url, _ -> if (url == "cue") script.await() else font.await() }
+			val track = TrackInput("cue", TrackSource.Url("cue"), FontSources(urls = listOf("third.ttf")))
+			val load = async { engine.loadTrack(track) }
+			testScheduler.runCurrent()
+			engine.addFontLate("first.ttf", byteArrayOf(1))
+			script.complete(skeletonAss().encodeToByteArray())
+			testScheduler.runCurrent()
+			assertEquals(1, sink.parses)
+			assertEquals(listOf("first"), sink.added)
+			engine.addFontLate("second.ttf", byteArrayOf(2))
+			font.complete(fontWithNames("Third", "Third"))
+			assertEquals(3, load.await().fontsNow)
+			assertEquals(listOf("first.ttf", "second.ttf", "third.ttf"), engine.loadedFonts)
+			assertEquals(3, engine.stats().fonts)
+			assertEquals(3, sink.added.size)
+			assertEquals(1, sink.parses)
+			engine.loadTrack(TrackInput("next", TrackSource.Text(skeletonAss())))
+			assertTrue(sink.added.isEmpty())
+			assertTrue(engine.loadedFonts.isEmpty())
+			engine.close()
+		}
 
-    @Test
-    fun rejectedSubtitleReleasesFontsRegisteredDuringDownload() = runTest {
-        val sink = RecordingRenderer()
-        val script = CompletableDeferred<ByteArray>()
-        val engine = LibassEngine(sink) { _, _ -> script.await() }
-        val load = async {
-            assertFailsWith<RendererError> { engine.loadTrack(TrackInput("cue", TrackSource.Url("cue"))) }
-        }
-        testScheduler.runCurrent()
-        engine.addFontLate("first.ttf", byteArrayOf(1))
-        assertEquals(1, sink.added.size)
-        script.complete("invalid".encodeToByteArray())
-        load.await()
-        assertTrue(sink.added.isEmpty())
-        assertTrue(engine.loadedFonts.isEmpty())
-        assertEquals(0, engine.stats().fonts)
-        assertEquals(0, sink.parses)
-        engine.close()
-    }
+	@Test
+	fun rejectedSubtitleReleasesFontsRegisteredDuringDownload() =
+		runTest {
+			val sink = RecordingRenderer()
+			val script = CompletableDeferred<ByteArray>()
+			val engine = LibassEngine(sink) { _, _ -> script.await() }
+			val load =
+				async {
+					assertFailsWith<RendererError> { engine.loadTrack(TrackInput("cue", TrackSource.Url("cue"))) }
+				}
+			testScheduler.runCurrent()
+			engine.addFontLate("first.ttf", byteArrayOf(1))
+			assertEquals(1, sink.added.size)
+			script.complete("invalid".encodeToByteArray())
+			load.await()
+			assertTrue(sink.added.isEmpty())
+			assertTrue(engine.loadedFonts.isEmpty())
+			assertEquals(0, engine.stats().fonts)
+			assertEquals(0, sink.parses)
+			engine.close()
+		}
 }

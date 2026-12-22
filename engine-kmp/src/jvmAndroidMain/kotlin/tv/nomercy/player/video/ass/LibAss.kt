@@ -8,7 +8,9 @@
 
 package tv.nomercy.player.video.ass
 
+import com.sun.jna.FunctionMapper
 import com.sun.jna.Library
+import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 
@@ -21,59 +23,109 @@ import com.sun.jna.Structure
 // Every pointer is opaque. The structs behind ASS_Library, ASS_Renderer and
 // ASS_Track are private to libass, and reaching into them is how a binding
 // breaks on a point release.
-@Suppress("FunctionNaming", "FunctionParameterNaming", "LongParameterList")
 internal interface LibAss : Library {
+	companion object {
+		private val upperCase = Regex("[A-Z]")
+		private val symbols =
+			FunctionMapper { _, method ->
+				method.name.replace(upperCase) { "_" + it.value.lowercase() }
+			}
 
-    fun ass_library_init(): Pointer?
-    fun ass_library_done(library: Pointer)
+		fun load(name: String): LibAss =
+			Native.load(name, LibAss::class.java, mapOf(Library.OPTION_FUNCTION_MAPPER to symbols))
+	}
 
-    // name is a label for the embedded blob. libass matches a style's font
-    // against the family recorded inside the data, not against this.
-    fun ass_add_font(library: Pointer, name: String, data: ByteArray, dataSize: Int)
+	fun assLibraryInit(): Pointer?
 
-    fun ass_renderer_init(library: Pointer): Pointer?
-    fun ass_renderer_done(renderer: Pointer)
+	fun assLibraryDone(library: Pointer)
 
-    fun ass_set_extract_fonts(library: Pointer, enabled: Int)
-    fun ass_set_frame_size(renderer: Pointer, w: Int, h: Int)
-    fun ass_set_storage_size(renderer: Pointer, w: Int, h: Int)
+	// name is a label for the embedded blob. libass matches a style's font
+	// against the family recorded inside the data, not against this.
+	fun assAddFont(
+		library: Pointer,
+		name: String,
+		data: ByteArray,
+		dataSize: Int,
+	)
 
-    fun ass_set_font_scale(renderer: Pointer, fontScale: Double)
+	fun assRendererInit(library: Pointer): Pointer?
 
-    // bits is an ASS_OverrideBits mask. With SELECTIVE_FONT_SCALE set, the font
-    // scale applies to dialogue only and a positioned sign keeps its size.
-    fun ass_set_selective_style_override_enabled(renderer: Pointer, bits: Int)
+	fun assRendererDone(renderer: Pointer)
 
-    // Without this call libass has no font provider and renders nothing. It is
-    // not optional and it is easy to miss, because every other call succeeds.
-    fun ass_set_fonts(
-        renderer: Pointer,
-        defaultFont: String?,
-        defaultFamily: String?,
-        defaultFontProvider: Int,
-        config: String?,
-        update: Int,
-    )
+	fun assSetExtractFonts(
+		library: Pointer,
+		enabled: Int,
+	)
 
-    // The same two limits Android's tiers set. libass defaults to 128MB of
-    // bitmap cache, which is a number chosen for a desktop with headroom and
-    // ruinous anywhere else — and the desktop drop-in ends up inside consumer
-    // applications with budgets of their own.
-    //
-    // bitmapMaxMegabytes is megabytes, not bytes. Passing bytes asks for a cache
-    // a million times the intended size, which libass accepts.
-    fun ass_set_cache_limits(renderer: Pointer, glyphMax: Int, bitmapMaxMegabytes: Int)
+	fun assSetFrameSize(
+		renderer: Pointer,
+		w: Int,
+		h: Int,
+	)
 
-    // Drops every font added to the library. A queue advancing to a title with
-    // its own attached fonts otherwise resolves against the previous one's, and
-    // that failure is silent: the cue renders in a face that exists rather than
-    // the one the disc carried.
-    fun ass_clear_fonts(library: Pointer)
+	fun assSetStorageSize(
+		renderer: Pointer,
+		w: Int,
+		h: Int,
+	)
 
-    fun ass_read_memory(library: Pointer, buf: ByteArray, bufSize: Int, codepage: String?): Pointer?
-    fun ass_free_track(track: Pointer)
+	fun assSetFontScale(
+		renderer: Pointer,
+		fontScale: Double,
+	)
 
-    fun ass_render_frame(renderer: Pointer, track: Pointer, now: Long, detectChange: IntArray?): Pointer?
+	// bits is an ASS_OverrideBits mask. With SELECTIVE_FONT_SCALE set, the font
+	// scale applies to dialogue only and a positioned sign keeps its size.
+	fun assSetSelectiveStyleOverrideEnabled(
+		renderer: Pointer,
+		bits: Int,
+	)
+
+	// Without this call libass has no font provider and renders nothing. It is
+	// not optional and it is easy to miss, because every other call succeeds.
+	fun assSetFonts(
+		renderer: Pointer,
+		defaultFont: String?,
+		defaultFamily: String?,
+		defaultFontProvider: Int,
+		config: String?,
+		update: Int,
+	)
+
+	// The same two limits Android's tiers set. libass defaults to 128MB of
+	// bitmap cache, which is a number chosen for a desktop with headroom and
+	// ruinous anywhere else — and the desktop drop-in ends up inside consumer
+	// applications with budgets of their own.
+	//
+	// bitmapMaxMegabytes is megabytes, not bytes. Passing bytes asks for a cache
+	// a million times the intended size, which libass accepts.
+	fun assSetCacheLimits(
+		renderer: Pointer,
+		glyphMax: Int,
+		bitmapMaxMegabytes: Int,
+	)
+
+	// Drops every font added to the library. A queue advancing to a title with
+	// its own attached fonts otherwise resolves against the previous one's, and
+	// that failure is silent: the cue renders in a face that exists rather than
+	// the one the disc carried.
+	fun assClearFonts(library: Pointer)
+
+	fun assReadMemory(
+		library: Pointer,
+		buf: ByteArray,
+		bufSize: Int,
+		codepage: String?,
+	): Pointer?
+
+	fun assFreeTrack(track: Pointer)
+
+	fun assRenderFrame(
+		renderer: Pointer,
+		track: Pointer,
+		now: Long,
+		detectChange: IntArray?,
+	): Pointer?
 }
 
 // The head of a linked list of rasterized runs, in libass's own field order.
@@ -82,32 +134,34 @@ internal interface LibAss : Library {
 // happen to be there — a subtitle drawn at a nonsense position rather than a
 // crash, which is far harder to notice.
 @Structure.FieldOrder("w", "h", "stride", "bitmap", "color", "dstX", "dstY", "next", "type")
-internal open class AssImageStruct(pointer: Pointer? = null) : Structure(pointer) {
-    @JvmField var w: Int = 0
+internal open class AssImageStruct(
+	pointer: Pointer? = null,
+) : Structure(pointer) {
+	@JvmField var w: Int = 0
 
-    @JvmField var h: Int = 0
+	@JvmField var h: Int = 0
 
-    @JvmField var stride: Int = 0
+	@JvmField var stride: Int = 0
 
-    // 8-bit coverage, one byte per pixel, `stride` wide. Not RGBA: the colour is
-    // a separate field the surface multiplies in.
-    @JvmField var bitmap: Pointer? = null
+	// 8-bit coverage, one byte per pixel, `stride` wide. Not RGBA: the colour is
+	// a separate field the surface multiplies in.
+	@JvmField var bitmap: Pointer? = null
 
-    @JvmField var color: Int = 0
+	@JvmField var color: Int = 0
 
-    @JvmField var dstX: Int = 0
+	@JvmField var dstX: Int = 0
 
-    @JvmField var dstY: Int = 0
+	@JvmField var dstY: Int = 0
 
-    @JvmField var next: Pointer? = null
+	@JvmField var next: Pointer? = null
 
-    @JvmField var type: Int = 0
+	@JvmField var type: Int = 0
 
-    internal fun offset(field: String): Long = fieldOffset(field).toLong()
+	internal fun offset(field: String): Long = fieldOffset(field).toLong()
 
-    init {
-        if (pointer != null) read()
-    }
+	init {
+		if (pointer != null) read()
+	}
 }
 
 // AUTODETECT, which is CoreText on macOS and fontconfig on Linux. Both find the

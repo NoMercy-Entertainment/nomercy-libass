@@ -22,36 +22,35 @@ import kotlin.test.assertEquals
 // resolution and scaling the result — which it can only do if the renderer says
 // what that resolution is.
 class JvmAssStorageSizeTest {
+	@Test
+	fun aLoadedTrackReportsTheResolutionItWasAuthoredAgainst() {
+		val renderer: AssRenderer = LibassRequirement.rendererOrSkip() ?: return
+		try {
+			renderer.frameSize(640, 360)
+			renderer.loadTrack(skeletonAss())
 
-    @Test
-    fun aLoadedTrackReportsTheResolutionItWasAuthoredAgainst() {
-        val renderer: AssRenderer = LibassRequirement.rendererOrSkip() ?: return
-        try {
-            renderer.frameSize(640, 360)
-            renderer.loadTrack(skeletonAss())
+			assertEquals(
+				AssSize(1920, 1080),
+				renderer.storageSize(),
+				"the track declares PlayRes 1920x1080 and the renderer forgot it",
+			)
+		} finally {
+			renderer.release()
+		}
+	}
 
-            assertEquals(
-                AssSize(1920, 1080),
-                renderer.storageSize(),
-                "the track declares PlayRes 1920x1080 and the renderer forgot it",
-            )
-        } finally {
-            renderer.release()
-        }
-    }
+	@Test
+	fun aHostThatKnowsTheVideoSizeOutranksTheScript() {
+		// And keeps outranking it. A track loaded afterwards must not quietly
+		// take the answer back to its own guess.
+		val renderer: AssRenderer = LibassRequirement.rendererOrSkip() ?: return
+		try {
+			renderer.storageSize(1280, 720)
+			renderer.loadTrack(skeletonAss())
 
-    @Test
-    fun aHostThatKnowsTheVideoSizeOutranksTheScript() {
-        // And keeps outranking it. A track loaded afterwards must not quietly
-        // take the answer back to its own guess.
-        val renderer: AssRenderer = LibassRequirement.rendererOrSkip() ?: return
-        try {
-            renderer.storageSize(1280, 720)
-            renderer.loadTrack(skeletonAss())
-
-            assertEquals(AssSize(1280, 720), renderer.storageSize())
-        } finally {
-            renderer.release()
-        }
-    }
+			assertEquals(AssSize(1280, 720), renderer.storageSize())
+		} finally {
+			renderer.release()
+		}
+	}
 }

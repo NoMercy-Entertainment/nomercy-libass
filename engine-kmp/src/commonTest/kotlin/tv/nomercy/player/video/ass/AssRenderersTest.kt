@@ -19,24 +19,23 @@ import kotlin.test.assertTrue
 // developer who reads the answer is the one wondering why the subtitles are
 // blank.
 class AssRenderersTest {
+	@Test
+	fun anUnavailableRendererExplainsItselfRatherThanReturningNothing() {
+		val reason: String? = AssRenderers.whyUnavailable()
 
-    @Test
-    fun anUnavailableRendererExplainsItselfRatherThanReturningNothing() {
-        val reason: String? = AssRenderers.whyUnavailable()
+		if (reason == null) return
+		assertTrue(reason.contains("libass"), "the reason does not mention libass: $reason")
+		assertTrue(reason.length > SHORT_REASON, "the reason is too short to act on: $reason")
+	}
 
-        if (reason == null) return
-        assertTrue(reason.contains("libass"), "the reason does not mention libass: $reason")
-        assertTrue(reason.length > SHORT_REASON, "the reason is too short to act on: $reason")
-    }
+	@Test
+	fun availabilityAndTheReasonAgree() {
+		// Two ways of asking the same question, and a caller will use whichever
+		// reads better at the call site. They must never disagree.
+		assertEquals(AssRenderers.whyUnavailable() == null, AssRenderers.isAvailable())
+	}
 
-    @Test
-    fun availabilityAndTheReasonAgree() {
-        // Two ways of asking the same question, and a caller will use whichever
-        // reads better at the call site. They must never disagree.
-        assertEquals(AssRenderers.whyUnavailable() == null, AssRenderers.isAvailable())
-    }
-
-    private companion object {
-        const val SHORT_REASON = 20
-    }
+	private companion object {
+		const val SHORT_REASON = 20
+	}
 }

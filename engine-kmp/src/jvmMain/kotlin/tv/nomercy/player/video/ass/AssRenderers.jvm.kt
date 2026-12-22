@@ -9,24 +9,25 @@
 package tv.nomercy.player.video.ass
 
 import tv.nomercy.player.video.subtitles.AssRenderer
-import com.sun.jna.Native
+
 public actual class AssPlatformContext
 
 public actual object AssRenderers {
-    private val binding: Result<LibAss> by lazy {
-        runCatching { Native.load("nomercy_ass", LibAss::class.java) }
-    }
-    private var failure: String? = null
+	private val binding: Result<LibAss> by lazy {
+		runCatching { LibAss.load("nomercy_ass") }
+	}
+	private var failure: String? = null
 
-    public actual fun create(context: AssPlatformContext): AssRenderer? {
-        val lib = binding.getOrNull() ?: return null
-        val handle = lib.ass_library_init() ?: run {
-            failure = "ass_library_init failed"
-            return null
-        }
-        failure = null
-        return NativeAssRenderer(lib, handle, 6000, 32)
-    }
+	public actual fun create(context: AssPlatformContext): AssRenderer? {
+		val lib = binding.getOrNull() ?: return null
+		val handle =
+			lib.assLibraryInit() ?: run {
+				failure = "ass_library_init failed"
+				return null
+			}
+		failure = null
+		return NativeAssRenderer(lib, handle, 6000, 32)
+	}
 
-    public actual fun whyUnavailable(): String? = binding.exceptionOrNull()?.message ?: failure
+	public actual fun whyUnavailable(): String? = binding.exceptionOrNull()?.message ?: failure
 }

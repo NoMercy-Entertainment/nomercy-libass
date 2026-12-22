@@ -17,49 +17,53 @@ import kotlin.test.assertNull
 // bytes per row. libass pads rows out to the stride, so the rows have to be
 // repacked or every row after the first shifts.
 class TightCoverageTest {
+	private fun run(
+		width: Int,
+		height: Int,
+		stride: Int,
+		pixels: ByteArray,
+	) = AssImage(
+		x = 0,
+		y = 0,
+		width = width,
+		height = height,
+		stride = stride,
+		colour = 0,
+		pixels = pixels,
+	)
 
-    private fun run(width: Int, height: Int, stride: Int, pixels: ByteArray) = AssImage(
-        x = 0,
-        y = 0,
-        width = width,
-        height = height,
-        stride = stride,
-        colour = 0,
-        pixels = pixels,
-    )
+	@Test
+	fun aPaddedRunComesOutWithEveryRowAtItsOwnColumns() {
+		// Width 5, height 3, stride 8: column value is x + 1, padding is 99.
+		val padded = ByteArray(8 * 3) { index -> if (index % 8 < 5) (index % 8 + 1).toByte() else 99 }
 
-    @Test
-    fun aPaddedRunComesOutWithEveryRowAtItsOwnColumns() {
-        // Width 5, height 3, stride 8: column value is x + 1, padding is 99.
-        val padded = ByteArray(8 * 3) { index -> if (index % 8 < 5) (index % 8 + 1).toByte() else 99 }
+		val tight: ByteArray? = tightCoverage(run(5, 3, 8, padded))
 
-        val tight: ByteArray? = tightCoverage(run(5, 3, 8, padded))
+		assertContentEquals(
+			ByteArray(15) { index -> (index % 5 + 1).toByte() },
+			tight,
+		)
+	}
 
-        assertContentEquals(
-            ByteArray(15) { index -> (index % 5 + 1).toByte() },
-            tight,
-        )
-    }
+	@Test
+	fun aLastRowThatStopsAtTheWidthStillCopies() {
+		// libass allocates stride * (h - 1) + w bytes: the last row is not padded.
+		val padded = ByteArray(8 * 2 + 5) { index -> if (index % 8 < 5) (index % 8 + 1).toByte() else 99 }
 
-    @Test
-    fun aLastRowThatStopsAtTheWidthStillCopies() {
-        // libass allocates stride * (h - 1) + w bytes: the last row is not padded.
-        val padded = ByteArray(8 * 2 + 5) { index -> if (index % 8 < 5) (index % 8 + 1).toByte() else 99 }
+		val tight: ByteArray? = tightCoverage(run(5, 3, 8, padded))
 
-        val tight: ByteArray? = tightCoverage(run(5, 3, 8, padded))
+		assertContentEquals(ByteArray(15) { index -> (index % 5 + 1).toByte() }, tight)
+	}
 
-        assertContentEquals(ByteArray(15) { index -> (index % 5 + 1).toByte() }, tight)
-    }
+	@Test
+	fun aTightRunIsCopiedAsIs() {
+		val pixels = ByteArray(15) { it.toByte() }
 
-    @Test
-    fun aTightRunIsCopiedAsIs() {
-        val pixels = ByteArray(15) { it.toByte() }
+		assertContentEquals(pixels, tightCoverage(run(5, 3, 5, pixels)))
+	}
 
-        assertContentEquals(pixels, tightCoverage(run(5, 3, 5, pixels)))
-    }
-
-    @Test
-    fun aRunShorterThanItsGeometryIsRefused() {
-        assertNull(tightCoverage(run(5, 3, 8, ByteArray(10))))
-    }
+	@Test
+	fun aRunShorterThanItsGeometryIsRefused() {
+		assertNull(tightCoverage(run(5, 3, 8, ByteArray(10))))
+	}
 }

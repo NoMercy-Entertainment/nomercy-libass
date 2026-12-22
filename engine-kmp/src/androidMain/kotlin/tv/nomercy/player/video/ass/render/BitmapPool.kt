@@ -25,51 +25,53 @@ import android.graphics.Bitmap
 // is reused only after the caller hands it back, and a caller that hands one
 // back too early gets a corrupted frame rather than a dead process.
 public class BitmapPool(
-    private val maxBytes: Int = MemoryTier.MEDIUM.bitmapPoolBytes,
+	private val maxBytes: Int = MemoryTier.MEDIUM.bitmapPoolBytes,
 ) {
+	private val available: MutableList<Bitmap> = mutableListOf()
 
-    private val available: MutableList<Bitmap> = mutableListOf()
+	private var pooledBytes: Int = 0
 
-    private var pooledBytes: Int = 0
+	// An exact-size match or a fresh one. Reusing a larger bitmap and drawing
+	// into part of it would leave the previous frame's pixels around the edges,
+	// which reads as a subtitle with a torn border.
+	public fun obtain(
+		width: Int,
+		height: Int,
+	): Bitmap {
+		val index: Int = available.indexOfFirst { it.width == width && it.height == height }
+		if (index < 0) return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
 
-    // An exact-size match or a fresh one. Reusing a larger bitmap and drawing
-    // into part of it would leave the previous frame's pixels around the edges,
-    // which reads as a subtitle with a torn border.
-    public fun obtain(width: Int, height: Int): Bitmap {
-        val index: Int = available.indexOfFirst { it.width == width && it.height == height }
-        if (index < 0) return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+		val reused: Bitmap = available.removeAt(index)
+		pooledBytes -= reused.byteCount
+		reused.eraseColor(0)
+		return reused
+	}
 
-        val reused: Bitmap = available.removeAt(index)
-        pooledBytes -= reused.byteCount
-        reused.eraseColor(0)
-        return reused
-    }
+	// Handing a frame back once the surface has stopped drawing it.
+	//
+	// A frame that does not fit the budget is dropped rather than recycled, and
+	// dropping means letting go of the reference: the collector frees it when
+	// nothing is drawing it, which is exactly the guarantee an explicit recycle
+	// cannot give.
+	public fun release(bitmap: Bitmap) {
+		if (bitmap.isRecycled || bitmap.config != Bitmap.Config.ARGB_8888) return
 
-    // Handing a frame back once the surface has stopped drawing it.
-    //
-    // A frame that does not fit the budget is dropped rather than recycled, and
-    // dropping means letting go of the reference: the collector frees it when
-    // nothing is drawing it, which is exactly the guarantee an explicit recycle
-    // cannot give.
-    public fun release(bitmap: Bitmap) {
-        if (bitmap.isRecycled || bitmap.config != Bitmap.Config.ARGB_8888) return
+		// By identity, and only because a device test caught it. A caller that
+		// releases the same frame on two paths — a normal-teardown path and an
+		// error path — otherwise puts it in the pool twice, and the next two
+		// cues are handed the same bitmap and draw both onto it.
+		if (available.any { it === bitmap }) return
 
-        // By identity, and only because a device test caught it. A caller that
-        // releases the same frame on two paths — a normal-teardown path and an
-        // error path — otherwise puts it in the pool twice, and the next two
-        // cues are handed the same bitmap and draw both onto it.
-        if (available.any { it === bitmap }) return
+		if (pooledBytes + bitmap.byteCount > maxBytes) return
 
-        if (pooledBytes + bitmap.byteCount > maxBytes) return
+		available.add(bitmap)
+		pooledBytes += bitmap.byteCount
+	}
 
-        available.add(bitmap)
-        pooledBytes += bitmap.byteCount
-    }
+	public fun clear() {
+		available.clear()
+		pooledBytes = 0
+	}
 
-    public fun clear() {
-        available.clear()
-        pooledBytes = 0
-    }
-
-    public fun pooledByteCount(): Int = pooledBytes
+	public fun pooledByteCount(): Int = pooledBytes
 }

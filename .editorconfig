@@ -1,0 +1,67 @@
+# The one whitespace source for every language. Copy it unchanged to the repo root.
+# Indent is one tab, shown 4 columns wide, in every format that allows tabs (decided 2026-12-14).
+# YAML allows no tabs and Markdown renders them as code blocks, so those two use 4 spaces.
+# Per language: line length comes from the repo that already wrote it down.
+#   TypeScript and data files: tabs, 100 columns (strict-typescript .editorconfig:1-8)
+#   C#, C and C++: tabs, width 4 (nomercy-media-server .editorconfig:1-4)
+#   Kotlin: tabs, width 4 (nomercy-player-kmp packages/core/conformance-kit/ContractFixture.kt:34)
+#   Shell: tabs (shfmt -i 0 reads indent_style = tab)
+# C# style keys and diagnostics do not live here. They live in csharp/.globalconfig.
+# The one exception is the path-scoped exemption for generated migrations below.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = tab
+indent_size = tab
+tab_width = 4
+
+[*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,vue,css,scss,sass,less,styl,json,html}]
+indent_style = tab
+indent_size = tab
+tab_width = 4
+max_line_length = 100
+
+[*.{yml,yaml,md}]
+indent_style = space
+indent_size = 4
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{cs,csx,razor,cshtml,xaml,axaml,xsd,resx,csproj,props,targets}]
+indent_style = tab
+indent_size = tab
+tab_width = 4
+
+[*.{c,cc,cpp,cxx,h,hh,hpp,hxx}]
+indent_style = tab
+indent_size = tab
+tab_width = 4
+max_line_length = 100
+
+# Generated EF Core migrations carry tool-written usings. A global config cannot hold a
+# path-scoped section, so this one exemption lives here.
+[**/Migrations/*.cs]
+dotnet_diagnostic.IDE0005.severity = none
+
+[*.{kt,kts}]
+indent_style = tab
+indent_size = tab
+tab_width = 4
+max_line_length = 120
+ktlint_code_style = ktlint_official
+ij_kotlin_allow_trailing_comma = true
+ij_kotlin_allow_trailing_comma_on_call_site = true
+ktlint_function_naming_ignore_when_annotated_with = Composable
+
+[*.{sh,bash}]
+indent_style = tab
+indent_size = tab
+tab_width = 4
+shell_variant = bash
+binary_next_line = true
+switch_case_indent = true

@@ -29,6 +29,23 @@ jobs:
           git ls-files -z '*.sh' | xargs -0 shellcheck -x -P SCRIPTDIR
           actionlint
 
+  kotlin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Check Kotlin sources, tests and Gradle scripts
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/ktlint" https://github.com/pinterest/ktlint/releases/download/1.5.0/ktlint
+          echo "a16be01dcc480aab2f55f444b620142152f66e31564b3b9376506d624c28a2ad  $RUNNER_TEMP/ktlint" | sha256sum -c -
+          java -jar "$RUNNER_TEMP/ktlint" --relative '**/*.kt' '**/*.kts'
+
   web:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

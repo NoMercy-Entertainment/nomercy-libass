@@ -17,12 +17,12 @@ import kotlinx.coroutines.launch
 // subtitle at exactly the transparency it should not have, which for the common
 // fully-opaque case means drawing nothing at all.
 public fun assArgbOf(libassColour: Int): Int {
-    val red: Int = (libassColour ushr RED_BYTE) and BYTE_MASK
-    val green: Int = (libassColour ushr GREEN_BYTE) and BYTE_MASK
-    val blue: Int = (libassColour ushr BLUE_BYTE) and BYTE_MASK
-    val alpha: Int = BYTE_MASK - (libassColour and BYTE_MASK)
+	val red: Int = (libassColour ushr RED_BYTE) and BYTE_MASK
+	val green: Int = (libassColour ushr GREEN_BYTE) and BYTE_MASK
+	val blue: Int = (libassColour ushr BLUE_BYTE) and BYTE_MASK
+	val alpha: Int = BYTE_MASK - (libassColour and BYTE_MASK)
 
-    return (alpha shl ALPHA_SHIFT) or (red shl RED_SHIFT) or (green shl GREEN_SHIFT) or blue
+	return (alpha shl ALPHA_SHIFT) or (red shl RED_SHIFT) or (green shl GREEN_SHIFT) or blue
 }
 
 /**
@@ -46,9 +46,9 @@ public fun assArgbOf(libassColour: Int): Int {
  * contract.
  */
 public fun compositeAssFrame(
-    images: List<AssImage>,
-    width: Int,
-    height: Int,
+	images: List<AssImage>,
+	width: Int,
+	height: Int,
 ): IntArray = AssFrameCompositor().composite(images, width, height)
 
 /**
@@ -74,274 +74,309 @@ public fun compositeAssFrame(
  * layer holds a mutex across the whole of one frame for that window.
  */
 public class AssFrameCompositor {
+	private var buffers: Array<IntArray> = emptyArray()
+	private var current: Int = 0
+	private var width: Int = 0
+	private var height: Int = 0
+	private var generation: Int = 0
 
-    private var buffers: Array<IntArray> = emptyArray()
-    private var current: Int = 0
-    private var width: Int = 0
-    private var height: Int = 0
-    private var generation: Int = 0
+	// What was written into each buffer, so the next use of it clears that and
+	// nothing else. Per buffer rather than per frame: a buffer comes back round
+	// two frames later and it is still holding what IT was given, not what the
+	// frame in between drew.
+	private var drawn: Array<AssChangedRows> = emptyArray()
 
-    // What was written into each buffer, so the next use of it clears that and
-    // nothing else. Per buffer rather than per frame: a buffer comes back round
-    // two frames later and it is still holding what IT was given, not what the
-    // frame in between drew.
-    private var drawn: Array<AssChangedRows> = emptyArray()
+	// The union of what this buffer held and what was just drawn into it, which
+	// is what a surface has to copy. One instance reused: only the frame just
+	// returned may read it, and that is the frame holding it.
+	private var changed: AssChangedRows = AssChangedRows.none()
 
-    // The union of what this buffer held and what was just drawn into it, which
-    // is what a surface has to copy. One instance reused: only the frame just
-    // returned may read it, and that is the frame holding it.
-    private var changed: AssChangedRows = AssChangedRows.none()
+	/**
+	 * The pixels, and everything a surface needs to avoid copying all of them.
+	 *
+	 * One value rather than three properties read after the fact: a caller that
+	 * takes the pixels from one frame and the region from the next draws a
+	 * subtitle half a frame late, and nothing about three separate properties
+	 * says they may not be mixed.
+	 */
+	public fun render(
+		images: List<AssImage>,
+		frameWidth: Int,
+		frameHeight: Int,
+	): AssSurfaceFrame {
+		val pixels: IntArray = composite(images, frameWidth, frameHeight)
+		return AssSurfaceFrame(pixels, current, generation, changed)
+	}
 
-    /**
-     * The pixels, and everything a surface needs to avoid copying all of them.
-     *
-     * One value rather than three properties read after the fact: a caller that
-     * takes the pixels from one frame and the region from the next draws a
-     * subtitle half a frame late, and nothing about three separate properties
-     * says they may not be mixed.
-     */
-    public fun render(images: List<AssImage>, frameWidth: Int, frameHeight: Int): AssSurfaceFrame {
-        val pixels: IntArray = composite(images, frameWidth, frameHeight)
-        return AssSurfaceFrame(pixels, current, generation, changed)
-    }
+	/**
+	 * The same as [render], with the blending spread over [bands] strips.
+	 *
+	 * Eight by default. Each strip writes disjoint rows in script order.
+	 */
+	public suspend fun renderParallel(
+		images: List<AssImage>,
+		frameWidth: Int,
+		frameHeight: Int,
+		bands: Int = DEFAULT_BANDS,
+	): AssSurfaceFrame {
+		val pixels: IntArray = compositeParallel(images, frameWidth, frameHeight, bands)
+		return AssSurfaceFrame(pixels, current, generation, changed)
+	}
 
-    /**
-     * The same as [render], with the blending spread over [bands] strips.
-     *
-     * Eight by default. Each strip writes disjoint rows in script order.
-     */
-    public suspend fun renderParallel(
-        images: List<AssImage>,
-        frameWidth: Int,
-        frameHeight: Int,
-        bands: Int = DEFAULT_BANDS,
-    ): AssSurfaceFrame {
-        val pixels: IntArray = compositeParallel(images, frameWidth, frameHeight, bands)
-        return AssSurfaceFrame(pixels, current, generation, changed)
-    }
+	public fun composite(
+		images: List<AssImage>,
+		frameWidth: Int,
+		frameHeight: Int,
+	): IntArray {
+		val safeWidth: Int = if (frameWidth > 0) frameWidth else 1
+		val safeHeight: Int = if (frameHeight > 0) frameHeight else 1
+		resize(safeWidth, safeHeight)
 
-    public fun composite(images: List<AssImage>, frameWidth: Int, frameHeight: Int): IntArray {
-        val safeWidth: Int = if (frameWidth > 0) frameWidth else 1
-        val safeHeight: Int = if (frameHeight > 0) frameHeight else 1
-        resize(safeWidth, safeHeight)
+		current = (current + 1) % BUFFER_COUNT
+		val pixels: IntArray = buffers[current]
+		val stale: AssChangedRows = drawn[current]
 
-        current = (current + 1) % BUFFER_COUNT
-        val pixels: IntArray = buffers[current]
-        val stale: AssChangedRows = drawn[current]
+		clear(pixels, stale)
 
-        clear(pixels, stale)
+		// The union starts as what was cleared, because a surface copying only
+		// what was DRAWN keeps the previous occupant of this buffer wherever
+		// the new frame does not reach — which on screen is a subtitle that has
+		// gone still showing.
+		changed.replaceWith(stale)
 
-        // The union starts as what was cleared, because a surface copying only
-        // what was DRAWN keeps the previous occupant of this buffer wherever
-        // the new frame does not reach — which on screen is a subtitle that has
-        // gone still showing.
-        changed.replaceWith(stale)
+		stale.reset()
+		val whole = Band(stale, top = 0, bottom = safeHeight - 1, palette = serialPalette)
+		for (image in images) {
+			blit(Surface(pixels, safeWidth, safeHeight), image, whole)
+		}
+		changed.absorb(stale)
 
-        stale.reset()
-        val whole = Band(stale, top = 0, bottom = safeHeight - 1, palette = serialPalette)
-        for (image in images) {
-            blit(Surface(pixels, safeWidth, safeHeight), image, whole)
-        }
-        changed.absorb(stale)
+		return pixels
+	}
 
-        return pixels
-    }
+	/**
+	 * The same frame, composited across [bands] horizontal strips at once.
+	 *
+	 * A pixel belongs to exactly one strip and the runs are applied to each
+	 * strip in the order libass gave them, so the result is the same image the
+	 * single-threaded path produces — an outline still goes under the glyph it
+	 * outlines. Parallel over ROWS rather than over runs for that reason:
+	 * splitting the runs would let two threads blend the same pixel and the
+	 * order they landed in would be whichever finished first.
+	 *
+	 * No Game No Life's ending is the case that needs it. Two hundred and
+	 * twenty-five runs over an eighth of the screen cost 4ms of blending a
+	 * frame, and 4ms is a quarter of a 60fps budget spent on subtitles alone.
+	 */
+	public suspend fun compositeParallel(
+		images: List<AssImage>,
+		frameWidth: Int,
+		frameHeight: Int,
+		bands: Int,
+	): IntArray {
+		if (bands <= 1) return composite(images, frameWidth, frameHeight)
 
-    /**
-     * The same frame, composited across [bands] horizontal strips at once.
-     *
-     * A pixel belongs to exactly one strip and the runs are applied to each
-     * strip in the order libass gave them, so the result is the same image the
-     * single-threaded path produces — an outline still goes under the glyph it
-     * outlines. Parallel over ROWS rather than over runs for that reason:
-     * splitting the runs would let two threads blend the same pixel and the
-     * order they landed in would be whichever finished first.
-     *
-     * No Game No Life's ending is the case that needs it. Two hundred and
-     * twenty-five runs over an eighth of the screen cost 4ms of blending a
-     * frame, and 4ms is a quarter of a 60fps budget spent on subtitles alone.
-     */
-    public suspend fun compositeParallel(
-        images: List<AssImage>,
-        frameWidth: Int,
-        frameHeight: Int,
-        bands: Int,
-    ): IntArray {
-        if (bands <= 1) return composite(images, frameWidth, frameHeight)
+		val safeWidth: Int = if (frameWidth > 0) frameWidth else 1
+		val safeHeight: Int = if (frameHeight > 0) frameHeight else 1
+		resize(safeWidth, safeHeight)
 
-        val safeWidth: Int = if (frameWidth > 0) frameWidth else 1
-        val safeHeight: Int = if (frameHeight > 0) frameHeight else 1
-        resize(safeWidth, safeHeight)
+		current = (current + 1) % BUFFER_COUNT
+		val pixels: IntArray = buffers[current]
+		val stale: AssChangedRows = drawn[current]
 
-        current = (current + 1) % BUFFER_COUNT
-        val pixels: IntArray = buffers[current]
-        val stale: AssChangedRows = drawn[current]
+		clear(pixels, stale)
+		changed.replaceWith(stale)
+		stale.reset()
 
-        clear(pixels, stale)
-        changed.replaceWith(stale)
-        stale.reset()
+		// A span set per band, merged after. One shared set would be written by
+		// every band at once, and its top and bottom are read-modify-write.
+		val strips: Int = minOf(bands, safeHeight)
+		val rows: Int = (safeHeight + strips - 1) / strips
+		val perBand: Array<AssChangedRows> = bandRows(strips, safeHeight)
 
-        // A span set per band, merged after. One shared set would be written by
-        // every band at once, and its top and bottom are read-modify-write.
-        val strips: Int = minOf(bands, safeHeight)
-        val rows: Int = (safeHeight + strips - 1) / strips
-        val perBand: Array<AssChangedRows> = bandRows(strips, safeHeight)
+		// The caller takes the first strip itself and hands away the rest.
+		//
+		// A frame ends when its LAST strip does, so every strip that has to be
+		// picked up by another thread is one more chance for the frame to wait
+		// on a worker the operating system has not scheduled yet. Handing away
+		// all eight and idling means the fastest possible frame still costs a
+		// dispatch and a wake-up; doing one strip here removes both from the
+		// critical path and leaves the caller busy instead of parked.
+		var finished = false
+		try {
+			spread(Surface(pixels, safeWidth, safeHeight), images, Strips(strips, rows, perBand))
+			finished = true
+		} finally {
+			// Aborted: some bands drew and none were recorded. Wipe the buffer and
+			// make every surface copy it whole, or those pixels are never cleared.
+			if (!finished) {
+				pixels.fill(0)
+				generation++
+			}
+		}
 
-        // The caller takes the first strip itself and hands away the rest.
-        //
-        // A frame ends when its LAST strip does, so every strip that has to be
-        // picked up by another thread is one more chance for the frame to wait
-        // on a worker the operating system has not scheduled yet. Handing away
-        // all eight and idling means the fastest possible frame still costs a
-        // dispatch and a wake-up; doing one strip here removes both from the
-        // critical path and leaves the caller busy instead of parked.
-        var finished = false
-        try {
-            spread(Surface(pixels, safeWidth, safeHeight), images, Strips(strips, rows, perBand))
-            finished = true
-        } finally {
-            // Aborted: some bands drew and none were recorded. Wipe the buffer and
-            // make every surface copy it whole, or those pixels are never cleared.
-            if (!finished) {
-                pixels.fill(0)
-                generation++
-            }
-        }
+		for (band in perBand) {
+			stale.absorb(band)
+		}
+		changed.absorb(stale)
 
-        for (band in perBand) {
-            stale.absorb(band)
-        }
-        changed.absorb(stale)
+		return pixels
+	}
 
-        return pixels
-    }
+	// The caller takes the first strip itself and hands away the rest.
+	//
+	// A frame ends when its LAST strip does, so every strip that has to be
+	// picked up by another thread is one more chance for the frame to wait on a
+	// worker the operating system has not scheduled yet. Handing away all eight
+	// and idling means the fastest possible frame still costs a dispatch and a
+	// wake-up; doing one strip here removes both from the critical path and
+	// leaves the caller busy instead of parked.
+	private suspend fun spread(
+		surface: Surface,
+		images: List<AssImage>,
+		strips: Strips,
+	) {
+		coroutineScope {
+			for (band in 1 until strips.count) {
+				val top: Int = band * strips.rows
+				val bottom: Int = minOf(top + strips.rows, surface.height) - 1
+				if (top > bottom) continue
 
-    // The caller takes the first strip itself and hands away the rest.
-    //
-    // A frame ends when its LAST strip does, so every strip that has to be
-    // picked up by another thread is one more chance for the frame to wait on a
-    // worker the operating system has not scheduled yet. Handing away all eight
-    // and idling means the fastest possible frame still costs a dispatch and a
-    // wake-up; doing one strip here removes both from the critical path and
-    // leaves the caller busy instead of parked.
-    private suspend fun spread(surface: Surface, images: List<AssImage>, strips: Strips) {
-        coroutineScope {
-            for (band in 1 until strips.count) {
-                val top: Int = band * strips.rows
-                val bottom: Int = minOf(top + strips.rows, surface.height) - 1
-                if (top > bottom) continue
+				launch(Dispatchers.Default) {
+					paint(surface, images, Band(strips.spans[band], top, bottom, palettes[band]))
+				}
+			}
 
-                launch(Dispatchers.Default) {
-                    paint(surface, images, Band(strips.spans[band], top, bottom, palettes[band]))
-                }
-            }
+			val firstBottom: Int = minOf(strips.rows, surface.height) - 1
+			if (firstBottom >= 0) {
+				paint(surface, images, Band(strips.spans[0], 0, firstBottom, palettes[0]))
+			}
+		}
+	}
 
-            val firstBottom: Int = minOf(strips.rows, surface.height) - 1
-            if (firstBottom >= 0) {
-                paint(surface, images, Band(strips.spans[0], 0, firstBottom, palettes[0]))
-            }
-        }
-    }
+	private fun paint(
+		surface: Surface,
+		images: List<AssImage>,
+		band: Band,
+	) {
+		for (image in images) blit(surface, image, band)
+	}
 
-    private fun paint(surface: Surface, images: List<AssImage>, band: Band) {
-        for (image in images) blit(surface, image, band)
-    }
+	private var bandSpans: Array<AssChangedRows> = emptyArray()
+	private var palettes: Array<RunPalette> = emptyArray()
 
-    private var bandSpans: Array<AssChangedRows> = emptyArray()
-    private var palettes: Array<RunPalette> = emptyArray()
+	private fun bandRows(
+		strips: Int,
+		frameHeight: Int,
+	): Array<AssChangedRows> {
+		if (bandSpans.size != strips || bandSpans.firstOrNull()?.capacity != frameHeight) {
+			bandSpans = Array(strips) { AssChangedRows.forHeight(frameHeight) }
+			palettes = Array(strips) { RunPalette() }
+		}
+		for (band in bandSpans) band.reset()
+		return bandSpans
+	}
 
-    private fun bandRows(strips: Int, frameHeight: Int): Array<AssChangedRows> {
-        if (bandSpans.size != strips || bandSpans.firstOrNull()?.capacity != frameHeight) {
-            bandSpans = Array(strips) { AssChangedRows.forHeight(frameHeight) }
-            palettes = Array(strips) { RunPalette() }
-        }
-        for (band in bandSpans) band.reset()
-        return bandSpans
-    }
+	private fun sized(
+		frameWidth: Int,
+		frameHeight: Int,
+	): Boolean = frameWidth == width && frameHeight == height
 
-    private fun sized(frameWidth: Int, frameHeight: Int): Boolean = frameWidth == width && frameHeight == height
+	private fun resize(
+		frameWidth: Int,
+		frameHeight: Int,
+	) {
+		if (buffers.isNotEmpty() && sized(frameWidth, frameHeight)) return
 
-    private fun resize(frameWidth: Int, frameHeight: Int) {
-        if (buffers.isNotEmpty() && sized(frameWidth, frameHeight)) return
+		width = frameWidth
+		height = frameHeight
+		// `buffers` last, because it is what the early return above reads. A
+		// second caller arriving mid-resize took that as "already sized" and
+		// indexed a `drawn` this had not reached yet, which is a crash rather
+		// than a wrong pixel.
+		drawn = Array(BUFFER_COUNT) { AssChangedRows.forHeight(frameHeight) }
+		changed = AssChangedRows.forHeight(frameHeight)
+		current = 0
+		buffers = Array(BUFFER_COUNT) { IntArray(frameWidth * frameHeight) }
+		// A surface holding a copy of the old size has to replace all of it,
+		// not the band the last frame happened to touch. Counted rather than
+		// compared: a resize that came back to the same dimensions is still a
+		// different buffer.
+		generation++
+	}
 
-        width = frameWidth
-        height = frameHeight
-        // `buffers` last, because it is what the early return above reads. A
-        // second caller arriving mid-resize took that as "already sized" and
-        // indexed a `drawn` this had not reached yet, which is a crash rather
-        // than a wrong pixel.
-        drawn = Array(BUFFER_COUNT) { AssChangedRows.forHeight(frameHeight) }
-        changed = AssChangedRows.forHeight(frameHeight)
-        current = 0
-        buffers = Array(BUFFER_COUNT) { IntArray(frameWidth * frameHeight) }
-        // A surface holding a copy of the old size has to replace all of it,
-        // not the band the last frame happened to touch. Counted rather than
-        // compared: a resize that came back to the same dimensions is still a
-        // different buffer.
-        generation++
-    }
+	// Only the columns each row actually holds. A subtitle occupies a band at
+	// the bottom of the screen far more often than it occupies the screen, and
+	// clearing the whole buffer to find that out is the cost this exists to
+	// avoid.
+	private fun clear(
+		pixels: IntArray,
+		region: AssChangedRows,
+	) {
+		if (region.isEmpty) return
+		for (y in region.top..region.bottom) {
+			val left: Int = region.leftAt(y)
+			if (left > region.rightAt(y)) continue
+			val start: Int = y * width
+			pixels.fill(0, start + left, start + region.rightAt(y) + 1)
+		}
+	}
 
-    // Only the columns each row actually holds. A subtitle occupies a band at
-    // the bottom of the screen far more often than it occupies the screen, and
-    // clearing the whole buffer to find that out is the cost this exists to
-    // avoid.
-    private fun clear(pixels: IntArray, region: AssChangedRows) {
-        if (region.isEmpty) return
-        for (y in region.top..region.bottom) {
-            val left: Int = region.leftAt(y)
-            if (left > region.rightAt(y)) continue
-            val start: Int = y * width
-            pixels.fill(0, start + left, start + region.rightAt(y) + 1)
-        }
-    }
+	private fun blit(
+		surface: Surface,
+		image: AssImage,
+		band: Band,
+	) {
+		// Nothing to draw, or a run whose declared rectangle is larger than the
+		// bytes that arrived. Reading past the array would be an exception per
+		// frame rather than a missing glyph.
+		if (image.width <= 0 || image.pixels.size < image.stride * image.height) return
 
-    private fun blit(surface: Surface, image: AssImage, band: Band) {
-        // Nothing to draw, or a run whose declared rectangle is larger than the
-        // bytes that arrived. Reading past the array would be an exception per
-        // frame rather than a missing glyph.
-        if (image.width <= 0 || image.pixels.size < image.stride * image.height) return
+		val colour: Int = assArgbOf(image.colour)
+		val tintAlpha: Int = (colour ushr ALPHA_SHIFT) and BYTE_MASK
+		if (tintAlpha == 0) return
 
-        val colour: Int = assArgbOf(image.colour)
-        val tintAlpha: Int = (colour ushr ALPHA_SHIFT) and BYTE_MASK
-        if (tintAlpha == 0) return
+		val area: Area = clip(surface, image, band) ?: return
+		val table: IntArray = band.palette.of(colour, tintAlpha)
 
-        val area: Area = clip(surface, image, band) ?: return
-        val table: IntArray = band.palette.of(colour, tintAlpha)
+		// Keep the arrays and bounds local to this run. A dense sign has
+		// thousands of rows and previously allocated a wrapper for each one.
+		val coverage = image.pixels
+		val pixels = surface.pixels
+		val left = area.left
+		val right = area.right
+		for (y in area.top..area.bottom) {
+			val sourceRow = (y - image.y) * image.stride - image.x
+			val targetRow = y * surface.width
+			for (x in left..right) {
+				val source = table[coverage[sourceRow + x].toInt() and BYTE_MASK]
+				if (source == 0) continue
+				val offset = targetRow + x
+				val destination = pixels[offset]
+				pixels[offset] = if (destination == 0) source else over(source, destination)
+			}
+			band.written.include(y, left, right)
+		}
+	}
 
-        // Keep the arrays and bounds local to this run. A dense sign has
-        // thousands of rows and previously allocated a wrapper for each one.
-        val coverage = image.pixels
-        val pixels = surface.pixels
-        val left = area.left
-        val right = area.right
-        for (y in area.top..area.bottom) {
-            val sourceRow = (y - image.y) * image.stride - image.x
-            val targetRow = y * surface.width
-            for (x in left..right) {
-                val source = table[coverage[sourceRow + x].toInt() and BYTE_MASK]
-                if (source == 0) continue
-                val offset = targetRow + x
-                val destination = pixels[offset]
-                pixels[offset] = if (destination == 0) source else over(source, destination)
-            }
-            band.written.include(y, left, right)
-        }
-    }
+	// The part of a run that lands on this band of this surface, or null when
+	// none of it does — which is most runs for most bands.
+	private fun clip(
+		surface: Surface,
+		image: AssImage,
+		band: Band,
+	): Area? {
+		if (image.height <= 0) return null
 
-    // The part of a run that lands on this band of this surface, or null when
-    // none of it does — which is most runs for most bands.
-    private fun clip(surface: Surface, image: AssImage, band: Band): Area? {
-        if (image.height <= 0) return null
+		val left: Int = maxOf(image.x, 0)
+		val top: Int = maxOf(maxOf(image.y, 0), band.top)
+		val right: Int = minOf(image.x + image.width, surface.width) - 1
+		val bottom: Int = minOf(minOf(image.y + image.height, surface.height) - 1, band.bottom)
 
-        val left: Int = maxOf(image.x, 0)
-        val top: Int = maxOf(maxOf(image.y, 0), band.top)
-        val right: Int = minOf(image.x + image.width, surface.width) - 1
-        val bottom: Int = minOf(minOf(image.y + image.height, surface.height) - 1, band.bottom)
+		return if (left > right || top > bottom) null else Area(left, top, right, bottom)
+	}
 
-        return if (left > right || top > bottom) null else Area(left, top, right, bottom)
-    }
-
-    private val serialPalette = RunPalette()
+	private val serialPalette = RunPalette()
 }
 
 // The buffer being drawn into, and its dimensions.
@@ -350,9 +385,9 @@ public class AssFrameCompositor {
 // three arguments beside four more describing the band, and a blend function
 // with eight parameters is one whose call sites cannot be read.
 private class Surface(
-    val pixels: IntArray,
-    val width: Int,
-    val height: Int,
+	val pixels: IntArray,
+	val width: Int,
+	val height: Int,
 )
 
 // One horizontal strip: the rows it owns, the spans it has written, and the
@@ -360,26 +395,26 @@ private class Surface(
 // — two threads refilling one race on the colour it currently holds, and the
 // failure is a run drawn in another band's colour with nothing thrown.
 private class Band(
-    val written: AssChangedRows,
-    val top: Int,
-    val bottom: Int,
-    val palette: RunPalette,
+	val written: AssChangedRows,
+	val top: Int,
+	val bottom: Int,
+	val palette: RunPalette,
 )
 
 // How a frame is divided: how many strips, how many rows each holds, and the
 // span set each one writes into.
 private class Strips(
-    val count: Int,
-    val rows: Int,
-    val spans: Array<AssChangedRows>,
+	val count: Int,
+	val rows: Int,
+	val spans: Array<AssChangedRows>,
 )
 
 // The rectangle of a run that actually lands on a band, in surface pixels.
 private class Area(
-    val left: Int,
-    val top: Int,
-    val right: Int,
-    val bottom: Int,
+	val left: Int,
+	val top: Int,
+	val right: Int,
+	val bottom: Int,
 )
 
 // One colour expanded to every coverage value it can be drawn at.
@@ -398,36 +433,39 @@ private class Area(
 // colour it currently holds, and the failure is a run drawn in the colour of
 // whichever band got there first — wrong pixels, nothing thrown.
 internal class RunPalette {
+	private val entries = IntArray(BYTE_MASK + 1)
+	private var colour: Int = 0
+	private var filled: Boolean = false
 
-    private val entries = IntArray(BYTE_MASK + 1)
-    private var colour: Int = 0
-    private var filled: Boolean = false
+	// The check is not a micro-optimisation: a line, its outline and its shadow
+	// are separate runs, and a lyric is dozens of runs in the same two colours.
+	fun of(
+		argb: Int,
+		tintAlpha: Int,
+	): IntArray {
+		if (filled && argb == colour) return entries
 
-    // The check is not a micro-optimisation: a line, its outline and its shadow
-    // are separate runs, and a lyric is dozens of runs in the same two colours.
-    fun of(argb: Int, tintAlpha: Int): IntArray {
-        if (filled && argb == colour) return entries
+		val red: Int = (argb ushr RED_SHIFT) and BYTE_MASK
+		val green: Int = (argb ushr GREEN_SHIFT) and BYTE_MASK
+		val blue: Int = argb and BYTE_MASK
 
-        val red: Int = (argb ushr RED_SHIFT) and BYTE_MASK
-        val green: Int = (argb ushr GREEN_SHIFT) and BYTE_MASK
-        val blue: Int = argb and BYTE_MASK
+		for (coverage in 0..BYTE_MASK) {
+			val alpha: Int = div255(coverage * tintAlpha)
+			entries[coverage] =
+				if (alpha == 0) {
+					0
+				} else {
+					(alpha shl ALPHA_SHIFT) or
+						(div255(red * alpha) shl RED_SHIFT) or
+						(div255(green * alpha) shl GREEN_SHIFT) or
+						div255(blue * alpha)
+				}
+		}
 
-        for (coverage in 0..BYTE_MASK) {
-            val alpha: Int = div255(coverage * tintAlpha)
-            entries[coverage] = if (alpha == 0) {
-                0
-            } else {
-                (alpha shl ALPHA_SHIFT) or
-                    (div255(red * alpha) shl RED_SHIFT) or
-                    (div255(green * alpha) shl GREEN_SHIFT) or
-                    div255(blue * alpha)
-            }
-        }
-
-        colour = argb
-        filled = true
-        return entries
-    }
+		colour = argb
+		filled = true
+		return entries
+	}
 }
 
 /**
@@ -445,10 +483,10 @@ internal class RunPalette {
  * frame; the compositor reuses it.
  */
 public class AssSurfaceFrame internal constructor(
-    public val pixels: IntArray,
-    public val slot: Int,
-    public val generation: Int,
-    public val changed: AssChangedRows,
+	public val pixels: IntArray,
+	public val slot: Int,
+	public val generation: Int,
+	public val changed: AssChangedRows,
 )
 
 /**
@@ -463,70 +501,75 @@ public class AssSurfaceFrame internal constructor(
  * nothing touched, and rows outside [top]..[bottom] were never touched at all.
  */
 public class AssChangedRows internal constructor(
-    private val left: IntArray,
-    private val right: IntArray,
+	private val left: IntArray,
+	private val right: IntArray,
 ) {
-    public var top: Int = left.size
-        private set
+	public var top: Int = left.size
+		private set
 
-    public var bottom: Int = -1
-        private set
+	public var bottom: Int = -1
+		private set
 
-    public val isEmpty: Boolean get() = top > bottom
+	public val isEmpty: Boolean get() = top > bottom
 
-    internal val capacity: Int get() = left.size
+	internal val capacity: Int get() = left.size
 
-    public fun leftAt(row: Int): Int = left[row]
+	public fun leftAt(row: Int): Int = left[row]
 
-    public fun rightAt(row: Int): Int = right[row]
+	public fun rightAt(row: Int): Int = right[row]
 
-    internal fun reset() {
-        // Only the rows that were in use. Clearing all of them would be the
-        // full-height pass this class exists to avoid, every frame.
-        for (row in top..bottom) {
-            left[row] = EMPTY_LEFT
-            right[row] = EMPTY_RIGHT
-        }
-        top = left.size
-        bottom = -1
-    }
+	internal fun reset() {
+		// Only the rows that were in use. Clearing all of them would be the
+		// full-height pass this class exists to avoid, every frame.
+		for (row in top..bottom) {
+			left[row] = EMPTY_LEFT
+			right[row] = EMPTY_RIGHT
+		}
+		top = left.size
+		bottom = -1
+	}
 
-    internal fun include(row: Int, from: Int, to: Int) {
-        if (from > to) return
-        if (left[row] > right[row]) {
-            left[row] = from
-            right[row] = to
-        } else {
-            if (from < left[row]) left[row] = from
-            if (to > right[row]) right[row] = to
-        }
-        if (row < top) top = row
-        if (row > bottom) bottom = row
-    }
+	internal fun include(
+		row: Int,
+		from: Int,
+		to: Int,
+	) {
+		if (from > to) return
+		if (left[row] > right[row]) {
+			left[row] = from
+			right[row] = to
+		} else {
+			if (from < left[row]) left[row] = from
+			if (to > right[row]) right[row] = to
+		}
+		if (row < top) top = row
+		if (row > bottom) bottom = row
+	}
 
-    internal fun replaceWith(other: AssChangedRows) {
-        reset()
-        absorb(other)
-    }
+	internal fun replaceWith(other: AssChangedRows) {
+		reset()
+		absorb(other)
+	}
 
-    internal fun absorb(other: AssChangedRows) {
-        if (other.isEmpty) return
-        for (row in other.top..other.bottom) {
-            include(row, other.left[row], other.right[row])
-        }
-    }
+	internal fun absorb(other: AssChangedRows) {
+		if (other.isEmpty) return
+		for (row in other.top..other.bottom) {
+			include(row, other.left[row], other.right[row])
+		}
+	}
 
-    internal companion object {
-        fun forHeight(height: Int): AssChangedRows = AssChangedRows(
-            IntArray(height) { EMPTY_LEFT },
-            IntArray(height) { EMPTY_RIGHT },
-        )
+	internal companion object {
+		fun forHeight(height: Int): AssChangedRows =
+			AssChangedRows(
+				IntArray(height) { EMPTY_LEFT },
+				IntArray(height) { EMPTY_RIGHT },
+			)
 
-        fun none(): AssChangedRows = forHeight(0)
+		fun none(): AssChangedRows = forHeight(0)
 
-        private const val EMPTY_LEFT = 1
-        private const val EMPTY_RIGHT = 0
-    }
+		private const val EMPTY_LEFT = 1
+		private const val EMPTY_RIGHT = 0
+	}
 }
 
 // Source-over on premultiplied pixels: src + dst * (1 - srcAlpha).
@@ -536,26 +579,32 @@ public class AssChangedRows internal constructor(
 // no division at all. The straight-alpha version needed three divides per
 // channel per pixel to undo its own premultiply, and a divide is twenty times
 // the cost of the multiply beside it.
-internal fun over(source: Int, destination: Int): Int {
-    val sourceAlpha: Int = (source ushr ALPHA_SHIFT) and BYTE_MASK
-    val inverse: Int = BYTE_MASK - sourceAlpha
-    if (inverse == 0) return source
+internal fun over(
+	source: Int,
+	destination: Int,
+): Int {
+	val sourceAlpha: Int = (source ushr ALPHA_SHIFT) and BYTE_MASK
+	val inverse: Int = BYTE_MASK - sourceAlpha
+	if (inverse == 0) return source
 
-    // Each product occupies at most 16 bits. Apply div255 to two lanes
-    // together, with no carry between them even for 255 * 255 + 255.
-    val rb = scalePair(destination, inverse)
-    val ag = scalePair(destination ushr BYTE_BITS, inverse)
-    // Each source channel is premultiplied and at most sourceAlpha.
-    // Adding the scaled destination therefore cannot overflow a channel.
-    return source + (rb or (ag shl BYTE_BITS))
+	// Each product occupies at most 16 bits. Apply div255 to two lanes
+	// together, with no carry between them even for 255 * 255 + 255.
+	val rb = scalePair(destination, inverse)
+	val ag = scalePair(destination ushr BYTE_BITS, inverse)
+	// Each source channel is premultiplied and at most sourceAlpha.
+	// Adding the scaled destination therefore cannot overflow a channel.
+	return source + (rb or (ag shl BYTE_BITS))
 }
 
 private const val PAIR_MASK = 0x00ff00ff
 
-private fun scalePair(channels: Int, inverse: Int): Int {
-    val product = (channels and PAIR_MASK) * inverse
-    val biased = product + 0x00010001 + ((product ushr BYTE_BITS) and PAIR_MASK)
-    return (biased ushr BYTE_BITS) and PAIR_MASK
+private fun scalePair(
+	channels: Int,
+	inverse: Int,
+): Int {
+	val product = (channels and PAIR_MASK) * inverse
+	val biased = product + 0x00010001 + ((product ushr BYTE_BITS) and PAIR_MASK)
+	return (biased ushr BYTE_BITS) and PAIR_MASK
 }
 
 // Exact division by 255 for a product of two bytes, without dividing. Verified
@@ -564,6 +613,7 @@ private fun scalePair(channels: Int, inverse: Int): Int {
 internal fun div255(value: Int): Int = (value + 1 + (value shr BYTE_BITS)) shr BYTE_BITS
 
 private const val BUFFER_COUNT = 2
+
 // Eight, measured rather than picked. Four left No Game No Life's ending
 // missing 32 frames in 4688 at 60fps; eight missed none, and its worst frame
 // went from 35.8ms to 10.7ms. A machine with fewer cores than this just runs

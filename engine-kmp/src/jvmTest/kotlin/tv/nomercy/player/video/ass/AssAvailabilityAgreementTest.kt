@@ -25,26 +25,25 @@ import kotlin.test.assertTrue
 // agreement rather than availability — the version that skipped on a host with
 // no library would have been silent on exactly the host that had the problem.
 class AssAvailabilityAgreementTest {
+	@Test
+	fun aRefusalToCreateComesWithAReason() {
+		val renderer: AssRenderer? = AssRenderers.create(AssPlatformContext())
+		try {
+			val reason: String? = AssRenderers.whyUnavailable()
 
-    @Test
-    fun aRefusalToCreateComesWithAReason() {
-        val renderer: AssRenderer? = AssRenderers.create(AssPlatformContext())
-        try {
-            val reason: String? = AssRenderers.whyUnavailable()
-
-            if (renderer == null) {
-                assertTrue(
-                    reason != null && reason.isNotBlank(),
-                    "no renderer and no reason: a caller has nothing to tell the viewer",
-                )
-            } else {
-                assertTrue(
-                    reason == null,
-                    "a renderer was built while the library called itself unavailable: $reason",
-                )
-            }
-        } finally {
-            renderer?.release()
-        }
-    }
+			if (renderer == null) {
+				assertTrue(
+					reason != null && reason.isNotBlank(),
+					"no renderer and no reason: a caller has nothing to tell the viewer",
+				)
+			} else {
+				assertTrue(
+					reason == null,
+					"a renderer was built while the library called itself unavailable: $reason",
+				)
+			}
+		} finally {
+			renderer?.release()
+		}
+	}
 }

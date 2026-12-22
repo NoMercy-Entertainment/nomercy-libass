@@ -22,65 +22,64 @@ import kotlin.test.assertTrue
 // its memory budget — sending FreeType back to re-rasterize glyphs it already
 // had, for 1834ms of frame time.
 class MemoryTierTest {
+	@Test
+	fun aTelevisionSizedHeapGetsTheSmallestBudget() {
+		// The case all of this exists for. A 256MB heap with libass on its
+		// default 128MB cache is where the eight-second collections came from.
+		assertEquals(MemoryTier.LOW, MemoryTier.forHeapMegabytes(256))
+		assertEquals(MemoryTier.LOW, MemoryTier.forHeapMegabytes(192))
+	}
 
-    @Test
-    fun aTelevisionSizedHeapGetsTheSmallestBudget() {
-        // The case all of this exists for. A 256MB heap with libass on its
-        // default 128MB cache is where the eight-second collections came from.
-        assertEquals(MemoryTier.LOW, MemoryTier.forHeapMegabytes(256))
-        assertEquals(MemoryTier.LOW, MemoryTier.forHeapMegabytes(192))
-    }
+	@Test
+	fun aModernPhoneGetsTheLargestBudget() {
+		assertEquals(MemoryTier.HIGH, MemoryTier.forHeapMegabytes(512))
+	}
 
-    @Test
-    fun aModernPhoneGetsTheLargestBudget() {
-        assertEquals(MemoryTier.HIGH, MemoryTier.forHeapMegabytes(512))
-    }
+	@Test
+	fun everyTierStaysUnderTheMemoryItsCountImplies() {
+		// The count cap has to be reachable within the megabyte budget. A cap
+		// above what the budget could hold means the megabytes evict first and
+		// the count is decoration.
+		for (tier in MemoryTier.entries) {
+			assertTrue(
+				tier.glyphCacheMax <= tier.glyphsTheBudgetCouldHold,
+				"$tier caps at ${tier.glyphCacheMax} glyphs in a budget holding " +
+					"${tier.glyphsTheBudgetCouldHold}",
+			)
+		}
+	}
 
-    @Test
-    fun everyTierStaysUnderTheMemoryItsCountImplies() {
-        // The count cap has to be reachable within the megabyte budget. A cap
-        // above what the budget could hold means the megabytes evict first and
-        // the count is decoration.
-        for (tier in MemoryTier.entries) {
-            assertTrue(
-                tier.glyphCacheMax <= tier.glyphsTheBudgetCouldHold,
-                "$tier caps at ${tier.glyphCacheMax} glyphs in a budget holding " +
-                    "${tier.glyphsTheBudgetCouldHold}",
-            )
-        }
-    }
+	@Test
+	fun aBiggerCacheAlsoGetsMoreGlyphs() {
+		// The relationship the note is about. Bumping one number and not the
+		// other is the regression, and it is invisible until a frame takes most
+		// of two seconds.
+		val byBudget: List<MemoryTier> = MemoryTier.entries.sortedBy { it.libassCacheMegabytes }
 
-    @Test
-    fun aBiggerCacheAlsoGetsMoreGlyphs() {
-        // The relationship the note is about. Bumping one number and not the
-        // other is the regression, and it is invisible until a frame takes most
-        // of two seconds.
-        val byBudget: List<MemoryTier> = MemoryTier.entries.sortedBy { it.libassCacheMegabytes }
+		byBudget.zipWithNext { smaller, larger ->
+			assertTrue(
+				larger.glyphCacheMax > smaller.glyphCacheMax,
+				"$larger has a bigger cache than $smaller but no more glyphs in it",
+			)
+		}
+	}
 
-        byBudget.zipWithNext { smaller, larger ->
-            assertTrue(
-                larger.glyphCacheMax > smaller.glyphCacheMax,
-                "$larger has a bigger cache than $smaller but no more glyphs in it",
-            )
-        }
-    }
+	@Test
+	fun theSmallestTierAlsoRendersSmaller() {
+		// Not only the caches. A 256MB box rendering subtitles at 1080p spends
+		// more on the overlay than on the video frame beneath it.
+		assertTrue(MemoryTier.LOW.maxRenderWidth < MemoryTier.MEDIUM.maxRenderWidth)
+		assertTrue(MemoryTier.LOW.maxRenderHeight < MemoryTier.MEDIUM.maxRenderHeight)
+	}
 
-    @Test
-    fun theSmallestTierAlsoRendersSmaller() {
-        // Not only the caches. A 256MB box rendering subtitles at 1080p spends
-        // more on the overlay than on the video frame beneath it.
-        assertTrue(MemoryTier.LOW.maxRenderWidth < MemoryTier.MEDIUM.maxRenderWidth)
-        assertTrue(MemoryTier.LOW.maxRenderHeight < MemoryTier.MEDIUM.maxRenderHeight)
-    }
+	@Test
+	fun noTierAsksForMoreThanAQuarterOfATelevisionHeap() {
+		// A pool plus a cache is what subtitles cost before a single frame is
+		// decoded, and the video underneath needs the rest.
+		for (tier in MemoryTier.entries) {
+			val megabytes: Int = tier.bitmapPoolBytes / (1024 * 1024) + tier.libassCacheMegabytes
 
-    @Test
-    fun noTierAsksForMoreThanAQuarterOfATelevisionHeap() {
-        // A pool plus a cache is what subtitles cost before a single frame is
-        // decoded, and the video underneath needs the rest.
-        for (tier in MemoryTier.entries) {
-            val megabytes: Int = tier.bitmapPoolBytes / (1024 * 1024) + tier.libassCacheMegabytes
-
-            assertTrue(megabytes <= 64, "$tier asks for ${megabytes}MB before anything is drawn")
-        }
-    }
+			assertTrue(megabytes <= 64, "$tier asks for ${megabytes}MB before anything is drawn")
+		}
+	}
 }
