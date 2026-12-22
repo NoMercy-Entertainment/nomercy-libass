@@ -1,10 +1,6 @@
 import { advanceVideoTime, playbackTrack } from './mp4-timeline.js';
 import { readAvcRange, type AvcTrack } from './mp4-avc.js';
 
-// Submit the exact pair before the compositor latches the next refresh.
-// Bound the upload allowance to a fraction of the actual sample duration.
-const uploadBudgetMs = 6;
-
 // An untimed NV12 surface cannot identify a picture between two callbacks.
 // Only an independently decoded packet with the exact next PTS may fill it.
 export function canReadAvc(video: HTMLVideoElement): boolean {
@@ -127,15 +123,14 @@ export class AvcPlayback {
         frame.close();
       }
     }
-    let wait = 5;
     const at = last === undefined ? undefined : advanceVideoTime(this.video, last, 1);
-    if (last !== undefined && at !== undefined && this.video.readyState >= 2) {
+    let wait = 5;
+    if (at !== undefined && this.video.readyState >= 2) {
       const pts = Math.round(at * 1000);
       const packet = this.frames.get(pts);
-      const lead = Math.min(uploadBudgetMs, (at - last) / 4);
-      const delay = at - clock - lead;
+      const delay = at - clock;
       const following = advanceVideoTime(this.video, at, 1);
-      if (packet && delay <= 0 && clock - at < 28 && (following === undefined || clock < following)) {
+      if (packet && delay <= 0 && delay > -28 && (following === undefined || clock < following)) {
         this.frames.delete(pts);
         this.show(packet, at);
       } else if (delay > 0) wait = Math.min(20, Math.ceil(delay));

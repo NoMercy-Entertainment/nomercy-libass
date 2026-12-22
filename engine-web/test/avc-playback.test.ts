@@ -78,11 +78,8 @@ it.each(['seeking', 'pause', 'encrypted', 'emptied', 'ratechange', 'error', 'end
       await vi.advanceTimersByTimeAsync(20);
       expect(packets).toHaveLength(4);
       expect(show).not.toHaveBeenCalled();
-      video.currentTime = 0.033;
+      video.currentTime = 0.04;
       await vi.advanceTimersByTimeAsync(20);
-      expect(show).not.toHaveBeenCalled();
-      video.currentTime = 0.034;
-      await vi.advanceTimersByTimeAsync(1);
       expect(show).toHaveBeenCalledExactlyOnceWith(packets[2], 40);
       video.dispatchEvent(new Event(event));
       expect(closed).toHaveBeenCalledOnce();
