@@ -31,6 +31,31 @@ def screen_coverage(rows, start, seconds):
                 complete=bool(ids) and ids[0] == first and not missing and not backwards and len(ids) == len(rows))
 
 
+def seek_coverage(rows, start, targets):
+    """Require consecutive screen IDs inside each run between the fixture's widely separated jumps."""
+    starts = [int(t * FPS_NUM / FPS_DEN) for t in (start, *targets)]
+    segments = []
+    gaps = []
+    unreadable = 0
+    for row in rows:
+        if row[2] == "-":
+            unreadable += 1
+            continue
+        frame = int(row[2])
+        step = len(segments)
+        if not segments or (step < len(starts) and starts[step] <= frame and
+                            frame * FPS_DEN / FPS_NUM < targets[step - 1] + 0.5):
+            segments.append(dict(first=frame, last=frame, expectedStart=starts[step]))
+            continue
+        previous = segments[-1]["last"]
+        if frame not in (previous, previous + 1):
+            gaps.append(dict(segment=step - 1, previous=previous, current=frame))
+        segments[-1]["last"] = frame
+    complete = (len(segments) == len(starts) and segments[0]["first"] == starts[0] and
+                not gaps and not unreadable and all(s["last"] > s["first"] for s in segments))
+    return dict(segments=segments, gaps=gaps, unreadable=unreadable, complete=complete)
+
+
 def paint_cadence(stats):
     """Measure submitted canvas pairs. Browser callbacks can miss a pair recovered by the presenter."""
     packets = stats["packetTimes"]
@@ -142,8 +167,9 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
         paired = stats["paired"] >= len(video) and len(measurements) == stats["received"]
     passed = complete and paired and not stats["skipped"] and stats["canvas"] == canvas
     coverage = screen_coverage(rows, start, SECONDS) if browser == "webkit" and not targets else None
+    jumps = seek_coverage(rows, start, targets) if browser == "webkit" and targets else None
     if band:
-        passed = passed and coverage["complete"]
+        passed = passed and (jumps if targets else coverage)["complete"]
     if targets:
         passed = passed and list(targets) == stats["targets"]
     if overlap:
@@ -155,6 +181,7 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
                 busyCallbacks=stats["skipped"], browserDrops=stats["droppedByBrowser"],
                 paired=stats["paired"], passed=passed,
                 **({"coverage": coverage} if coverage else {}),
+                **({"seekCoverage": jumps} if jumps else {}),
                 **({"cadence": cadence(stats), "paint": paint_cadence(stats)} if browser == "webkit" else {}))
 
 
@@ -193,6 +220,7 @@ def main():
     if args.browser == "webkit" and not args.quick:
         runs.append(measure(args.fixtures, args.out, args.browser, "seeks", targets=JUMPS))
         runs.append(measure(args.fixtures, args.out, args.browser, "counter-band", band=True))
+        runs.append(measure(args.fixtures, args.out, args.browser, "seek-band", targets=JUMPS, band=True))
     normal = [r for r in runs if r["case"].startswith("normal-")]
     method = "Chrome via CDP" if args.browser == "chrome" else args.browser + " page screenshots"
     report = dict(source="Generated 1280x720 frame-counter, headless " + method,
@@ -203,7 +231,7 @@ def main():
                   normalAligned=sum(r["matching"] for r in normal), runs=runs)
     if args.browser == "webkit":
         report.update(criterion="Every screenshot aligned and every requested target reached and visible"
-                      + ("" if args.quick else ". Counter band must include every frame in order"))
+                      + ("" if args.quick else ". Counter strips must include consecutive frames during playback and between jumps"))
     if args.controls:
         # Keep the original screenshot verdict. Never count an observation
         # without screenshots as a visible match or a successful seek.

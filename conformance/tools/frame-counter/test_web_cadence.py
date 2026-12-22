@@ -26,6 +26,27 @@ class ScreenCoverageTest(unittest.TestCase):
             self.assertFalse(self.coverage(sample)["complete"])
 
 
+class SeekCoverageTest(unittest.TestCase):
+    def coverage(self, frames, targets=(11, 45)):
+        return web["seek_coverage"]([[index, None, str(frame)] for index, frame in enumerate(frames)], 5, targets)
+
+    def test_only_requested_jumps_break_the_sequence(self):
+        complete = [119, 119, 120, 263, 264, 264, 265, 1078, 1079, 1080]
+        self.assertTrue(self.coverage(complete)["complete"])
+        for missing in (264, 1079):
+            report = self.coverage([frame for frame in complete if frame != missing])
+            self.assertFalse(report["complete"])
+            self.assertEqual(report["gaps"][0]["previous"], missing - 1)
+            self.assertEqual(report["gaps"][0]["current"], missing + 1)
+        for frames in ([], complete[2:], complete[:-3], complete[:-2], [*complete, 1079], [*complete, "-"]):
+            self.assertFalse(self.coverage(frames)["complete"])
+
+    def test_repeated_and_backward_targets_are_independent_segments(self):
+        frames = [119, 120, 1080, 1081, 265, 266, 1078, 1079]
+        self.assertTrue(self.coverage(frames, (45, 11, 45))["complete"])
+        self.assertFalse(self.coverage(frames, (11, 45, 11))["complete"])
+
+
 def trace(*frames, drops=0, skipped=0, received=None):
     return cadence(dict(measurements=[
         dict(presented=i, presentationTime=t, discontinuity=d, mediaTimeMs=i * 42, clockMs=i * 42) for i, t, d in frames

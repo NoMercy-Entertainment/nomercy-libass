@@ -75,6 +75,11 @@ jobs:
                       print(f"**{row['case']}** observed {coverage['observed']}/{coverage['expected']} "
                             f"frames. Missing IDs {coverage['missing']}. Backwards steps {coverage['backwards']}. "
                             f"Unreadable video counters {coverage['unreadable']}.\n")
+                  if "seekCoverage" in row:
+                      jumps = row["seekCoverage"]
+                      ranges = ", ".join(f"{seg['first']}–{seg['last']}" for seg in jumps["segments"])
+                      print(f"**{row['case']}** observed {ranges}. Consecutive within segments: {jumps['complete']}. "
+                            f"Unexpected steps: {jumps['gaps']}. Unreadable video counters: {jumps['unreadable']}.\n")
               print("| Case | Canvas pairs | Canvas gaps over 60 ms | Longest canvas interval (ms) |")
               print("| --- | ---: | ---: | ---: |")
               for row in result["runs"] + result.get("controls", []):
@@ -94,7 +99,7 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          for case in ("normal-1", "seeks", "counter-band"):
+          for case in ("normal-1", "seeks", "counter-band", "seek-band"):
               shots = Path.cwd() / "build/webkit" / case / "shots"
               if shots.resolve() != shots:
                   raise RuntimeError(f"Unexpected screenshot directory {shots}")
