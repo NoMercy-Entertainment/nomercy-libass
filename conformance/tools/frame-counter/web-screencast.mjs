@@ -308,7 +308,15 @@ try {
     // play() can resolve before the media clock advances. Retain every
     // screenshot for the full wall interval and cover the media interval too.
     do {
+      // The Mac refreshes at 60 Hz. Reading the same surface again before
+      // the next refresh can block a video callback in the compositor.
+      // Leave full-page sampling unchanged as an independent comparison.
+      const started = performance.now();
       await capture.sample(sampleClip);
+      if (sampleClip) {
+        const remaining = 1000 / 60 - (performance.now() - started);
+        if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.ceil(remaining)));
+      }
       if (Date.now() > until + 5000) throw Error('Playback stalled before end of sample');
     } while (Date.now() < until || !await tab.evaluate(reachedEnd, end));
     // Include the last displayed pair as well as the initial seek.
