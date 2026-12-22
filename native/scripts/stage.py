@@ -134,6 +134,7 @@ def main() -> None:
     (WORKER / "payload.json").write_text(json.dumps({**metadata, "sha256": worker_hashes}) + "\n")
     if args.wasm_only:
         return
+    RUNTIME.mkdir(parents=True, exist_ok=True)
     (RUNTIME / "payload.json").write_text(json.dumps(metadata) + "\n")
     manifest = RUNTIME / "android.sha256"
     if args.version:
