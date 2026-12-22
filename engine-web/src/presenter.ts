@@ -3,6 +3,7 @@ import { advanceVideoTime, decodedTrackTime, nextVideoSample, subtitleOffsetMs, 
 
 import { mediaSourceClock, mediaSourceSample } from './media-source.js';
 import { SeekRecovery } from './seek-recovery.js';
+import { AvcPlayback, canReadAvc } from './avc-playback.js';
 import { nextSample } from './frame.js';
 import { OverlayCounter } from './overlay-counter.js';
 
@@ -19,6 +20,7 @@ type VideoTime = PresentationTime & {
   recoveredCount?: number | undefined;
 };
 type BufferedTime = VideoTime & {
+  indexedPacket?: boolean;
   correction?: { source: HTMLVideoElement; url: string; keys: MediaKeys; at: number; reported: number; count: number; dropped: number };
 };
 
@@ -95,6 +97,7 @@ export class FramePresenter {
   private overlayOnly = false;
   private callbackClock = false;
   private recovery: SeekRecovery | undefined;
+  private playback: AvcPlayback | undefined;
   private running: Promise<RenderedFrame> | undefined;
   private waiting: { time: PresentationTime; resume: () => void; cancel: () => void } | undefined;
   private queued = 0;
@@ -135,6 +138,8 @@ export class FramePresenter {
   }
 
   private cancelQueue(): void {
+    this.playback?.close();
+    this.playback = undefined;
     this.recovery?.close();
     this.recovery = undefined;
     this.finishPreview?.();
@@ -387,6 +392,8 @@ export class FramePresenter {
   }
 
   private releaseVideo(): void {
+    this.playback?.close();
+    this.playback = undefined;
     this.recovery?.close();
     this.recovery = undefined;
     this.finishPreview?.();
@@ -463,7 +470,7 @@ export class FramePresenter {
   // Native video and a transparent canvas can be latched independently even
   // inside the same rVFC. Pin the decoded frame before awaiting the worker.
   private async composite(
-    time: VideoTime, video: VideoFrame, source: HTMLVideoElement,
+    time: BufferedTime, video: VideoFrame, source: HTMLVideoElement,
     count: number | undefined, indexedTime: number | undefined, lateSubmission?: number,
   ): Promise<RenderedFrame> {
     // AVFoundation can deliver a pre-seek callback after seeked, even
@@ -499,11 +506,19 @@ export class FramePresenter {
           this.pending = video;
         }
       }
-      const untimed = untimedNv12(video);
+      const untimed = !!time.indexedPacket || untimedNv12(video);
       let at = untimed ? time.mediaTimeMs : this.callbackClock ? indexedTime ?? time.mediaTimeMs : video.timestamp / 1000;
       const last = this.paired;
       const resumed = last?.time.rate === 0 && time.rate > 0;
       const jumped = last?.time.discontinuity !== time.discontinuity;
+      if (jumped || resumed || time.rate !== 1 || !untimed || source !== last?.source || last.url !== url) {
+        this.playback?.close();
+        this.playback = undefined;
+      }
+      if (this.playback && time.display && last && !last.seeking && this.current(last.frame) &&
+          at <= last.time.mediaTimeMs + 0.001 && last.time.mediaTimeMs - at < 250) {
+        return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: last.frame.nextChangeAtMs };
+      }
       // A stale decoder callback can point far outside the playing interval.
       // Anchor it to the media clock and the previous sample in the source.
       const clock = source.currentTime * 1000;
@@ -516,7 +531,8 @@ export class FramePresenter {
       if (trackTime || needsIndex) {
         const staleCallback = this.callbackClock && outlier;
         const after = staleCallback && !jumped && time.rate > 0 ? last.time.mediaTimeMs : undefined;
-        at = trackTime ? await decodedTrackTime(source, at) : await videoSampleTime(source, staleCallback ? clock : at, after);
+        at = trackTime ? await decodedTrackTime(source, at)
+          : await videoSampleTime(source, staleCallback ? clock : at, after, untimed && canReadAvc(source));
         if (serial !== this.serial || source.seeking || source.currentSrc !== url || !this.pending)
           return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: null };
       }
@@ -530,7 +546,7 @@ export class FramePresenter {
       // AVFoundation's untimed NV12 packets can still have an exact MP4
       // successor. Prepare its masks off the display path, but never use a
       // browser frame count or a guessed interval to select the next picture.
-      const indexed = this.callbackClock || (untimed && time.display && !outlier);
+      const indexed = this.callbackClock || (untimed && (time.display || time.indexedPacket) && !outlier);
       const next = indexed && !jumped && time.rate === 1 && !source.paused && !source.mediaKeys
         ? advanceVideoTime(source, at, 1) : undefined;
       const renderTime = offset ? { ...sample, mediaTimeMs: at + offset } : sample;
@@ -625,6 +641,20 @@ export class FramePresenter {
           source.playbackRate === 1 && !source.paused ? performance.now() : undefined;
         this.paired = { source, url, timestamped, frame, untimed, time: sample, count: origin, pinned,
           clippedSubmission, previewAt };
+        if (untimed && !this.playback && time.display && time.rate === 1 && !source.paused &&
+            source.playbackRate === 1 && !source.seeking && canReadAvc(source)) {
+          const discontinuity = time.discontinuity;
+          this.playback = new AvcPlayback(source, () => {
+            const pair = this.paired;
+            if (pair?.source === source && pair.url === url && !pair.seeking && pair.untimed &&
+                pair.time.discontinuity === discontinuity && !this.running && !this.pending &&
+                this.current(pair.frame)) return pair.time.mediaTimeMs;
+          }, (packet, mediaTimeMs) => {
+            void this.start({ mediaTimeMs, rate: 1, discontinuity, indexedPacket: true }, source, {
+              packet, deferred: false, url, keys: null, count: undefined,
+            }).catch(() => this.playback?.close());
+          });
+        }
         if (!time.rate) clearTimeout(this.expiry);
         // Safari can leave over 250 ms between the clipped seek picture
         // and the next callback. An untimed packet cannot be resampled.

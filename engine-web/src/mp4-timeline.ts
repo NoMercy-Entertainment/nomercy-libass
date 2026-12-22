@@ -301,8 +301,13 @@ export async function avcSeekPlan(video: HTMLVideoElement, position: number) {
   return seekPlan(times.avc, times.index, sampleIndex(times.index, position));
 }
 
-export async function videoSampleTime(video: HTMLVideoElement, ms: number, after?: number): Promise<number> {
-  const times = ms < 0 ? undefined : await readTimeline(video);
+export async function playbackTrack(video: HTMLVideoElement) {
+  const times = await readTimeline(video, true);
+  if (!times?.gapMs && !video.mediaKeys) return times?.avc;
+}
+
+export async function videoSampleTime(video: HTMLVideoElement, ms: number, after?: number, decode = false): Promise<number> {
+  const times = ms < 0 ? undefined : await readTimeline(video, decode);
   if (!times) return ms;
   const entry = cache.get(video);
   if (!entry || entry.url !== video.currentSrc) return ms;
