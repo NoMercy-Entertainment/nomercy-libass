@@ -44,6 +44,9 @@ jobs:
           npm run build
           npx playwright install webkit
       - uses: ./.github/actions/web-worker
+      - name: Run engine and presenter regression tests
+        working-directory: engine-web
+        run: npm test -- --maxWorkers=2
       - name: Check frame accounting and snapshot capture
         working-directory: conformance/tools/frame-counter
         run: |

@@ -527,10 +527,11 @@ export class FramePresenter {
         return { ...this.engine.stats(), kind: 'unchanged', nextChangeAtMs: last.frame.nextChangeAtMs };
       const sample = { rate: time.rate, discontinuity: time.discontinuity, mediaTimeMs: at };
       const offset = this.callbackClock ? subtitleOffsetMs(source) : 0;
-      // A clear RGB packet has an indexed successor. Let libass work on
-      // its masks while this picture is being painted, without advancing
-      // the presentation clock or retaining another video frame.
-      const next = this.callbackClock && !jumped && time.rate === 1 && !source.paused && !source.mediaKeys
+      // AVFoundation's untimed NV12 packets can still have an exact MP4
+      // successor. Prepare its masks off the display path, but never use a
+      // browser frame count or a guessed interval to select the next picture.
+      const indexed = this.callbackClock || (untimed && time.display && !outlier);
+      const next = indexed && !jumped && time.rate === 1 && !source.paused && !source.mediaKeys
         ? advanceVideoTime(source, at, 1) : undefined;
       const renderTime = offset ? { ...sample, mediaTimeMs: at + offset } : sample;
       if (next !== undefined) nextSample.set(renderTime, next + offset);

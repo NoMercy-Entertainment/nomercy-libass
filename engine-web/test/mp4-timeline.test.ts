@@ -1343,6 +1343,28 @@ it.each([
   presenter.reset();
 });
 
+it('prepares only the indexed successor for untimed WebKit callbacks without advancing the visible frame', async () => {
+  const { renderer, presenter, video } = countedVideo(0.04);
+  vi.stubGlobal('VideoFrame', class {
+    format = 'NV12';
+    timestamp = 0;
+    colorSpace = { transfer: 'bt709' };
+    close() {}
+  });
+  const display = { presentationTime: 50, expectedDisplayTime: 50, presentedFrames: 1 };
+  await presenter.present({ mediaTimeMs: 40, rate: 1, discontinuity: 0, display }, video);
+  video.currentTime = 0.08;
+  await presenter.present({ mediaTimeMs: 80, rate: 1, discontinuity: 0,
+    display: { ...display, presentedFrames: 2 } }, video);
+  // The next PTS is 140 ms, not 120 ms as extrapolating the previous step would suggest.
+  expect(renderer.render.mock.calls.map(([t]) => t.mediaTimeMs)).toEqual([40, 80]);
+  expect(renderer.render.mock.calls.map(([t]) => nextSample.get(t))).toEqual([undefined, 140]);
+  presenter.seek();
+  await presenter.present({ mediaTimeMs: 40, rate: 1, discontinuity: 1, display }, video);
+  expect(nextSample.get(renderer.render.mock.calls.at(-1)![0])).toBeUndefined();
+  presenter.reset();
+});
+
 it('maps a clipped WebKit NV12 callback to the visible sample when the clock is already ahead', async () => {
   const { renderer, presenter, video } = countedVideo(0.04);
   vi.stubGlobal('VideoFrame', class {
