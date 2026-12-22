@@ -21,7 +21,7 @@ def destination(target: str, member: str) -> Path | None:
         "nomercy-libass-worker." + suffix for suffix in ("wasm", "data", "js")
     }:
         return WORKER / member
-    if target.startswith("android-") and member == "libass.so":
+    if target.startswith("android-") and member in {"libass.so", "libnm_ass_surface.so"}:
         abi = target.removeprefix("android-")
         return ROOT / "engine-kmp/src/androidMain/jniLibs" / abi / member
     if target == "windows-x64" and member == "libass-9.dll":
@@ -98,7 +98,14 @@ def main() -> None:
             ], check=True)
         if not args.version and hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Digest mismatch for {name}")
-        archives[target] = (archive, inspect(archive, target))
+        entries = inspect(archive, target)
+        if target.startswith("android-"):
+            required = {"libass.so"}
+            if args.version:
+                required.add("libnm_ass_surface.so")
+            if not required.issubset(path.name for path in entries):
+                raise ValueError(f"Incomplete {target} payload, expected {sorted(required)}")
+        archives[target] = (archive, entries)
 
     version, = versions
     # The current build preloads exactly fonts/default.ttf. The bootstrap
@@ -115,7 +122,7 @@ def main() -> None:
     checksums = []
     for target, (archive, entries) in archives.items():
         if target.startswith("android-"):
-            library, = entries.values()
+            library = entries[destination(target, "libass.so")]
             with tarfile.open(archive, "r:gz") as payload, payload.extractfile(library) as stream:
                 checksum = hashlib.sha256(stream.read()).hexdigest()
                 checksums.append(f"{checksum}  {target.removeprefix('android-')}")

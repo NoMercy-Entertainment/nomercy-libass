@@ -52,6 +52,8 @@ jobs:
             echo "::error::The release tag must point to the current master commit."
             exit 1
           fi
+      - name: Check Android and web archive staging
+        run: python3 -B tests/test_web_stage.py
 
   build:
     needs: preflight

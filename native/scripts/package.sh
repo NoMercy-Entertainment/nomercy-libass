@@ -58,6 +58,9 @@ case "$TARGET" in
         [ -d "$PREFIX/bin" ] && SEARCH+=("$PREFIX/bin")
 
         find "${SEARCH[@]}" -maxdepth 1 \( -name 'libass*.dll' -o -name 'libass.so*' -o -name 'libass*.dylib' \)             -exec cp -P {} "$STAGE/" \;
+        if [[ "$TARGET" == android-* ]]; then
+            cp "$PREFIX/lib/libnm_ass_surface.so" "$STAGE/"
+        fi
         ;;
 esac
 

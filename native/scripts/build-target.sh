@@ -163,6 +163,9 @@ if [ "$TARGET" = android-arm64-v8a ]; then
 fi
 meson_build libass -Ddefault_library="$libass_linkage" -Dfontconfig=disabled -Dasm="$asm" -Drequire-system-font-provider=false $providers $precision
 
+if [[ "$TARGET" == android-* ]]; then
+    python3 "$ROOT/scripts/build-tv-surface.py" --release-abi "${TARGET#android-}"
+fi
 python3 "$ROOT/scripts/check-build.py" "$TARGET"
 echo "== built $TARGET -> $PREFIX"
 find "$PREFIX/lib" -maxdepth 1 -name 'libass*' -print

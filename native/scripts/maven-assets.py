@@ -3,6 +3,17 @@ from pathlib import Path
 import hashlib
 import shutil
 import sys
+import zipfile
+
+
+def verify_android(aar: Path) -> None:
+    root = Path(__file__).resolve().parents[2] / "engine-kmp/src/androidMain/jniLibs"
+    with zipfile.ZipFile(aar) as package:
+        for abi in ("arm64-v8a", "armeabi-v7a", "x86_64"):
+            for name in ("libass.so", "libnm_ass_surface.so"):
+                path = f"jni/{abi}/{name}"
+                if package.namelist().count(path) != 1 or package.read(path) != (root / abi / name).read_bytes():
+                    raise ValueError(f"Android package does not match the native build: {path}")
 
 
 def assemble(repo: Path, version: str, dest: Path, signed: bool) -> None:
@@ -10,6 +21,7 @@ def assemble(repo: Path, version: str, dest: Path, signed: bool) -> None:
     names = {path.parent.name for path in publications}
     if not {"engine-api", "engine-kmp", "engine-kmp-jvm", "engine-kmp-android"} <= names:
         raise ValueError(f"Missing publication, found {sorted(names)}")
+    verify_android(repo / f"tv/nomercy/engine-kmp-android/{version}/engine-kmp-android-{version}.aar")
     dest.mkdir(parents=True, exist_ok=True)
     total = 0
     for folder in publications:

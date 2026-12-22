@@ -43,6 +43,34 @@ class WebStage(unittest.TestCase):
         return subprocess.run([sys.executable, str(self.script), "--wasm-only", "--version", "1.0.0-2"],
                               text=True, capture_output=True)
 
+    def stage_android(self, files):
+        self.build()
+        with tarfile.open(self.archive.with_name("libass-1.0.0-2-android-x86_64.tar.gz"), "w:gz") as payload:
+            for name, body in files.items():
+                entry = tarfile.TarInfo("./" + name)
+                entry.size = len(body)
+                payload.addfile(entry, io.BytesIO(body))
+        return subprocess.run([sys.executable, str(self.script), "--version", "1.0.0-2"],
+                              text=True, capture_output=True)
+
+    def test_android_stages_both_libraries_and_hashes_libass(self):
+        files = {"libnm_ass_surface.so": b"surface", "libass.so": b"renderer"}
+        run = self.stage_android(files)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        folder = self.root / "engine-kmp/src/androidMain/jniLibs/x86_64"
+        self.assertEqual({f.name: f.read_bytes() for f in folder.iterdir()}, files)
+        manifest = self.native / "build/runtime/android.sha256"
+        self.assertEqual(manifest.read_text(), hashlib.sha256(b"renderer").hexdigest() + "  x86_64\n")
+
+    def test_partial_android_archive_rejected_before_staging(self):
+        for name in ("libass.so", "libnm_ass_surface.so"):
+            with self.subTest(only=name):
+                run = self.stage_android({name: b"incomplete"})
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("Incomplete android-x86_64", run.stderr)
+                self.assertFalse((self.root / "engine-kmp").exists())
+                self.assertEqual(list(self.worker.iterdir()), [self.worker / "renderer.js"])
+
     def test_isolated_worker(self):
         self.build()
         run = self.stage()
