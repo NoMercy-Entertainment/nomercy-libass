@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync, statSync } from 'node:fs';
 
+const { version, repository } = JSON.parse(readFileSync('package.json', 'utf8'));
+// npm refuses a provenance publish whose package does not name the source repository.
+if (repository?.url !== 'git+https://github.com/NoMercy-Entertainment/nomercy-libass.git') {
+  throw Error('package.json must name the GitHub repository for npm provenance');
+}
 const required = ['renderer.js', 'default.ttf', 'nomercy-libass-worker.js',
   'nomercy-libass-worker.wasm', 'nomercy-libass-worker.data'];
 for (const name of required) {
   if (!statSync('dist/worker/' + name).size) throw Error('Empty worker asset ' + name);
 }
-const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
 const payload = JSON.parse(readFileSync('dist/worker/payload.json', 'utf8'));
 for (const name of required) {
   if (name === 'renderer.js') continue; // Built from TypeScript after staging.

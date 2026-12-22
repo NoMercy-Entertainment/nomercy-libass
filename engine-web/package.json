@@ -3,6 +3,11 @@
   "version": "0.17.5-3",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NoMercy-Entertainment/nomercy-libass.git",
+    "directory": "engine-web"
+  },
   "files": [
     "dist"
   ],
