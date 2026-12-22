@@ -37,7 +37,7 @@ export function groupRange(track: AvcTrack, group: number) {
 export class AvcPlayback {
   private readonly controller = new AbortController();
   private readonly frames = new Map<number, VideoFrame>();
-  private decoder?: VideoDecoder;
+  private decoder: VideoDecoder | undefined;
   private timer?: ReturnType<typeof setTimeout>;
   private wake: (() => void) | undefined;
   private readonly url: string;
@@ -53,11 +53,20 @@ export class AvcPlayback {
   close = (): void => {
     this.controller.abort();
     clearTimeout(this.timer);
-    this.wake?.();
-    this.wake = undefined;
-    if (this.decoder && this.decoder.state !== 'closed') this.decoder.close();
+    this.resume();
+    if (this.decoder) {
+      this.decoder.ondequeue = null;
+      if (this.decoder.state !== 'closed') this.decoder.close();
+      this.decoder = undefined;
+    }
     for (const frame of this.frames.values()) frame.close();
     this.frames.clear();
+  };
+
+  private resume = (): void => {
+    const wake = this.wake;
+    this.wake = undefined;
+    wake?.();
   };
 
   private live(): boolean {
@@ -72,6 +81,10 @@ export class AvcPlayback {
     const config = { ...track.config, hardwareAcceleration: 'prefer-hardware' as const, optimizeForLatency: true };
     if (!(await VideoDecoder.isConfigSupported(config)).supported || !this.live()) return this.close();
     const decoder = this.decoder = new VideoDecoder({ output: this.receive, error: this.close });
+    // A seek near the end of a GOP may require decoding dozens of packets
+    // before the next visible picture. Refill as soon as the codec drains.
+    // The loop below still enforces the frame and media-time limits.
+    decoder.ondequeue = this.resume;
     decoder.configure(config);
     const now = this.video.currentTime * 1000;
     let group = track.keys.length - 1;
@@ -135,8 +148,7 @@ export class AvcPlayback {
         this.show(packet, at);
       } else if (delay > 0) wait = Math.min(20, Math.ceil(delay));
     }
-    this.wake?.();
-    this.wake = undefined;
+    this.resume();
     if (this.live()) this.timer = setTimeout(this.tick, wait);
   };
 }
