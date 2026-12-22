@@ -1,5 +1,5 @@
 import { advanceVideoTime, playbackTrack } from './mp4-timeline.js';
-import type { AvcTrack } from './mp4-avc.js';
+import { readAvcRange, type AvcTrack } from './mp4-avc.js';
 
 // An untimed NV12 surface cannot identify a picture between two callbacks.
 // Only an independently decoded packet with the exact next PTS may fill it.
@@ -82,18 +82,8 @@ export class AvcPlayback {
       const range = groupRange(track, group);
       if (!range) return this.close();
       const { first, end, start, length } = range;
-      const bytes = start + '-' + (start + length - 1);
-      const response = await fetch(this.url, {
-        mode: 'same-origin', redirect: 'error', signal: this.controller.signal, headers: { Range: 'bytes=' + bytes },
-      });
-      if (response.status !== 206 || Number(response.headers.get('content-length')) !== length ||
-          !response.headers.get('content-range')?.startsWith('bytes ' + bytes + '/') ||
-          (response.headers.get('content-encoding') ?? 'identity') !== 'identity' || !this.live()) {
-        await response.body?.cancel();
-        return this.close();
-      }
-      const data = await response.arrayBuffer();
-      if (data.byteLength !== length || !this.live()) return this.close();
+      const read = await readAvcRange(this.url, start, length, this.controller.signal, () => this.live());
+      if (!read || !this.live()) return this.close();
       for (let i = first; i < end; i++) {
         // Bound both the compressed queue and the decoded lookahead. A
         // stalled media clock must not cause another range to be fetched.
@@ -104,7 +94,7 @@ export class AvcPlayback {
         if (!this.live()) return this.close();
         decoder.decode(new EncodedVideoChunk({
           type: i === first ? 'key' : 'delta', timestamp: Math.round(track.times[i]! * 1000),
-          data: new Uint8Array(data, track.offsets[i]! - start, track.size(i)),
+          data: read.data.subarray(track.offsets[i]! - start, track.offsets[i]! - start + track.size(i)),
         }));
       }
       await decoder.flush();

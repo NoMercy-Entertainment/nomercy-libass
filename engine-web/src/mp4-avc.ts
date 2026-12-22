@@ -2,6 +2,26 @@ import { child } from './mp4-boxes.js';
 
 // Only direct, unencrypted, single-description AVC tracks are eligible.
 // Packet offsets follow decode order, including for reordered B pictures.
+export async function readAvcRange(
+  url: string, start: number, length: number, signal: AbortSignal, active: () => boolean,
+) {
+  const bytes = start + '-' + (start + length - 1);
+  const response = await fetch(url, {
+    mode: 'same-origin', redirect: 'error', signal, headers: { Range: 'bytes=' + bytes },
+  });
+  const encoding = response.headers.get('content-encoding');
+  if (response.status !== 206 || Number(response.headers.get('content-length')) !== length ||
+      !response.headers.get('content-range')?.startsWith('bytes ' + bytes + '/') ||
+      (encoding && encoding !== 'identity') || !active()) {
+    await response.body?.cancel();
+    return;
+  }
+  const data = new Uint8Array(await response.arrayBuffer());
+  if (data.length !== length || !active()) return;
+  const cacheable = !/no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('cache-control') ?? '');
+  return { data, cacheable };
+}
+
 export interface AvcTrack {
   config: VideoDecoderConfig;
   times: Float64Array;

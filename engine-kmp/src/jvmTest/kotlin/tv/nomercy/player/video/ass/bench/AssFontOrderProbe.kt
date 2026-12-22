@@ -16,7 +16,7 @@ import tv.nomercy.player.video.ass.AssPlatformContext
 import tv.nomercy.player.video.ass.AssRenderers
 import tv.nomercy.player.video.subtitles.TtfNameParser
 import java.io.File
-import java.nio.ByteBuffer
+import tv.nomercy.libass.maskHash
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.Random
@@ -122,16 +122,8 @@ object AssFontOrderProbe {
             renderer.loadTrack(track)
             renderer.frameSize(1920, 1080)
             val digest = MessageDigest.getInstance("SHA-256")
-            val header = ByteBuffer.allocate(20)
             return samples.associateWith { at ->
-                val images = checkNotNull(renderer.render(at)).images
-                for (image in images) {
-                    header.clear()
-                    header.putInt(image.x).putInt(image.y).putInt(image.width).putInt(image.height).putInt(image.colour)
-                    digest.update(header.array())
-                    for (row in 0 until image.height) digest.update(image.pixels, row * image.stride, image.width)
-                }
-                java.util.HexFormat.of().formatHex(digest.digest())
+                maskHash(digest, checkNotNull(renderer.render(at)).images)
             }
         } finally {
             renderer.release()

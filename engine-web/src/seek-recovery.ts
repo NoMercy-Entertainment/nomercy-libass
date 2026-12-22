@@ -1,5 +1,5 @@
 import { avcSeekPlan } from './mp4-timeline.js';
-import type { SeekPlan } from './mp4-avc.js';
+import { readAvcRange, type SeekPlan } from './mp4-avc.js';
 
 const deadline = 350;
 // Reserve one timer tick for subtitle rendering and canvas upload.
@@ -92,22 +92,10 @@ export class SeekRecovery {
     const { start, length } = plan;
     const prior = recent.get(plan.config)?.get(start);
     if (prior && prior.length >= length) return this.decode(plan, prior);
-    const bytes = 'bytes=' + start + '-' + (start + length - 1);
-    const response = await fetch(this.url, {
-      mode: 'same-origin', redirect: 'error', signal: this.controller.signal, headers: { Range: bytes },
-    });
-    const encoding = response.headers.get('content-encoding');
-    if (response.status !== 206 || Number(response.headers.get('content-length')) !== length ||
-        !response.headers.get('content-range')?.startsWith('bytes ' + bytes.slice(6) + '/') ||
-        (encoding && encoding !== 'identity') || !this.valid()) {
-      await response.body?.cancel();
-      return this.close();
-    }
-    const data = new Uint8Array(await response.arrayBuffer());
-    if (data.length !== length || !this.valid()) return this.close();
-    if (!/no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('cache-control') ?? ''))
-      remember(plan.config, start, data);
-    await this.decode(plan, data);
+    const range = await readAvcRange(this.url, start, length, this.controller.signal, () => this.valid());
+    if (!range || !this.valid()) return this.close();
+    if (range.cacheable) remember(plan.config, start, range.data);
+    await this.decode(plan, range.data);
   }
 
   private async decode(plan: SeekPlan, data: Uint8Array): Promise<void> {

@@ -25,16 +25,20 @@ import kotlin.test.assertTrue
 // The native calls are the part that needs a device; which families reach them,
 // and how many times, is the part that decides whether subtitles come out in
 // the right typeface.
-private class RecordingRenderer : AssRenderer {
+internal class RecordingRenderer : AssRenderer {
     val added: MutableList<String> = mutableListOf()
+    var parses = 0
+        private set
 
     override fun addFont(name: String, data: ByteArray) {
         added += name
     }
 
-    override fun clearFonts(): Unit = Unit
+    override fun clearFonts() = added.clear()
 
-    override fun loadTrack(assContent: String) = Unit
+    override fun loadTrack(assContent: String) {
+        if (assContent.isNotEmpty()) parses++
+    }
     override fun storageSize(width: Int, height: Int) = Unit
 
     override fun storageSize(): AssSize? = null
