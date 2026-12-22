@@ -40,6 +40,7 @@ public class LibassEngine(
     private val listeners = mutableSetOf<(RendererError) -> Unit>()
     private val assets = Assets(fetch, cache, ::report)
     private var installed = false
+    private var clearBeforeUse = false
     public var loadedFonts: List<String> = emptyList()
         private set
 
@@ -48,12 +49,21 @@ public class LibassEngine(
         else native.loadTrack(bytes.decodeToString())
     }
 
+    // A font can arrive while the first subtitle fetch is suspended. Clear
+    // the previous selection before the first native write, only once.
+    private fun prepareFonts() {
+        if (!clearBeforeUse) return
+        native.clearFonts()
+        clearBeforeUse = false
+    }
+
     public fun addFontLate(file: String, data: ByteArray) {
         checkOpen()
         val name = TtfNameParser.extractFontName(data, TtfNameParser.fallbackNameFor(file))
+        prepareFonts()
         native.addFont(name, data)
         loadedFonts = loadedFonts + file
-        fontCount = loadedFonts.size
+        fontCount++
         invalidate()
     }
     private var token = 0L
@@ -96,6 +106,7 @@ public class LibassEngine(
         status = RendererState.Idle
         loadedFonts = emptyList()
         installed = false
+        clearBeforeUse = false
         if (blank) {
             native.clearFonts()
             native.loadTrack("")
@@ -124,13 +135,14 @@ public class LibassEngine(
         checkOpen()
         val replacing = installed
         reset(blank = replacing)
+        clearBeforeUse = !replacing
         val current = token
         status = RendererState.Loading
         try {
             val resolved = assets.resolve(track) { bytes ->
                 if (current != token) throw RendererError(Failure.TRACK_SUPERSEDED)
                 if (!looksLikeAssScript(bytes.assHeader())) throw RendererError(Failure.TRACK_INVALID)
-                if (!replacing) native.clearFonts()
+                prepareFonts()
                 installed = true
                 install(bytes)
                 if (!native.hasTrack()) throw RendererError(Failure.TRACK_INVALID)
@@ -138,17 +150,17 @@ public class LibassEngine(
                 // The native frame loop can draw while manifest and font I/O suspend.
                 status = RendererState.Ready
             }
-            val fonts = assets.load(resolved.refs, attach = { name, bytes ->
+            assets.load(resolved.refs, attach = { name, bytes ->
                 native.addFont(name, bytes)
                 fontCount++
                 invalidate()
             }) { current == token }
             currentCoroutineContext().ensureActive()
             if (current != token) throw RendererError(Failure.TRACK_SUPERSEDED)
-            loadedFonts = assets.files
-            return LoadResult(token, model?.events ?: 0, fonts.size)
+            loadedFonts = loadedFonts + assets.files
+            return LoadResult(token, model?.events ?: 0, fontCount)
         } catch (cancelled: CancellationException) {
-            if (token == current) reset(blank = installed)
+            if (token == current) reset(blank = installed || fontCount > 0)
             report(RendererError(Failure.TRACK_ABORTED, cancelled))
             throw cancelled
         } catch (failure: Throwable) {
@@ -160,7 +172,8 @@ public class LibassEngine(
                 else -> RendererError(Failure.TRACK_INVALID, failure)
             }
             if (token == current) {
-                if (installed) reset(blank = true)
+                if (installed || fontCount > 0) reset(blank = true)
+                clearBeforeUse = false
                 status = RendererState.Failed
             }
             report(error)
