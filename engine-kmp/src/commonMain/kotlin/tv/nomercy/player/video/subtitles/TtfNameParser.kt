@@ -8,49 +8,6 @@
 
 package tv.nomercy.player.video.subtitles
 
-// A bounds-checked window onto font bytes.
-//
-// Every read here can fall off the end, because the bytes arrive as an
-// attachment inside a media file and an attachment can be truncated, empty, or
-// not a font at all. Threading that check through the parser made every
-// function a chain of null tests; keeping it in one place lets the parser read
-// like the format specification it implements.
-private class FontBytes(
-	private val bytes: ByteArray,
-) {
-	val size: Int get() = bytes.size
-
-	fun uint16(at: Int): Int {
-		if (at < 0 || at > bytes.size - UINT16_BYTES) return MISSING
-
-		return ((bytes[at].toInt() and BYTE_MASK) shl BITS_PER_BYTE) or (bytes[at + 1].toInt() and BYTE_MASK)
-	}
-
-	fun int32(at: Int): Int {
-		if (at < 0 || at > bytes.size - INT32_BYTES) return MISSING
-
-		var value = 0
-		for (index in 0 until INT32_BYTES) {
-			value = (value shl BITS_PER_BYTE) or (bytes[at + index].toInt() and BYTE_MASK)
-		}
-		return value
-	}
-
-	fun slice(
-		at: Int,
-		length: Int,
-	): ByteArray? {
-		if (!holds(at, length)) return null
-
-		return bytes.copyOfRange(at, at + length)
-	}
-
-	private fun holds(
-		at: Int,
-		length: Int,
-	): Boolean = at >= 0 && length > 0 && at <= bytes.size - length
-}
-
 // One entry in the name table, already decided about.
 private class NameRecord(
 	val platform: Int,
@@ -254,16 +211,6 @@ private const val ENCODING_WINDOWS_UNICODE = 1
 // written in English is asking for.
 private const val LANGUAGE_US_ENGLISH = 0x0409
 
-// Negative because every real offset, length and score is not. It reads as
-// "there is nothing here" at each of the three call sites without three types.
-private const val MISSING = -1
-
-private const val HEADER_BYTES = 12
-private const val TABLE_COUNT_OFFSET = 4
-private const val TABLE_DIRECTORY_OFFSET = 12
-private const val TABLE_ENTRY_BYTES = 16
-private const val OFFSET_FIELD = 8
-private const val LENGTH_FIELD = 12
 private const val NAME_TABLE_HEADER_BYTES = 6
 private const val NAME_RECORD_BYTES = 12
 private const val RECORD_COUNT_FIELD = 2
@@ -276,8 +223,3 @@ private const val RECORD_LANGUAGE = 4
 private const val RECORD_NAME_ID = 6
 private const val RECORD_LENGTH = 8
 private const val RECORD_OFFSET = 10
-
-private const val BYTE_MASK = 0xFF
-private const val BITS_PER_BYTE = 8
-private const val UINT16_BYTES = 2
-private const val INT32_BYTES = 4

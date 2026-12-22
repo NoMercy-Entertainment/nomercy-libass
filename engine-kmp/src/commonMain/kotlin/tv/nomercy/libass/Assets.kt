@@ -135,10 +135,7 @@ internal class Assets(
 		coroutineScope {
 			val result = mutableListOf<Pair<String, ByteArray>>()
 			val attached = mutableListOf<String>()
-			// A face can share every name with another face (e.g. the regular
-			// family name is also an alias of the italic). Compare only equal
-			// lengths and keep references to the bytes already in result.
-			val seen = mutableMapOf<Int, MutableList<ByteArray>>()
+			val seen = FontPayloads()
 			var remaining = Defaults.MAX_FONT_BYTES
 			val queue = refs.filter { it.kind == AssetKind.Font }.iterator()
 
@@ -155,7 +152,7 @@ internal class Assets(
 					val stored = cache[ref.url] ?: disk?.get(ref.url)?.bytes
 					val bytes = stored ?: read(ref.url, Failure.FONT_MISSING) ?: continue
 					if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
-					if (seen[bytes.size]?.any { it.contentEquals(bytes) } == true) continue
+					val candidate = seen.candidate(bytes) ?: continue
 					if (bytes.size > remaining) {
 						report(RendererError(Failure.ENGINE_OUT_OF_MEMORY))
 						continue
@@ -167,7 +164,7 @@ internal class Assets(
 					}
 					if (disk == null) remember(ref.url, bytes)
 					if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
-					seen.getOrPut(bytes.size) { mutableListOf() }.add(bytes)
+					candidate.accept()
 					remaining -= bytes.size
 					attached += file
 					result += names.first() to bytes

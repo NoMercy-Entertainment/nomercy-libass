@@ -106,10 +106,16 @@ class EngineTest {
 		runTest {
 			val regular = fontWithNames("Marker SD", "Marker SD")
 			val italic = fontWithNames("Marker SD Italic", "Marker SD")
-			val fonts = mapOf("regular.ttf" to regular, "italic.ttf" to italic, "copy.ttf" to regular.copyOf())
+			val fonts =
+				mapOf(
+					"regular.ttf" to regular,
+					"italic.ttf" to italic,
+					"copy.ttf" to regular.copyOf(),
+					"padded.ttf" to (regular + byteArrayOf(0, 0)),
+				)
 			val assets = Assets({ url, _ -> fonts.getValue(url) }) { throw it }
 			for (order in listOf(listOf("italic.ttf", "regular.ttf"), listOf("regular.ttf", "italic.ttf"))) {
-				val refs = (order + "copy.ttf").map { AssetRef(it, AssetKind.Font) }
+				val refs = (order + "copy.ttf" + "padded.ttf").map { AssetRef(it, AssetKind.Font) }
 				val sent = mutableListOf<String>()
 				val loaded = assets.load(refs, attach = { name, _ -> sent += name }) { true }
 				assertEquals(order, assets.files)
