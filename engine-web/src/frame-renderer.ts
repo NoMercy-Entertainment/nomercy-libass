@@ -1,0 +1,173 @@
+import type { PresentationTime, RenderedFrame } from './contract.js';
+import type { EngineContext } from './engine-context.js';
+import type { Reply } from './worker/protocol.js';
+import { frameSize, nextBoundary } from './frame.js';
+import { canvasFrames } from './canvas-painter.js';
+
+type Size = ReturnType<typeof frameSize>;
+type FrameId = Pick<RenderedFrame, 'token' | 'generation' | 'nextChangeAtMs'>;
+
+export class FrameRenderer {
+	private active: Promise<RenderedFrame> | undefined;
+
+	constructor(private readonly ctx: EngineContext) {}
+
+	async render(time: PresentationTime, repaint: boolean): Promise<RenderedFrame> {
+		const at = time.mediaTimeMs;
+		const nextChangeAtMs = nextBoundary(this.ctx.boundaries, at);
+		const base = {
+			token: this.ctx.token,
+			generation: this.ctx.generation,
+			nextChangeAtMs,
+		};
+
+		if (this.ctx.recovering)
+			return {
+				...base,
+				kind: 'held',
+				reason: 'engine-restarting',
+			};
+
+		if (this.ctx.state !== 'ready')
+			return { ...base, kind: 'empty' };
+
+		const { surface, limits, previous, fps } = this.ctx;
+		const size = surface && frameSize(surface);
+
+		if (!size || !surface || Math.min(size.width, size.height) < limits.minSurfacePx)
+			return {
+				...base,
+				kind: 'held',
+				reason: 'surface-too-small',
+			};
+
+		const force = repaint || this.ctx.dirty || previous?.discontinuity !== time.discontinuity;
+
+		if (!force && previous && fps && time.rate > 0 && at >= previous.mediaTimeMs &&
+			at - previous.mediaTimeMs < 1000 * time.rate / fps &&
+			nextBoundary(this.ctx.boundaries, previous.mediaTimeMs) === nextChangeAtMs)
+			return { ...base, kind: 'unchanged' };
+
+		return this.draw(time, force, base, size, surface.sourceVideo);
+	}
+
+	private async draw(time: PresentationTime, force: boolean, base: FrameId, size: Size,
+		source: import('./contract.js').Surface['sourceVideo']): Promise<RenderedFrame> {
+		let reply;
+
+		try {
+			reply = await this.ctx.bridge.send({
+				kind: 'render',
+				time: time.mediaTimeMs,
+				...size,
+				sourceWidth: source.width,
+				sourceHeight: source.height,
+				aspect: source.pixelAspect,
+				scale: this.ctx.scale,
+				limit: this.ctx.limits.maxFrameMaskBytes,
+				force,
+			});
+		} catch (error) {
+			if (this.ctx.token !== base.token || this.ctx.generation !== base.generation)
+				return { ...base, kind: 'unchanged' };
+
+			// A rejected mask (for example over budget) may already be the
+			// worker's comparison frame, even though it never reached the player.
+			this.ctx.dirty = true;
+			throw error;
+		}
+
+		if (this.ctx.token !== base.token || this.ctx.generation !== base.generation)
+			return { ...base, kind: 'unchanged' };
+
+		this.ctx.previous = time;
+		this.ctx.dirty = false;
+		this.ctx.frames++;
+		const next = time.prepareAtMs;
+
+		if (!this.ctx.fps && time.rate === 1 && next !== undefined &&
+			next > time.mediaTimeMs && next - time.mediaTimeMs < 250) {
+			this.prepare(next, base, size);
+		}
+
+		return this.result(reply, base, next);
+	}
+
+	private prepare(next: number, base: FrameId, size: Size) {
+		// Keep preparation under the worker watchdog. Only a real render
+		// may consume masks, update stats or signal a change to the player.
+		const { truncate, recycle } = this.ctx.canvasMode;
+		const canvas = truncate === undefined
+			? {}
+			: {
+					canvas: {
+						...size,
+						truncate,
+						limit: this.ctx.limits.maxFrameMaskBytes,
+						...(recycle && { recycle }),
+					},
+				};
+
+		delete this.ctx.canvasMode.recycle;
+
+		void this.ctx.bridge.send({
+			kind: 'prepare',
+			time: next,
+			...canvas,
+		}).catch(() => {
+			if (this.ctx.token === base.token && this.ctx.generation === base.generation) {
+				this.ctx.dirty = true;
+			}
+		});
+	}
+
+	private result(reply: Reply, base: FrameId, next: number | undefined): RenderedFrame {
+		if (!reply.images)
+			return { ...base, kind: 'unchanged' };
+
+		if (!reply.images.length)
+			return { ...base, kind: 'empty' };
+
+		delete this.ctx.canvasMode.truncate;
+
+		if (next !== undefined || reply.canvas) {
+			canvasFrames.set(reply.images, { mode: this.ctx.canvasMode, ...(reply.canvas &&
+				{ pixels: reply.canvas }) });
+		}
+
+		return {
+			...base,
+			kind: 'frame',
+			images: reply.images,
+			waitingLines: 0,
+		};
+	}
+
+	request(time: PresentationTime, repaint = false) {
+		const requested = {
+			token: this.ctx.token,
+			generation: this.ctx.generation,
+			nextChangeAtMs: null,
+			kind: 'unchanged' as const,
+		};
+		const next = () =>
+			this.ctx.token === requested.token && this.ctx.generation === requested.generation
+				? this.render(time, repaint)
+				: Promise.resolve(requested);
+		const result = this.active
+			? this.active.then(next, next)
+			: next();
+
+		this.active = result;
+
+		const done = () => {
+			if (this.active === result) {
+				this.active = undefined;
+			}
+		};
+
+		void result.then(done, done);
+
+		return result;
+	}
+}

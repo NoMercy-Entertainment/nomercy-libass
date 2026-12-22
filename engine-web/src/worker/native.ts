@@ -5,26 +5,10 @@ import { scaleAssFontSize } from '../fonts/style-scale.js';
 import type { SubtitleImage } from '../contract.js';
 import type { Command, Font } from './protocol.js';
 
-export interface Module {
-	HEAPU8: Uint8Array;
-	FS: { writeFile(path: string, data: Uint8Array): void };
-	_malloc(size: number): number;
-	_free(pointer: number): void;
-	_ass_library_init(): number;
-	_ass_library_done(library: number): void;
-	_ass_renderer_init(library: number): number;
-	_ass_renderer_done(renderer: number): void;
-	_ass_free_track(track: number): void;
-	_ass_read_memory(library: number, data: number, size: number, encoding: number): number;
-	_ass_set_extract_fonts?(library: number, enabled: number): void;
-	_ass_set_cache_limits(renderer: number, glyphs: number, mb: number): void;
-	_ass_set_frame_size(renderer: number, width: number, height: number): void;
-	_ass_set_storage_size(renderer: number, width: number, height: number): void;
-	_ass_set_pixel_aspect?(renderer: number, aspect: number): void;
-	_ass_set_font_scale?(renderer: number, scale: number): void;
-	_ass_render_frame(renderer: number, track: number, time: bigint, changed: number): number;
-	ccall(name: string, result: null, types: string[], args: (string | number)[]): void;
-}
+import { masks, preparedMasks, type Prepared } from './masks.js';
+import type { Module } from './module.js';
+
+export type { Module } from './module.js';
 
 export class Native {
 	private script = '';
@@ -35,15 +19,7 @@ export class Native {
 	private renderer = 0;
 	private track = 0;
 	private changed = 0;
-	private prepared: {
-		time: number;
-		head: number;
-		copied?: {
-			images: SubtitleImage[];
-			canvas: CanvasPixels | undefined;
-			limit: number;
-		};
-	} | undefined;
+	private prepared: Prepared | undefined;
 
 	constructor(private api: Module) {}
 
@@ -200,23 +176,7 @@ export class Native {
 		// Changes to the surface, scale, track or discontinuity force a new
 		// render. Never consult a prepared list across a font refresh.
 		if (ready && !input.force && !this.fontsChanged && ready.time === Math.round(input.time)) {
-			const cached = ready.copied;
-
-			if (cached && input.limit >= cached.limit) {
-				const { canvas } = cached;
-
-				if (canvas && input.width === canvas.width && input.height === canvas.height) {
-					receive?.(canvas);
-				}
-
-				return cached.images;
-			}
-
-			const view = new DataView(api.HEAPU8.buffer);
-
-			return view.getInt32(this.changed, true)
-				? masks(view, ready.head, input.limit)
-				: undefined;
+			return preparedMasks(ready, input, api, this.changed, receive);
 		}
 
 		if (this.fontsChanged) {
@@ -248,40 +208,4 @@ export class Native {
 
 		return masks(view, head, input.limit);
 	}
-}
-
-// wasm32 ASS_Image. The last row has no guaranteed stride padding.
-function masks(view: DataView, pointer: number, remaining: number): SubtitleImage[] {
-	const images: SubtitleImage[] = [];
-
-	while (pointer) {
-		const width = view.getUint32(pointer, true);
-		const height = view.getUint32(pointer + 4, true);
-		const stride = view.getUint32(pointer + 8, true);
-		const data = view.getUint32(pointer + 12, true);
-
-		remaining -= width * height;
-
-		if (remaining < 0 || stride < width)
-			throw Error('Frame over budget');
-
-		const pixels = new Uint8Array(width * height);
-
-		for (let row = 0; row < height; row++) {
-			pixels.set(new Uint8Array(view.buffer, data + row * stride, width), row * width);
-		}
-
-		images.push({
-			width,
-			height,
-			pixels,
-			colour: view.getUint32(pointer + 16, true),
-			x: view.getInt32(pointer + 20, true),
-			y: view.getInt32(pointer + 24, true),
-		});
-
-		pointer = view.getUint32(pointer + 28, true);
-	}
-
-	return images;
 }

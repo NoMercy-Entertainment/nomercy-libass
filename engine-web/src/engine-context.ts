@@ -1,0 +1,114 @@
+import type {
+	Lease, LibassEngineOptions, PlannedRange, PresentationTime, RendererEvents,
+	RendererState, Surface,
+} from './contract.js';
+import type { CanvasMode } from './canvas-painter.js';
+import type { Command } from './worker/protocol.js';
+import { memoryStorage } from './fonts/memory.js';
+import { Assets } from './fonts/assets.js';
+import { ENGINE_DEFAULTS, RendererError } from './options.js';
+import { Bridge } from './worker/bridge.js';
+
+let rendererSequence = 0;
+
+export function subscribe<Key extends keyof RendererEvents>(
+	handlers: Listeners,
+	event: Key,
+	handler: RendererEvents[Key],
+) {
+	const listeners = handlers[event];
+
+	listeners.add(handler);
+
+	return () => {
+		listeners.delete(handler);
+	};
+}
+
+type Listeners = { [K in keyof RendererEvents]: Set<RendererEvents[K]> };
+
+export class EngineContext {
+	readonly limits;
+	readonly bridge: Bridge;
+	readonly assets: Assets;
+	private readonly storage;
+	private readonly owner = 'libass-' + ++rendererSequence;
+	private readonly leases = new Map<string, Lease>();
+	installed: Extract<Command, { kind: 'load' }> | undefined;
+	recovering = false;
+	recovery: Promise<void> | undefined;
+	disabled = false;
+	readonly handlers = {
+		error: new Set<RendererEvents['error']>(),
+		stateChanged: new Set<RendererEvents['stateChanged']>(),
+		fontsReady: new Set<RendererEvents['fontsReady']>(),
+		diagnostic: new Set<RendererEvents['diagnostic']>(),
+	} as const satisfies Listeners;
+
+	report = (error: RendererError) => this.handlers.error.forEach((fn) => fn(error));
+
+	state: RendererState = 'idle';
+	token = 0;
+	generation = 0;
+	canvasMode: CanvasMode = {};
+	frames = 0;
+	fonts = 0;
+	scale = 1;
+	surface: Surface | undefined;
+	controller: AbortController | undefined;
+	boundaries: number[] = [];
+	previous: PresentationTime | undefined;
+	dirty = true;
+	fps: number | undefined;
+	plan: readonly PlannedRange[] = [];
+
+	constructor(options: LibassEngineOptions, crashed: () => void) {
+		this.limits = { ...ENGINE_DEFAULTS, ...options.governor };
+		this.fps = options.targetFps;
+
+		this.bridge = new Bridge(options.workerUrl ?? new URL('./worker/renderer.js', import.meta.url),
+			this.limits.renderWatchdogMs, crashed);
+
+		this.storage = options.storage ?? memoryStorage(this.limits.maxFontBytes);
+		this.assets = new Assets({ ...options, storage: this.storage }, this.report);
+	}
+
+	hold(url: string) {
+		if (!this.leases.has(url)) {
+			this.leases.set(url, this.storage.lease(url, this.owner));
+		}
+	}
+
+	release() {
+		for (const lease of this.leases.values()) {
+			lease.release();
+		}
+
+		this.leases.clear();
+	}
+
+	transition(next: RendererState) {
+		this.state = next;
+		this.handlers.stateChanged.forEach((fn) => fn(next));
+	}
+
+	invalidate() {
+		this.canvasMode = {};
+		this.generation++;
+		this.dirty = true;
+		this.previous = undefined;
+	}
+
+	reset() {
+		this.token++;
+		this.release();
+		this.invalidate();
+		this.installed = undefined;
+		this.recovery = undefined;
+		this.recovering = false;
+		this.controller?.abort();
+		this.controller = undefined;
+		this.boundaries = [];
+		this.fonts = 0;
+	}
+}

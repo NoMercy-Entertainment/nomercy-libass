@@ -1,0 +1,171 @@
+import type { AssetRef, TrackInput } from './contract.js';
+import type { EngineContext } from './engine-context.js';
+import type { WorkerRecovery } from './worker-recovery.js';
+import { timeline } from './frame.js';
+import { RendererError } from './options.js';
+
+export class TrackLoader {
+	constructor(private readonly ctx: EngineContext, private readonly worker: WorkerRecovery) {}
+
+	async attachFonts(current: number, signal: AbortSignal,
+		references: () => Promise<AssetRef[]>) {
+		const refs = await references();
+
+		if (signal.aborted || current !== this.ctx.token) return;
+
+		for (const ref of refs) {
+			this.ctx.hold(ref.url);
+		}
+
+		await this.ctx.assets.fonts(refs, signal, async (font) => {
+			// A replacement worker only has the fonts sent in its load message.
+			if (this.ctx.recovering) {
+				await this.ctx.recovery;
+			}
+
+			if (signal.aborted || current !== this.ctx.token || !this.ctx.installed || this.ctx.state !== 'ready') return;
+
+			this.ctx.installed.fonts.push(font);
+
+			try {
+				await this.ctx.bridge.send({ kind: 'font', font });
+			} catch (error) {
+				if (!(error instanceof RendererError) || error.code !== 'libass:engine/crashed')
+					throw error;
+
+				// The restart replays all registered faces, including this one.
+				await this.ctx.recovery;
+
+				if (this.ctx.state !== 'ready') return;
+			}
+
+			if (signal.aborted || current !== this.ctx.token || !this.ctx.installed) return;
+
+			this.ctx.fonts = this.ctx.installed.fonts.length;
+			this.ctx.invalidate();
+		});
+
+		if (current === this.ctx.token && !signal.aborted) {
+			this.ctx.handlers.fontsReady.forEach((fn) => fn(current));
+		}
+	}
+
+	async loadTrack(track: TrackInput, signal?: AbortSignal) {
+		if (this.ctx.state === 'closed')
+			throw new RendererError('libass:engine/closed');
+
+		if (this.ctx.disabled)
+			throw new RendererError('libass:engine/crashed');
+
+		if (signal?.aborted) {
+			const error = new RendererError('libass:track/aborted');
+
+			this.ctx.report(error);
+			throw error;
+		}
+
+		this.ctx.reset();
+		const current = this.ctx.token;
+		const local = new AbortController();
+
+		this.ctx.controller = local;
+
+		const abort = () => {
+			local.abort();
+
+			if (current === this.ctx.token) {
+				this.ctx.bridge.close();
+			}
+		};
+
+		signal?.addEventListener('abort', abort);
+		this.ctx.transition('loading');
+
+		try {
+			return await this.open(track, current, local);
+		} catch (cause) {
+			const error = cause instanceof RendererError
+				? cause
+				: new RendererError('libass:track/invalid', cause);
+
+			throw this.loadFailure(error, current, local);
+		} finally {
+			signal?.removeEventListener('abort', abort);
+		}
+	}
+
+	private loadFailure(error: RendererError, current: number, local: AbortController) {
+		if (current !== this.ctx.token) {
+			error = new RendererError('libass:track/superseded');
+		} else if (local.signal.aborted) {
+			error = new RendererError('libass:track/aborted');
+		}
+
+		if (current === this.ctx.token) {
+			this.ctx.transition(local.signal.aborted
+				? 'idle'
+				: 'failed');
+		}
+
+		local.abort();
+
+		if (current === this.ctx.token) {
+			this.ctx.release();
+			this.ctx.recovering = false;
+			this.ctx.installed = undefined;
+		}
+
+		if (!this.ctx.disabled) {
+			this.ctx.report(error);
+		}
+
+		return error;
+	}
+
+	private async open(track: TrackInput, current: number, local: AbortController) {
+		if (track.source.kind === 'url') {
+			this.ctx.hold(track.source.url);
+		}
+
+		if (track.fonts?.manifestUrl) {
+			this.ctx.hold(track.fonts.manifestUrl);
+		}
+
+		const { text, references } = await this.ctx.assets.start(track, local.signal);
+
+		if (local.signal.aborted)
+			throw new RendererError('libass:track/aborted');
+
+		this.ctx.installed = {
+			kind: 'load',
+			text,
+			fonts: [],
+			glyphs: this.ctx.limits.glyphCacheMax,
+			megabytes: this.ctx.limits.bitmapCacheMegabytes,
+		};
+
+		await this.worker.install(current, local.signal);
+
+		if (local.signal.aborted)
+			throw new RendererError('libass:track/aborted');
+
+		this.ctx.boundaries = timeline(text);
+		const result = {
+			token: this.ctx.token,
+			events: this.ctx.boundaries.length / 2,
+			fontsNow: 0,
+		};
+
+		this.ctx.transition('ready');
+
+		void this.attachFonts(current, local.signal, references).catch((error) => {
+			if (current === this.ctx.token && !local.signal.aborted) {
+				this.ctx.report(error instanceof RendererError
+					? error
+					: new RendererError('libass:font/unreadable', error));
+			}
+		});
+
+		return result;
+	}
+}
