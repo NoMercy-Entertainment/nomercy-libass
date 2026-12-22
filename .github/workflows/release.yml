@@ -21,7 +21,40 @@ defaults:
     working-directory: native
 
 jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Check release inputs before building the platform matrix
+        env:
+          SIGNING_READY: ${{ secrets.SIGNING_KEY != '' && secrets.SIGNING_KEY_ID != '' && secrets.SIGNING_KEY_PASSWORD != '' }}
+        run: |
+          set -eu
+          . ./versions.env
+          test "$(node -p "require('../engine-web/package.json').version")" = "$LIBASS_PAYLOAD_VERSION"
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != refs/tags/* ]]; then
+            echo "Build only. No signing or publication."
+            if [[ "$SIGNING_READY" != true ]]; then
+              echo "::warning::Maven signing is not configured for a tag release."
+            fi
+            exit 0
+          fi
+          if [[ "$GITHUB_REF_NAME" != "v$LIBASS_PAYLOAD_VERSION" ]]; then
+            echo "::error::The tag must match the pinned payload version v$LIBASS_PAYLOAD_VERSION."
+            exit 1
+          fi
+          if [[ "$SIGNING_READY" != true ]]; then
+            echo "::error::Grant this repository SIGNING_KEY, SIGNING_KEY_ID and SIGNING_KEY_PASSWORD before publishing."
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 origin refs/heads/master
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse FETCH_HEAD)" ]]; then
+            echo "::error::The release tag must point to the current master commit."
+            exit 1
+          fi
+
   build:
+    needs: preflight
     timeout-minutes: 7200
     strategy:
       fail-fast: false
@@ -279,13 +312,13 @@ jobs:
           bash gradlew :engine-kmp:jvmTest
       - name: Stage Maven publications for the release mirror
         env:
-          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
-          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
-          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.SIGNING_KEY || '' }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.SIGNING_KEY_ID || '' }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && secrets.SIGNING_KEY_PASSWORD || '' }}
         run: |
           . native/versions.env
           asset_args=("$LIBASS_PAYLOAD_VERSION")
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]]; then
             test -n "$ORG_GRADLE_PROJECT_signingInMemoryKey"
             asset_args+=(--signed)
           fi
@@ -314,7 +347,7 @@ jobs:
   publish:
     timeout-minutes: 7200
     needs: [checks, packages]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
     runs-on: [self-hosted, Linux, X64, beast-unit]
