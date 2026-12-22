@@ -32,6 +32,21 @@ def trace(*frames, drops=0, skipped=0, received=None):
     ], received=len(frames) if received is None else received, skipped=skipped, droppedByBrowser=drops))
 
 
+class PaintCadenceTest(unittest.TestCase):
+    def test_only_the_paused_preview_and_seek_boundary_are_excluded(self):
+        packets = [dict(paintedMs=t, discontinuity=d, playing=i > 0) for i, (t, d) in enumerate(
+            [(0, 0), (200, 0), (242, 0), (400, 1), (460, 1)])]
+        stats = dict(packetTimes=packets, paired=len(packets))
+        paint = web["paint_cadence"]
+        self.assertEqual(paint(stats)["maxIntervalMs"], 60)
+        self.assertEqual(paint(stats)["status"], "OBSERVED")
+        packets[-1]["paintedMs"] += 1
+        self.assertEqual(paint(stats)["gapsOver60ms"], 1)
+        self.assertEqual(paint(stats)["status"], "FAIL")
+        packets.pop()
+        self.assertEqual(paint(stats)["status"], "INCOMPLETE")
+
+
 class WebCadenceTest(unittest.TestCase):
     def test_completion_order_and_seek_do_not_create_gaps(self):
         result = trace((2, 60, 0), (1, 0, 0), (7, 1000, 1), (8, 1042, 1))

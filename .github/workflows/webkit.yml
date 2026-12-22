@@ -75,7 +75,14 @@ jobs:
                       print(f"**{row['case']}** observed {coverage['observed']}/{coverage['expected']} "
                             f"frames. Missing IDs {coverage['missing']}. Backwards steps {coverage['backwards']}. "
                             f"Unreadable video counters {coverage['unreadable']}.\n")
-              print("| Case | Timing | Browser drops | Missed callbacks | Clock outliers | Intervals over 60 ms |")
+              print("| Case | Canvas pairs | Canvas gaps over 60 ms | Longest canvas interval (ms) |")
+              print("| --- | ---: | ---: | ---: |")
+              for row in result["runs"] + result.get("controls", []):
+                  if "paint" in row:
+                      paint = row["paint"]
+                      print(f"| {row['case']} | {paint['pairs']} | {paint['gapsOver60ms']} | {paint['maxIntervalMs']} |")
+              print()
+              print("| Case | Native timing | Browser drops | Missed callbacks | Clock outliers | Native intervals over 60 ms |")
               print("| --- | --- | ---: | ---: | ---: | ---: |")
               for row in result["runs"] + result.get("controls", []):
                   data = row["cadence"]

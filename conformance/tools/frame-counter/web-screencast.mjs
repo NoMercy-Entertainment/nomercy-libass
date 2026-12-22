@@ -125,7 +125,8 @@ const presenter = native ? null : new FramePresenter(engine, (frame, packet) => 
   }
   if (packet) {
     paired++;
-    packetTimes.push({ timestampUs: packet.timestamp, clockSeconds: video.currentTime, paintedMs: performance.now() });
+    packetTimes.push({ timestampUs: packet.timestamp, clockSeconds: video.currentTime, paintedMs: performance.now(),
+      discontinuity, playing });
     decoder ??= { format: packet.format, transfer: packet.colorSpace?.transfer,
       timestampUs: packet.timestamp, clockSeconds: video.currentTime };
   }

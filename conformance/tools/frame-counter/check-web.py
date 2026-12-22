@@ -31,6 +31,19 @@ def screen_coverage(rows, start, seconds):
                 complete=bool(ids) and ids[0] == first and not missing and not backwards and len(ids) == len(rows))
 
 
+def paint_cadence(stats):
+    """Measure submitted canvas pairs. Browser callbacks can miss a pair recovered by the presenter."""
+    packets = stats["packetTimes"]
+    playing = [packet for packet in packets if packet["playing"]]
+    intervals = [b["paintedMs"] - a["paintedMs"] for a, b in zip(playing, playing[1:])
+                 if b["discontinuity"] == a["discontinuity"]]
+    gaps = sum(delta > 60 for delta in intervals)
+    valid = (len(packets) == stats["paired"] and intervals and
+             all(isfinite(delta) and delta >= 0 for delta in intervals))
+    return dict(status="INCOMPLETE" if not valid else "FAIL" if gaps else "OBSERVED",
+                pairs=len(packets), gapsOver60ms=gaps, maxIntervalMs=max(intervals, default=None))
+
+
 def cadence(stats):
     """Report browser counters independently of screenshot alignment."""
     frames = stats["measurements"]
@@ -89,7 +102,8 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
                 or (control == "native" and (stats["paired"] or stats["canvas"] is not None))
                 or (control == "stage" and (not stats["paired"] or stats["canvas"] != canvas))):
             raise ValueError(f"Unexpected playback path for {label}")
-        return dict(case=label, control=control, cadence=cadence(stats))
+        return dict(case=label, control=control, cadence=cadence(stats),
+                    **({"paint": paint_cadence(stats)} if control == "stage" else {}))
     pairs = dest / "pairs.txt"
     subprocess.run([
         sys.executable, TOOLS / "read-offsets.py", dest / "shots/s%05d.png",
@@ -141,7 +155,7 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
                 busyCallbacks=stats["skipped"], browserDrops=stats["droppedByBrowser"],
                 paired=stats["paired"], passed=passed,
                 **({"coverage": coverage} if coverage else {}),
-                **({"cadence": cadence(stats)} if browser == "webkit" else {}))
+                **({"cadence": cadence(stats), "paint": paint_cadence(stats)} if browser == "webkit" else {}))
 
 
 def main():
@@ -200,7 +214,7 @@ def main():
                 report["controls"].append(measure(args.fixtures, args.out, args.browser, label,
                                                    targets=targets, control=control))
         for run in runs + report["controls"]:
-            print(run["case"], run["cadence"], flush=True)
+            print(run["case"], run["cadence"], run.get("paint", ""), flush=True)
     if args.speed:
         report.pop("normalCaptures")
         report.pop("normalAligned")
