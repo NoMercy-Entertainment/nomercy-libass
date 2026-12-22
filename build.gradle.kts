@@ -19,7 +19,7 @@ subprojects {
             val publications = extensions.getByType<PublishingExtension>().publications
             extensions.configure<SigningExtension> {
                 useInMemoryPgpKeys(
-                    providers.gradleProperty("signingInMemoryKeyId").orNull,
+                    providers.gradleProperty("signingInMemoryKeyId").orNull?.takeIf { it.isNotBlank() },
                     key,
                     providers.gradleProperty("signingInMemoryKeyPassword").orNull,
                 )

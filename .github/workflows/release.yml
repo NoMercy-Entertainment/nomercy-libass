@@ -27,7 +27,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Check release inputs before building the platform matrix
         env:
-          SIGNING_READY: ${{ secrets.SIGNING_KEY != '' && secrets.SIGNING_KEY_ID != '' && secrets.SIGNING_KEY_PASSWORD != '' }}
+          # Gradle accepts keys without a password or explicit subkey ID.
+          # The publication job still requires a signature for every file.
+          SIGNING_READY: ${{ secrets.SIGNING_KEY != '' }}
         run: |
           set -eu
           . ./versions.env
@@ -44,7 +46,7 @@ jobs:
             exit 1
           fi
           if [[ "$SIGNING_READY" != true ]]; then
-            echo "::error::Grant this repository SIGNING_KEY, SIGNING_KEY_ID and SIGNING_KEY_PASSWORD before publishing."
+            echo "::error::Grant this repository SIGNING_KEY before publishing."
             exit 1
           fi
           git fetch --no-tags --depth=1 origin refs/heads/master
