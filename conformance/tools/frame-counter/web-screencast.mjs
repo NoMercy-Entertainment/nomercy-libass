@@ -113,6 +113,7 @@ let playing = false;
 let decoder;
 const packetTimes = [];
 let initialPacket;
+let avcDecoder;
 let paintError;
 const seeks = [];
 const presenter = native ? null : new FramePresenter(engine, (frame, packet) => {
@@ -186,6 +187,15 @@ async function render(now, metadata) {
     renderMs: performance.now() - now, kind: frame.kind });
 }
 window.start = async () => {
+  if (${browserName === 'webkit'}) {
+    const config = { codec: 'avc1.64001f', codedWidth: video.videoWidth || ${width},
+      codedHeight: video.videoHeight || ${height} };
+    avcDecoder = { available: typeof VideoDecoder !== 'undefined', cores: navigator.hardwareConcurrency };
+    if (avcDecoder.available) {
+      try { avcDecoder.supported = (await VideoDecoder.isConfigSupported(config)).supported; }
+      catch (error) { avcDecoder.error = String(error); }
+    }
+  }
   if (!native) await engine.loadTrack({ id: 'counter', source: { kind: 'url', url: '/counter.ass' },
     fonts: { urls: ['/font.ttf'] } });
   if (!video.readyState) await new Promise(r => video.addEventListener('loadedmetadata', r, { once: true }));
@@ -253,7 +263,7 @@ window.stopCapture = async () => {
     ? finalQuality.droppedVideoFrames - firstQuality.droppedVideoFrames : null;
   const usable = !key || Array.from(fixture.session.keyStatuses.values()).includes('usable');
   await fixture?.close();
-  return { protected: !!key, reads, usable, measurements, refreshes, seeks, interrupted, initialPacket, decoder, packetTimes, paintError, received, queued, skipped, paired, canvas, droppedByBrowser };
+  return { protected: !!key, reads, usable, measurements, refreshes, seeks, interrupted, initialPacket, avcDecoder, decoder, packetTimes, paintError, received, queued, skipped, paired, canvas, droppedByBrowser };
 };
 window.ready = true;
 </script>`;
