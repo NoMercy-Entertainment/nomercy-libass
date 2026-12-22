@@ -103,26 +103,58 @@ it('drains a long seek prefix before a display tick without decoding past the lo
   }
 });
 
+function decodedPackets() {
+  const closed = vi.fn();
+  const packets: { timestamp: number; close: () => void }[] = [];
+  vi.stubGlobal('VideoDecoder', class {
+    static async isConfigSupported() { return { supported: true }; }
+    constructor(private callbacks: VideoDecoderInit) {}
+    configure() {}
+    close = closed;
+    decodeQueueSize = 0;
+    decode({ timestamp }: EncodedVideoChunk) {
+      const packet = { timestamp, displayWidth: 1280, displayHeight: 720,
+        colorSpace: { transfer: 'bt709' }, close: vi.fn() };
+      packets.push(packet);
+      this.callbacks.output(packet as unknown as VideoFrame);
+    }
+    async flush() {}
+  });
+  return { packets, closed, show: vi.fn((frame: VideoFrame) => frame.close()) };
+}
+
+it.each(['seeked', 'seeking', 'encrypted', 'pause'])(
+  'prefetches during a seek but requires seeked and a new predecessor before presenting (%s)', async event => {
+    const video = Object.assign(setup(), { seeking: true, currentTime: 0.04 });
+    const { packets, closed, show } = decodedPackets();
+    let previous: number | undefined;
+    const playback = new AvcPlayback(video, () => previous, show);
+    try {
+      await vi.advanceTimersByTimeAsync(20);
+      expect(packets).toHaveLength(4);
+      expect(show).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      if (event !== 'seeked') video.dispatchEvent(new Event(event));
+      video.seeking = false;
+      video.dispatchEvent(new Event('seeked'));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(show).not.toHaveBeenCalled();
+      previous = 0;
+      await vi.advanceTimersByTimeAsync(5);
+      if (event === 'seeked') expect(show).toHaveBeenCalledExactlyOnceWith(packets[2], 40);
+      else expect(show).not.toHaveBeenCalled();
+    } finally {
+      playback.close();
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    expect(closed).toHaveBeenCalledOnce();
+    for (const packet of packets) expect(packet.close).toHaveBeenCalledOnce();
+  });
+
 it.each(['seeking', 'pause', 'encrypted', 'emptied', 'ratechange', 'error', 'ended'])(
   'presents only the due successor and releases every remaining packet on %s', async event => {
     const video = setup();
-    const closed = vi.fn();
-    const packets: { timestamp: number; close: () => void }[] = [];
-    vi.stubGlobal('VideoDecoder', class {
-      static async isConfigSupported() { return { supported: true }; }
-      constructor(private callbacks: VideoDecoderInit) {}
-      configure() {}
-      close = closed;
-      decodeQueueSize = 0;
-      decode({ timestamp }: EncodedVideoChunk) {
-        const packet = { timestamp, displayWidth: 1280, displayHeight: 720,
-          colorSpace: { transfer: 'bt709' }, close: vi.fn() };
-        packets.push(packet);
-        this.callbacks.output(packet as unknown as VideoFrame);
-      }
-      async flush() {}
-    });
-    const show = vi.fn((frame: VideoFrame) => frame.close());
+    const { packets, closed, show } = decodedPackets();
     const playback = new AvcPlayback(video, () => 0, show);
     try {
       await vi.advanceTimersByTimeAsync(20);

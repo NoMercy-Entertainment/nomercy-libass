@@ -41,10 +41,12 @@ export class AvcPlayback {
   private timer?: ReturnType<typeof setTimeout>;
   private wake: (() => void) | undefined;
   private readonly url: string;
+  private preparing: boolean;
 
   constructor(private video: HTMLVideoElement, private previous: () => number | undefined,
               private show: (packet: VideoFrame, at: number) => void) {
     this.url = video.currentSrc;
+    this.preparing = video.seeking;
     for (const event of ['emptied', 'seeking', 'pause', 'ratechange', 'encrypted', 'error', 'ended'])
       video.addEventListener(event, this.close, { signal: this.controller.signal });
     void this.decode().catch(this.close);
@@ -71,7 +73,7 @@ export class AvcPlayback {
 
   private live(): boolean {
     const v = this.video;
-    return !this.controller.signal.aborted && v.currentSrc === this.url && !v.seeking && !v.paused &&
+    return !this.controller.signal.aborted && v.currentSrc === this.url && (this.preparing || !v.seeking) && !v.paused &&
       !v.mediaKeys && !v.srcObject && !v.error && v.playbackRate === 1;
   }
 
@@ -90,7 +92,11 @@ export class AvcPlayback {
     let group = track.keys.length - 1;
     while (group >= 0 && track.times[track.keys[group]!]! > now) group--;
     if (group < 0) return this.close();
-    this.tick();
+    // Load the target GOP during a seek. Presentation must still wait for
+    // seeked and a confirmed pair from the new playback position.
+    if (this.video.seeking) {
+      this.video.addEventListener('seeked', this.tick, { once: true, signal: this.controller.signal });
+    } else this.tick();
     for (; group < track.keys.length && this.live(); group++) {
       const range = groupRange(track, group);
       if (!range) return this.close();
@@ -127,6 +133,7 @@ export class AvcPlayback {
   };
 
   private tick = (): void => {
+    this.preparing = false;
     if (!this.live()) return this.close();
     const clock = this.video.currentTime * 1000;
     const last = this.previous();

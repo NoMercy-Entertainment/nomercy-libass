@@ -181,11 +181,31 @@ export class FramePresenter {
     // decoded picture. Reserve the full seek grace period at the start.
     const source = this.paired.source;
     this.watchPlayback(source.seeking ? 500 : 250, source);
+    if (this.paired.untimed && this.paired.url === source.currentSrc && source.seeking &&
+        !source.paused && source.playbackRate === 1 && canReadAvc(source)) this.startAvc(source);
     if (target?.video === source && (this.callbackClock || this.paired.timestamped) &&
         this.paired.url === source.currentSrc && this.paired.time.discontinuity !== target.discontinuity &&
         source.seeking && !source.paused &&
         !source.mediaKeys && source.playbackRate === 1) this.prepareClearSeek(source, target.discontinuity);
     return true;
+  }
+
+  private startAvc(source: HTMLVideoElement): void {
+    const url = source.currentSrc;
+    const playback = new AvcPlayback(source, () => {
+      const pair = this.paired;
+      if (pair?.source === source && pair.url === url && !pair.seeking && pair.untimed &&
+          this.playback === playback && !this.running && !this.pending &&
+          this.current(pair.frame)) return pair.time.mediaTimeMs;
+    }, (packet, mediaTimeMs) => {
+      // The decoder may have started before the first callback of the
+      // seek. Use the discontinuity of the confirmed predecessor.
+      const discontinuity = this.paired!.time.discontinuity;
+      void this.start({ mediaTimeMs, rate: 1, discontinuity, indexedPacket: true }, source, {
+        packet, deferred: false, url, keys: null, count: undefined,
+      }).catch(() => playback.close());
+    });
+    this.playback = playback;
   }
 
   // The clipped picture is usually readable at seeked. The first video
@@ -511,7 +531,8 @@ export class FramePresenter {
       const last = this.paired;
       const resumed = last?.time.rate === 0 && time.rate > 0;
       const jumped = last?.time.discontinuity !== time.discontinuity;
-      if (jumped || resumed || time.rate !== 1 || !untimed || source !== last?.source || last.url !== url) {
+      if ((jumped && !last?.seeking) || resumed || time.rate !== 1 || !untimed ||
+          source !== last?.source || last.url !== url) {
         this.playback?.close();
         this.playback = undefined;
       }
@@ -642,20 +663,7 @@ export class FramePresenter {
         this.paired = { source, url, timestamped, frame, untimed, time: sample, count: origin, pinned,
           clippedSubmission, previewAt };
         if (untimed && !this.playback && time.display && time.rate === 1 && !source.paused &&
-            source.playbackRate === 1 && !source.seeking && canReadAvc(source)) {
-          const discontinuity = time.discontinuity;
-          const playback = new AvcPlayback(source, () => {
-            const pair = this.paired;
-            if (pair?.source === source && pair.url === url && !pair.seeking && pair.untimed &&
-                pair.time.discontinuity === discontinuity && !this.running && !this.pending &&
-                this.current(pair.frame)) return pair.time.mediaTimeMs;
-          }, (packet, mediaTimeMs) => {
-            void this.start({ mediaTimeMs, rate: 1, discontinuity, indexedPacket: true }, source, {
-              packet, deferred: false, url, keys: null, count: undefined,
-            }).catch(() => playback.close());
-          });
-          this.playback = playback;
-        }
+            source.playbackRate === 1 && !source.seeking && canReadAvc(source)) this.startAvc(source);
         if (!time.rate) clearTimeout(this.expiry);
         // Safari can leave over 250 ms between the clipped seek picture
         // and the next callback. An untimed packet cannot be resampled.
