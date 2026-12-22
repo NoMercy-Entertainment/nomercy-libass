@@ -32,6 +32,7 @@ export type FontSources = {
 export type LoadResult = { token: number; events: number; fontsNow: number };
 
 export type PresentationTime = {
+  prepareAtMs?: number;                    // optional next mask preparation time, supplied by the caller
   mediaTimeMs: number;                       // media timeline of the frame on screen (section 8)
   rate: number;                              // playback rate now; 0 when paused
   discontinuity: number;                     // raised by the plugin at a seek or timeline jump
@@ -72,6 +73,14 @@ export type Unsubscribe = () => void;
 export type Rect = { x: number; y: number; width: number; height: number };
 export type VideoMatrix = 'bt601' | 'bt709' | 'bt2020';
 export type PlannedRange = { startMs: number; endMs: number };
+// A caller may supply a base layer for exact mask blending. The compositor
+// owns the destination and never reads or retains the caller's source.
+export interface MaskBackdrop {
+  width: number;
+  height: number;
+  draw(context: CanvasRenderingContext2D, width: number, height: number): void;
+  upload(context: WebGL2RenderingContext): void;
+}
 export type SubtitleImage = Rect & { colour: number; pixels: Uint8Array };
 export type RendererStats = { token: number; generation: number; fonts: number; frames: number };
 export type DiagnosticEvent = { code: string };
@@ -83,8 +92,6 @@ export type GovernorOptions = Partial<typeof ENGINE_DEFAULTS>;
 export type FontTimingOptions = Pick<GovernorOptions, 'blockingWindowMs' | 'prefetchLeadMs' | 'maxFontWaitMs' | 'maxConcurrentDownloads'>;
 import type { ENGINE_DEFAULTS, RendererError } from './options.js';
 export type LibassEngineOptions = {
-  presentationLeadFrames?: 0 | 1; // overlay-only timing, default 1
-  synchronizedVideo?: boolean;    // composite readable SDR video and masks together, default true
   workerUrl?: URL;             // left out: the worker shipped next to the package
   fetch?: RendererFetch;       // left out: globalThis.fetch
   storage?: RendererStorage;   // left out: memoryStorage()

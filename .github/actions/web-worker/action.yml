@@ -54,7 +54,7 @@ runs:
       run: |
         python3 -B -m unittest discover -s ../native/tests -p test_web_stage.py
         python3 ../native/scripts/stage.py --version "$VERSION" --wasm-only
-        node scripts/check-package.mjs
+        node scripts/check-package.ts
 
     # Player and Cast invoke this from a nested checkout. Save while
     # the path from the build step still resolves, before job cleanup.

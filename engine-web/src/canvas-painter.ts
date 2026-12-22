@@ -1,4 +1,4 @@
-import type { SubtitleImage } from './contract.js';
+import type { MaskBackdrop, SubtitleImage } from './contract.js';
 
 // The player still receives its original ASS masks. Only a paired Canvas
 // 2D painter opts into worker blending, using its own rounding convention.
@@ -253,13 +253,13 @@ export function canvasPainter(canvas: HTMLCanvasElement) {
     if (tile.height < height) tile.height = height;
   }
   return {
-    draw(images: readonly SubtitleImage[], video?: VideoFrame, repeat = false) {
+    draw(images: readonly SubtitleImage[], backdrop?: MaskBackdrop, repeat = false) {
       const w = canvas.width, h = canvas.height;
       ctx.clearRect(0, 0, w, h);
-      if (video) ctx.drawImage(video, 0, 0, w, h);
+      backdrop?.draw(ctx, w, h);
       // A held or unchanged mask can stay on the scratch canvas. Never
-      // retain or reuse the video underneath it.
-      if (video && repeat && cached) {
+      // retain or reuse the backdrop underneath it.
+      if (backdrop && repeat && cached) {
         for (const { sx, sy, width, height, x, y } of cached)
           drawPatch(ctx, tile, x, y, width, height, sx, sy);
         return;
@@ -268,15 +268,15 @@ export function canvasPainter(canvas: HTMLCanvasElement) {
       const regions = tiles(images, w, h);
       const hint = canvasFrames.get(images);
       const ready = hint?.pixels;
-      if (hint && video) {
+      if (hint && backdrop) {
         hint.mode.truncate = truncate;
         delete hint.pixels;
       }
-      const rgba = video && ready && ready.width === w && ready.height === h &&
+      const rgba = backdrop && ready && ready.width === w && ready.height === h &&
         ready.truncate === truncate && typeof ImageData === 'function' &&
         ready.bytes.length === byteLength(regions) ? ready.bytes : undefined;
       let offset = 0;
-      const layout = video ? pack(regions) : undefined;
+      const layout = backdrop ? pack(regions) : undefined;
       // Resizing clears the entire canvas. Reserve all patches before
       // uploading the first, independently of the blend buffer size.
       if (layout) reserve(layout.width, layout.height);
@@ -296,7 +296,7 @@ export function canvasPainter(canvas: HTMLCanvasElement) {
           paintLayers(data, region, truncate);
           patchData = data;
         }
-        if (!video) {
+        if (!backdrop) {
           ctx.putImageData(patchData, x, y, 0, 0, width, height);
         } else {
           const patch = layout?.patches[index++];

@@ -10,6 +10,10 @@ import type { SubtitleImage, TrackRenderer } from '../src/contract.js';
 const root = resolve('dist');
 const types = new Map([['.js', 'text/javascript'], ['.wasm', 'application/wasm']]);
 const server = createServer(async (req, res) => {
+  if (req.url === '/player-timing.js') {
+    res.setHeader('content-type', 'text/javascript');
+    return res.end(await readFile('../build/player-timing.js'));
+  }
   const frame = /^\/([a-z0-9]+-\d+\.argb\.z)$/u.exec(req.url ?? '');
   const path = frame ? resolve('../engine-kmp/build/conformance', frame[1]!) : resolve(root, '.' + req.url);
   if (req.url === '/favicon.ico') { res.writeHead(204); return res.end(); }
@@ -65,8 +69,11 @@ try {
                       timestamp: number, colour: string, expected: string) {
           image.fillStyle = colour;
           image.fillRect(0, 0, 16, 16);
-          const packet = new VideoFrame(tile, { timestamp });
-          try { overlay.paint(frame, packet); } finally { packet.close(); }
+          overlay.paint(frame, {
+          width: tile.width, height: tile.height,
+          draw: (ctx, width, height) => ctx.drawImage(tile, 0, 0, width, height),
+          upload: gl => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tile),
+        });
           const actual = sample();
           if (actual !== expected) throw Error('Paired pixels ' + actual + ', expected ' + expected);
         }

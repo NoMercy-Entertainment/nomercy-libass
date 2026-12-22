@@ -4,7 +4,7 @@ import type {
 } from './contract.js';
 import { memoryStorage } from './fonts/memory.js';
 import { Assets } from './fonts/assets.js';
-import { frameSize, nextBoundary, nextSample, timeline } from './frame.js';
+import { frameSize, nextBoundary, timeline } from './frame.js';
 import { ENGINE_DEFAULTS, RendererError } from './options.js';
 import { Bridge } from './worker/bridge.js';
 import { canvasFrames, type CanvasMode } from './canvas-painter.js';
@@ -234,7 +234,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
     previous = time;
     dirty = false;
     frames++;
-    const next = nextSample.get(time);
+    const next = time.prepareAtMs;
     if (!fps && time.rate === 1 && next !== undefined && next > at && next - at < 250) {
       // Keep preparation under the worker watchdog. Only a real render
       // may consume masks, update stats or signal a change to the player.

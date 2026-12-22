@@ -1,3 +1,4 @@
+import './check-boundary.ts';
 import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync, statSync } from 'node:fs';
 

@@ -74,8 +74,11 @@ export async function checkCanvasTiles(page: Page) {
       const paint = (image: typeof frame | typeof unchanged | typeof held, colour: string) => {
         pixel.fillStyle = colour;
         pixel.fillRect(0, 0, 1, 1);
-        const packet = new VideoFrame(background, { timestamp: 0 });
-        try { overlay.paint(image, packet); } finally { packet.close(); }
+        overlay.paint(image, {
+          width: background.width, height: background.height,
+          draw: (ctx, width, height) => ctx.drawImage(background, 0, 0, width, height),
+          upload: gl => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, background),
+        });
       };
       const painterPath = '/canvas-painter.js';
       const { canvasFrames, prepareCanvas }: typeof import('../src/canvas-painter.js') = await import(painterPath);

@@ -28,7 +28,7 @@ async function measure(page: Page) {
 		}
 		const file = path === '/face.ttf'
 			? '../conformance/testdata/golden-ass/fonts/gelasio_regular.ttf'
-			: join('dist', path);
+			: path === '/player-timing.js' ? '../build/player-timing.js' : join('dist', path);
 		const type = extname(file) === '.js' ? 'text/javascript' : 'application/' + extname(file).slice(1);
 		const bytes = await readFile(file).catch(() => undefined);
 		res.writeHead(bytes ? 200 : 404, { 'Content-Type': type });

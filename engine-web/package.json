@@ -20,9 +20,10 @@
   },
   "scripts": {
     "build": "tsc && esbuild src/worker/entry.ts --bundle --format=iife --target=chrome92 --outfile=dist/worker/renderer.js",
+    "postbuild": "node scripts/check-boundary.ts",
     "test": "vitest run",
-    "prepack": "node scripts/check-package.mjs",
-    "prepublishOnly": "node scripts/check-package.mjs"
+    "prepack": "node scripts/check-package.ts",
+    "prepublishOnly": "node scripts/check-package.ts"
   },
   "devDependencies": {
     "esbuild": "0.28.1",

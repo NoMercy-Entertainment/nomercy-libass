@@ -7,4 +7,3 @@ export { memoryStorage } from './fonts/memory.js';
 export { assFontNames } from './fonts/ass-font-names.js';
 export { readFontFamilyNames } from './fonts/font-names.js';
 export { scaleAssFontSize } from './fonts/style-scale.js';
-export { FramePresenter } from './presenter.js';

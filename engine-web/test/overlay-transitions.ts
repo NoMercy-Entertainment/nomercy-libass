@@ -1,4 +1,3 @@
-import { initFragment, fragment, words } from './mp4-fixture.ts';
 import { readFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
 
@@ -6,7 +5,13 @@ import type { Page } from 'playwright';
 // subtitle pixels are read, with no video or protected surface attached.
 export async function checkOverlayTransitions(page: Page) {
   const script = await readFile('../conformance/cases/fallback-size.ass', 'utf8');
-  const result = await page.evaluate(async ({ text, samples }) => {
+  const result = await page.evaluate(async text => {
+    const timing = '/player-timing.js';
+    const { FramePresenter, initFragment, fragment, words } = await import(timing);
+    const samples = [...initFragment(), ...fragment(95 * 1001), ...fragment(120 * 1001, words(0, 8)),
+    ...fragment(128 * 1001, words(0, 16)), ...fragment(198 * 1001, words(0, 8)),
+    ...fragment(222 * 1001, words(0, 8)), ...fragment(240 * 1001, words(0, 8)),
+    ...fragment(254 * 1001, words(0, 8))];
     const entry = '/index.js';
     const api: typeof import('../src/index.js') = await import(entry);
     const parent = document.createElement('div');
@@ -20,7 +25,7 @@ export async function checkOverlayTransitions(page: Page) {
       engine.setSurface(surface);
       const canvas = parent.querySelector('canvas')!;
       const context = canvas.getContext('2d')!;
-      const presenter = new api.FramePresenter(engine, frame => overlay.paint(frame));
+      const presenter = new FramePresenter(engine, frame => overlay.paint(frame));
       let checks = 0;
       for (const [index, [at, rate]] of ([[320, 1], [280, 0], [300, 2], [277, 1]] as const).entries()) {
         presenter.reset();
@@ -47,7 +52,7 @@ export async function checkOverlayTransitions(page: Page) {
         currentTime: { value: 0, writable: true },
       });
       const visible: boolean[] = [];
-      const queued = new api.FramePresenter(engine, frame => {
+      const queued = new FramePresenter(engine, frame => {
         overlay.paint(frame);
         visible.push(context.getImageData(0, 0, canvas.width, canvas.height).data.some(Boolean));
       });
@@ -77,10 +82,10 @@ export async function checkOverlayTransitions(page: Page) {
         currentSrc: { value: 'blob:counter' }, seeking: { value: false, writable: true },
         getVideoPlaybackQuality: { value: () => quality },
       });
-      const timeline = api.FramePresenter.mediaSource(video);
+      const timeline = FramePresenter.mediaSource(video);
       timeline.append(Uint8Array.from(samples));
       const renders: Promise<unknown>[] = [];
-      const clipped = new api.FramePresenter({
+      const clipped = new FramePresenter({
         ...engine,
         render(time, force) {
           const result = engine.render(time, force);
@@ -342,9 +347,6 @@ export async function checkOverlayTransitions(page: Page) {
       overlay.dispose();
       await engine.close();
     }
-  }, { text: script.replace('0:00:10.00', '0:00:00.28'), samples: [...initFragment(), ...fragment(95 * 1001), ...fragment(120 * 1001, words(0, 8)),
-    ...fragment(128 * 1001, words(0, 16)), ...fragment(198 * 1001, words(0, 8)),
-    ...fragment(222 * 1001, words(0, 8)), ...fragment(240 * 1001, words(0, 8)),
-    ...fragment(254 * 1001, words(0, 8))] });
+  }, script.replace('0:00:10.00', '0:00:00.28'));
   console.log(result, 'overlay transition checks passed');
 }

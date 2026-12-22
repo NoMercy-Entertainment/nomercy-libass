@@ -1,9 +1,9 @@
-import type { RenderedFrame, SubtitleImage, Surface } from './contract.js';
+import type { MaskBackdrop, RenderedFrame, SubtitleImage, Surface } from './contract.js';
 import { canvasPainter } from './canvas-painter.js';
 import { frameSize } from './frame.js';
 
 interface Painter {
-  draw(images: readonly SubtitleImage[], video?: VideoFrame, repeat?: boolean): void;
+  draw(images: readonly SubtitleImage[], backdrop?: MaskBackdrop, repeat?: boolean): void;
   dispose(): void;
 }
 
@@ -20,11 +20,11 @@ uniform highp sampler2D mask;
 uniform highp sampler2D background;
 uniform highp ivec4 saved;
 uniform vec4 tint;
-uniform bool videoPass;
+uniform bool layerPass;
 in vec2 uv;
 out vec4 colour;
 void main(){
-  if (videoPass) { colour = texture(mask, uv); return; }
+  if (layerPass) { colour = texture(mask, uv); return; }
   // Match the byte divisions in AssComposite, including overlapping fades.
   vec4 ink = round(tint * 255.);
   float a = floor(round(texture(mask, uv).r * 255.) * ink.a / 255.);
@@ -50,14 +50,14 @@ function gpu(gl: WebGL2RenderingContext): Painter {
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(String(gl.getProgramInfoLog(program)));
   gl.useProgram(program);
-  let videoSize = '';
+  let layerSize = '';
   const source = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, source);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const videoPass = gl.getUniformLocation(program, 'videoPass');
+  const layerPass = gl.getUniformLocation(program, 'layerPass');
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -84,7 +84,7 @@ function gpu(gl: WebGL2RenderingContext): Painter {
   const rect = gl.getUniformLocation(program, 'rect');
   const tint = gl.getUniformLocation(program, 'tint');
   return {
-    draw(images, video) {
+    draw(images, backdrop) {
       const w = gl.drawingBufferWidth;
       const h = gl.drawingBufferHeight;
       if (!w || !h) return;
@@ -92,36 +92,36 @@ function gpu(gl: WebGL2RenderingContext): Painter {
       if (allocatedWidth > w || allocatedHeight > h) allocate(1, 1);
       gl.viewport(0, 0, w, h);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      if (video) {
+      if (backdrop) {
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, source);
         try {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
-          // Validate each new size once. Oversized video textures may fail
+          backdrop.upload(gl);
+          // Validate each new size once. Oversized backdrop textures may fail
           // with a WebGL error instead of a JavaScript exception.
-          const size = video.displayWidth + 'x' + video.displayHeight;
-          if (size !== videoSize) {
-            if (gl.getError() !== gl.NO_ERROR) throw Error('Video texture unavailable');
-            videoSize = size;
+          const size = backdrop.width + 'x' + backdrop.height;
+          if (size !== layerSize) {
+            if (gl.getError() !== gl.NO_ERROR) throw Error('Background texture unavailable');
+            layerSize = size;
           }
-          gl.uniform1i(videoPass, 1);
+          gl.uniform1i(layerPass, 1);
           gl.uniform4f(rect, 0, 0, 1, 1);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         } finally {
-          gl.uniform1i(videoPass, 0);
+          gl.uniform1i(layerPass, 0);
           gl.bindTexture(gl.TEXTURE_2D, texture);
         }
-      } else if (videoSize) {
+      } else if (layerSize) {
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, source);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
         gl.bindTexture(gl.TEXTURE_2D, texture);
-        videoSize = '';
+        layerSize = '';
       }
       // The clear leaves transparent pixels everywhere outside the
-      // bounds of earlier masks. A paired video fills the whole surface.
-      let minX = video ? 0 : w, minY = video ? 0 : h;
-      let maxX = video ? w : 0, maxY = video ? h : 0;
+      // bounds of earlier masks. A paired backdrop fills the whole surface.
+      let minX = backdrop ? 0 : w, minY = backdrop ? 0 : h;
+      let maxX = backdrop ? w : 0, maxY = backdrop ? h : 0;
       for (const { x, y, width, height, colour, pixels } of images) {
         if (!width || !height) continue;
         const left = Math.max(0, x), right = Math.min(w, x + width);
@@ -204,16 +204,16 @@ export class MaskCompositor {
       width: rect.width + 'px', height: rect.height + 'px' });
   }
 
-  paint(frame: RenderedFrame, video?: VideoFrame): void {
-    // An unchanged subtitle mask still belongs on each successive video frame.
+  paint(frame: RenderedFrame, backdrop?: MaskBackdrop): void {
+    // An unchanged subtitle mask still belongs on each successive backdrop frame.
     const repeat = frame.kind === 'unchanged' || frame.kind === 'held';
     if (repeat) {
-      if (!video && !this.paired) return;
+      if (!backdrop && !this.paired) return;
     } else {
       this.last = frame.kind === 'frame' ? frame.images : [];
     }
-    this.painter.draw(this.last, video, repeat && this.paired);
-    this.paired = !!video;
+    this.painter.draw(this.last, backdrop, repeat && this.paired);
+    this.paired = !!backdrop;
   }
 
   clear(): void {
