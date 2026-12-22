@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from common import FPS_NUM, FPS_DEN, LEFT_X, RIGHT_X, SQ, STRIP_W, STRIP_Y
+from common import FPS_NUM, FPS_DEN, LEFT_X, RIGHT_X, SQ, STRIP_W, STRIP_Y, W
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[2]
@@ -14,8 +14,21 @@ START, SECONDS = 5, 6
 JUMPS = (8, 25, 11, 45, 19, 7, 30, 20, 45, 12)
 
 
-def strip(x):
-    return f"{x},{STRIP_Y},{STRIP_W},{SQ}"
+def strip(x, band=False):
+    return f"{x},{0 if band else STRIP_Y},{STRIP_W},{SQ}"
+
+
+def screen_coverage(rows, start, seconds):
+    """Count decoded video IDs, including the paused start and the end frame."""
+    first = int(start * FPS_NUM / FPS_DEN + 1e-8)
+    last = int((start + seconds) * FPS_NUM / FPS_DEN + 1e-8)
+    expected = set(range(first, last + 1))
+    ids = [int(row[2]) for row in rows if row[2] != "-"]
+    missing = sorted(expected.difference(ids))
+    backwards = sum(b < a for a, b in zip(ids, ids[1:]))
+    return dict(first=first, last=last, expected=len(expected), observed=len(expected) - len(missing),
+                missing=missing, backwards=backwards, unreadable=len(rows) - len(ids),
+                complete=bool(ids) and ids[0] == first and not missing and not backwards and len(ids) == len(rows))
 
 
 def cadence(stats):
@@ -52,7 +65,7 @@ def cadence(stats):
 
 
 def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="webgl2", expected=0,
-            start=START, overlap=False, targets=(), control=None):
+            start=START, overlap=False, targets=(), control=None, band=False):
     dest = output / label
     dest.mkdir()
     capture = subprocess.run([
@@ -63,10 +76,13 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
         "--rate", str(rate), "--canvas", canvas, "--overlap", "once" if overlap else "none",
         *(["--seeks", ",".join(map(str, targets))] if targets else []),
         *(["--trace-only", control] if control else []),
+        *(["--sample-band", f"{STRIP_Y},{SQ}"] if band else []),
     ])
     if not (dest / "timing.json").exists():
         capture.check_returncode()
     stats = json.loads((dest / "timing.json").read_text())
+    if band and stats.get("sampleClip") != dict(x=0, y=STRIP_Y, width=W, height=SQ):
+        raise ValueError("The screenshot strip does not cover both counters")
     if control:
         capture.check_returncode()
         if (stats["control"] != control or stats["captured"] or stats["targets"] != list(targets)
@@ -77,7 +93,7 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
     pairs = dest / "pairs.txt"
     subprocess.run([
         sys.executable, TOOLS / "read-offsets.py", dest / "shots/s%05d.png",
-        "--crop-left", strip(LEFT_X), "--crop-right", strip(RIGHT_X),
+        "--crop-left", strip(LEFT_X, band), "--crop-right", strip(RIGHT_X, band),
         "--quiet", "--timing", dest / "timing.json", "--pairs", pairs,
     ], stdout=subprocess.DEVNULL, check=True)
     rows = [line.split() for line in pairs.read_text().splitlines()[1:]]
@@ -111,6 +127,9 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
         # A seek can also invalidate a callback before it paints.
         paired = stats["paired"] >= len(video) and len(measurements) == stats["received"]
     passed = complete and paired and not stats["skipped"] and stats["canvas"] == canvas
+    coverage = screen_coverage(rows, start, SECONDS) if browser == "webkit" and not targets else None
+    if band:
+        passed = passed and coverage["complete"]
     if targets:
         passed = passed and list(targets) == stats["targets"]
     if overlap:
@@ -121,6 +140,7 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
                 renders=len(measurements), callbacks=stats["received"], queuedCallbacks=stats["queued"],
                 busyCallbacks=stats["skipped"], browserDrops=stats["droppedByBrowser"],
                 paired=stats["paired"], passed=passed,
+                **({"coverage": coverage} if coverage else {}),
                 **({"cadence": cadence(stats)} if browser == "webkit" else {}))
 
 
@@ -158,6 +178,7 @@ def main():
     runs = [measure(args.fixtures, args.out, args.browser, *case) for case in cases]
     if args.browser == "webkit" and not args.quick:
         runs.append(measure(args.fixtures, args.out, args.browser, "seeks", targets=JUMPS))
+        runs.append(measure(args.fixtures, args.out, args.browser, "counter-band", band=True))
     normal = [r for r in runs if r["case"].startswith("normal-")]
     method = "Chrome via CDP" if args.browser == "chrome" else args.browser + " page screenshots"
     report = dict(source="Generated 1280x720 frame-counter, headless " + method,
@@ -167,7 +188,8 @@ def main():
                   passed=all(r["passed"] for r in runs), normalCaptures=sum(r["captures"] for r in normal),
                   normalAligned=sum(r["matching"] for r in normal), runs=runs)
     if args.browser == "webkit":
-        report.update(criterion="Every screenshot aligned and every requested target reached and visible")
+        report.update(criterion="Every screenshot aligned and every requested target reached and visible"
+                      + ("" if args.quick else ". Counter band must include every frame in order"))
     if args.controls:
         # Keep the original screenshot verdict. Never count an observation
         # without screenshots as a visible match or a successful seek.

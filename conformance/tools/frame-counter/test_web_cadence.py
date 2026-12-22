@@ -3,7 +3,27 @@ from pathlib import Path
 import runpy
 import unittest
 
-cadence = runpy.run_path(str(Path(__file__).with_name("check-web.py")))["cadence"]
+web = runpy.run_path(str(Path(__file__).with_name("check-web.py")))
+cadence = web["cadence"]
+
+
+class ScreenCoverageTest(unittest.TestCase):
+    def coverage(self, frames):
+        return web["screen_coverage"]([[index, None, str(frame)] for index, frame in enumerate(frames)], 5, 6)
+
+    def test_duplicates_cannot_replace_missing_frames(self):
+        frames = [n for n in range(119, 264) if n not in (149, 167, 185)]
+        result = self.coverage([n for n in frames for _ in range(2)])
+        self.assertEqual(result["expected"], 145)
+        self.assertEqual(result["observed"], 142)
+        self.assertEqual(result["missing"], [149, 167, 185])
+        self.assertFalse(result["complete"])
+
+    def test_paused_start_end_and_frame_order(self):
+        frames = list(range(119, 264))
+        self.assertTrue(self.coverage([119, *frames, 263])["complete"])
+        for sample in ([], frames[1:], frames[:-1], [*frames, "-"], [*frames, 262], [118, *frames]):
+            self.assertFalse(self.coverage(sample)["complete"])
 
 
 def trace(*frames, drops=0, skipped=0, received=None):

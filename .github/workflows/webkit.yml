@@ -44,6 +44,11 @@ jobs:
           npm run build
           npx playwright install webkit
       - uses: ./.github/actions/web-worker
+      - name: Check frame accounting and snapshot capture
+        working-directory: conformance/tools/frame-counter
+        run: |
+          python3 -B -m unittest test_web_cadence
+          node --test capture-counter.test.mjs
       - name: Generate the clear H.264 counter and check every screenshot
         run: |
           sw_vers
@@ -61,6 +66,12 @@ jobs:
           file = pathlib.Path("build/webkit/timing.json")
           if file.is_file():
               result = json.loads(file.read_text())
+              for row in result["runs"]:
+                  if "coverage" in row:
+                      coverage = row["coverage"]
+                      print(f"**{row['case']}** observed {coverage['observed']}/{coverage['expected']} "
+                            f"frames. Missing IDs {coverage['missing']}. Backwards steps {coverage['backwards']}. "
+                            f"Unreadable video counters {coverage['unreadable']}.\n")
               print("| Case | Timing | Browser drops | Missed callbacks | Clock outliers | Intervals over 60 ms |")
               print("| --- | --- | ---: | ---: | ---: | ---: |")
               for row in result["runs"] + result.get("controls", []):
@@ -73,7 +84,7 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          for case in ("normal-1", "seeks"):
+          for case in ("normal-1", "seeks", "counter-band"):
               shots = Path.cwd() / "build/webkit" / case / "shots"
               if shots.resolve() != shots:
                   raise RuntimeError(f"Unexpected screenshot directory {shots}")

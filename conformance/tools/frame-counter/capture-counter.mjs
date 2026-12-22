@@ -28,7 +28,7 @@ export async function createCapture(page, shots, errors, sampling, compositor = 
   });
 
   return {
-    sample: async () => save(await page.screenshot({ type: 'png' })),
+    sample: async clip => save(await page.screenshot({ type: 'png', ...(clip && { clip }) })),
     start: () => client?.send('Page.startScreencast', compositor
       ? { format: 'jpeg', quality: 90, everyNthFrame: 1 }
       : { format: 'png', everyNthFrame: 1 }),

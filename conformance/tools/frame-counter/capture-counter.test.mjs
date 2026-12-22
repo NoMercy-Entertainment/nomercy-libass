@@ -7,6 +7,25 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { createCapture, orderScreencast, recordPlayback, startCaptureClock } from './capture-counter.mjs';
 
+test('samples both counters in a single PNG without changing full-screen sampling', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'counter-test-'));
+  t.after(() => fs.rm(folder, { force: true, recursive: true }));
+  const calls = [], errors = [];
+  const capture = await createCapture({
+    screenshot: async options => {
+      calls.push(options);
+      return Buffer.from([calls.length]);
+    },
+  }, folder, errors, true);
+  const clip = { x: 0, y: 130, width: 1280, height: 32 };
+  await capture.sample();
+  await capture.sample(clip);
+  assert.equal((await capture.finish()).captured, 2);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(calls, [{ type: 'png' }, { type: 'png', clip }]);
+  assert.deepEqual(await fs.readFile(path.join(folder, 's00001.png')), Buffer.from([2]));
+});
+
 test('keeps duplicates and drains updates before closing a stopped screencast', async t => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'counter-test-'));
   t.after(() => fs.rm(folder, { force: true, recursive: true }));

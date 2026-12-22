@@ -19,6 +19,16 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (
 const viewport = args.viewport ?? '1280x720';
 if (!['1280x720', '1920x1080'].includes(viewport)) throw Error('Unsupported viewport');
 const [width, height] = viewport.split('x').map(Number);
+// Take the two counters in one compositor snapshot. Changing the viewport
+// instead would also change the renderer's scale and video layout.
+let sampleClip;
+if (Object.hasOwn(args, 'sample-band')) {
+  const [y, bandHeight, ...extra] = (args['sample-band'] ?? '').split(',').map(Number);
+  if (args.browser !== 'webkit' || Object.hasOwn(args, 'trace-only') || extra.length ||
+      !Number.isInteger(y) || y < 0 || !Number.isInteger(bandHeight) || bandHeight <= 0 ||
+      y + bandHeight > height) throw Error('Use --sample-band y,height for a visible WebKit strip');
+  sampleClip = { x: 0, y, width, height: bandHeight };
+}
 const renderDelayMs = Number(args['render-delay-ms'] ?? 0);
 if (!Number.isInteger(renderDelayMs) || renderDelayMs < 0 || renderDelayMs > 1000)
   throw Error('Render delay must be an integer from 0 to 1000 ms');
@@ -290,7 +300,7 @@ try {
   };
   // Keep the frame at the seek target even if playback advances before a
   // sampling browser can finish taking its first playback screenshot.
-  if (sampling && capture) await capture.sample();
+  if (sampling && capture) await capture.sample(sampleClip);
   await capture?.start();
   await tab.evaluate(() => window.playClip());
   if (sampling && capture) {
@@ -298,12 +308,12 @@ try {
     // play() can resolve before the media clock advances. Retain every
     // screenshot for the full wall interval and cover the media interval too.
     do {
-      await capture.sample();
+      await capture.sample(sampleClip);
       if (Date.now() > until + 5000) throw Error('Playback stalled before end of sample');
     } while (Date.now() < until || !await tab.evaluate(reachedEnd, end));
     // Include the last displayed pair as well as the initial seek.
     await tab.evaluate(() => document.querySelector('video').pause());
-    await capture.sample();
+    await capture.sample(sampleClip);
   } else {
     await tab.waitForTimeout(seconds * 1000);
     await tab.waitForFunction(reachedEnd, end, { timeout: 5000 });
@@ -316,7 +326,7 @@ try {
       !result.measurements.some(frame => frame.kind === expected))
     throw Error('Capture failed ' + errors.join(', '));
   fs.writeFileSync(path.join(args.out, 'timing.json'), JSON.stringify({
-    control, captured, mse, encryptedSamplesPerFragment, receiptSeconds, browser: browser.version(), browserName, sampling, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
+    control, captured, mse, encryptedSamplesPerFragment, receiptSeconds, browser: browser.version(), browserName, sampling, sampleClip, mode, viewport, renderDelayMs, rate, from, seconds, targets, ...result,
   }, null, 2));
   if (mse === 'clearkey' && (!result.usable || result.reads || result.paired))
     throw Error('Clear Key session unusable or protected video read attempted');
