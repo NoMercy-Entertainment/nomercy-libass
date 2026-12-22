@@ -375,7 +375,8 @@ const server = await createServer({
       // Observe the same module instance used by the plugin. A second
       // import could register a different MediaSource timing table.
       if (protectedClip && id.replaceAll('\\', '/').endsWith('/src/plugins/ass-subtitles/index.ts'))
-        return code + '\nwindow.counterClasses = { FramePresenter, MaskCompositor };\n';
+        return code + "\nimport { FramePresenter } from '../../frame-timing/presenter';\n" +
+          'window.counterClasses = { FramePresenter, MaskCompositor };\n';
     },
     configureServer(vite) {
       vite.middlewares.use((req, res, next) => {

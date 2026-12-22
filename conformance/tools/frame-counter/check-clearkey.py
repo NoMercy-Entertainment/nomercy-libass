@@ -26,7 +26,8 @@ Dialogue: 0,0:00:00.50,0:00:01.50,Default,,0,0,0,,{\an7\pos(140,80)\bord0\shad0\
 PAGE = """<!doctype html><style>body{margin:0}video{width:320px;height:180px}</style>
 <video muted playsinline></video>"""
 SETUP = """async ({kid, k, text}) => {
-  const {createLibassEngine, FramePresenter, MaskCompositor} = await import('/index.js');
+  const {createLibassEngine, MaskCompositor} = await import('/index.js');
+  const {FramePresenter, frameBackdrop} = await import('/player-timing.js');
   const video = document.querySelector('video');
   const {mediaFixture} = await import('/media-source-fixture.mjs');
   const fixture = await mediaFixture(video, FramePresenter, '/test.mp4', {kid, k});
@@ -47,7 +48,7 @@ SETUP = """async ({kid, k, text}) => {
   });
   const presenter = new FramePresenter(engine, (frame, packet) => {
     if (packet) packets++;
-    overlay.paint(frame, packet);
+    overlay.paint(frame, frameBackdrop(packet));
   });
   let handle, last;
   function draw(now, md) {
@@ -128,6 +129,8 @@ def run(browser, fixture):
             route.fulfill(content_type="text/html", body=PAGE)
         elif path == "/media-source-fixture.mjs":
             route.fulfill(content_type="application/javascript", path=Path(__file__).with_name(path[1:]))
+        elif path == "/player-timing.js":
+            route.fulfill(content_type="application/javascript", path=DIST.parents[1] / "build/player-timing.js")
         elif path == "/test.mp4":
             route.fulfill(content_type="video/mp4", path=fixture)
         else:

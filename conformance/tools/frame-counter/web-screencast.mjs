@@ -56,7 +56,8 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.mp4': 'video/m
 const page = `<!doctype html><style>body{margin:0;background:#000;overflow:hidden}#stage{position:relative;width:${width}px;height:${height}px}video{width:${width}px;height:${height}px}.nomercy-libass{position:absolute!important;top:0!important;left:0!important}</style>
 <div id="stage"><video id="v" ${mse === 'off' ? 'src="/clip.mp4"' : ''} muted playsinline></video></div>
 <script type="module">
-import { createLibassEngine, FramePresenter, MaskCompositor } from '/kit/index.js';
+import { createLibassEngine, MaskCompositor } from '/kit/index.js';
+import { FramePresenter, frameBackdrop } from '/player-timing.js';
 const video = document.getElementById('v');
 const key = ${mse === 'clearkey' ? "{kid:'ABEiM0RVZneImaq7zN3u_w', k:'_-7dzLuqmYh3ZlVEMyIRAA'}" : 'null'};
 const fixture = ${mse === 'off' ? 'null' : "await (" + mediaFixture.toString() + ")(video, FramePresenter, '/clip.mp4', key)"};
@@ -118,7 +119,7 @@ let paintError;
 const seeks = [];
 const presenter = native ? null : new FramePresenter(engine, (frame, packet) => {
   try {
-    overlay.paint(frame, packet);
+    overlay.paint(frame, frameBackdrop(packet));
   } catch (error) {
     paintError ??= String(error);
     throw error;
@@ -280,6 +281,7 @@ const server = http.createServer((req, res) => {
   }
 	const u = new URL(req.url, 'http://x').pathname;
 	if (u === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(page); }
+	else if (u === '/player-timing.js') serve(req, res, path.resolve(args.kit, '../../build/player-timing.js'));
 	else if (u === '/clip.mp4') serve(req, res, args.clip);
 	else if (u === '/counter.ass') serve(req, res, args.ass);
 	else if (u === '/font.ttf') serve(req, res, args.font);
@@ -304,6 +306,10 @@ try {
     ? await (browserName === 'firefox' ? firefox : webkit).launch()
     : await chromium.launch(args.chrome ? { executablePath: args.chrome } : { channel: process.env.CHROME_CHANNEL });
   const tab = await browser.newPage({ viewport: { width, height } });
+  if (Object.hasOwn(args, 'native-decoder-only')) {
+    if (browserName !== 'webkit' || !sampleClip) throw Error('Decoder comparison requires a WebKit strip');
+    await tab.addInitScript(() => Object.defineProperty(window, 'VideoDecoder', { value: undefined }));
+  }
   const errors = [];
   tab.on('pageerror', err => errors.push(err.message));
   const capture = control ? undefined : await createCapture(tab, shots, errors, sampling);

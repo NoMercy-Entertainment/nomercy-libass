@@ -262,6 +262,10 @@ jobs:
           python3 ../contract/debt.py
           npm run build
           npm test
+      - uses: ./.github/actions/player-timing
+      - name: Compare worker and player integration on both compositors
+        working-directory: engine-web
+        run: |
           npx playwright install --with-deps chromium
           GPU=1 node --experimental-strip-types test/conformance.ts
           CANVAS=1 node --experimental-strip-types test/conformance.ts

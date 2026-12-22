@@ -1,0 +1,17 @@
+name: Player timing test fixture
+description: Bundle the web player's timing code outside the subtitle package for integration tests
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        repository: NoMercy-Entertainment/nomercy-player-web
+        ref: d77732e2c3cd561f3ea82b0da4cf07dc4c7463b0
+        path: build/nomercy-player-web
+        sparse-checkout: |
+          packages/video-player/src/frame-timing
+          packages/video-player/src/__tests__/frame-timing
+        persist-credentials: false
+    - shell: bash
+      working-directory: engine-web
+      run: npm run build:fixture

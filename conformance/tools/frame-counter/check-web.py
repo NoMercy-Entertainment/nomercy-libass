@@ -103,7 +103,7 @@ def cadence(stats):
 
 
 def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="webgl2", expected=0,
-            start=START, overlap=False, targets=(), control=None, band=False):
+            start=START, overlap=False, targets=(), control=None, band=False, native_only=False):
     dest = output / label
     dest.mkdir()
     capture = subprocess.run([
@@ -114,11 +114,14 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
         "--rate", str(rate), "--canvas", canvas, "--overlap", "once" if overlap else "none",
         *(["--seeks", ",".join(map(str, targets))] if targets else []),
         *(["--trace-only", control] if control else []),
+        *(["--native-decoder-only", "true"] if native_only else []),
         *(["--sample-band", f"{STRIP_Y},{SQ}"] if band else []),
     ])
     if not (dest / "timing.json").exists():
         capture.check_returncode()
     stats = json.loads((dest / "timing.json").read_text())
+    if native_only and stats["avcDecoder"]["available"]:
+        raise ValueError("Unexpected supplemental decoder in native-only control")
     if band and stats.get("sampleClip") != dict(x=0, y=STRIP_Y, width=W, height=SQ):
         raise ValueError("The screenshot strip does not cover both counters")
     if control:
@@ -180,6 +183,7 @@ def measure(fixtures, output, browser, label, rate=1, track="counter", canvas="w
                 renders=len(measurements), callbacks=stats["received"], queuedCallbacks=stats["queued"],
                 busyCallbacks=stats["skipped"], browserDrops=stats["droppedByBrowser"],
                 paired=stats["paired"], passed=passed,
+                indexedPackets=sum(bool(p["timestampUs"]) for p in stats["packetTimes"]),
                 **({"coverage": coverage} if coverage else {}),
                 **({"seekCoverage": jumps} if jumps else {}),
                 **({"cadence": cadence(stats), "paint": paint_cadence(stats)} if browser == "webkit" else {}))
@@ -233,6 +237,12 @@ def main():
         report.update(criterion="Every screenshot aligned and every requested target reached and visible"
                       + ("" if args.quick else ". Counter strips must include consecutive frames during playback and between jumps"))
     if args.controls:
+        # Parallel evidence only. These negative controls must never contribute
+        # captures to the player verdict or replace a missing production run.
+        report["nativeOnly"] = [
+            measure(args.fixtures, args.out, args.browser, label, targets=targets, band=True, native_only=True)
+            for label, targets in (("native-band", ()), ("native-seek-band", JUMPS))
+        ]
         # Keep the original screenshot verdict. Never count an observation
         # without screenshots as a visible match or a successful seek.
         report["controls"] = []
@@ -241,7 +251,7 @@ def main():
                 label = f"trace-{number}-{control}-{name}"
                 report["controls"].append(measure(args.fixtures, args.out, args.browser, label,
                                                    targets=targets, control=control))
-        for run in runs + report["controls"]:
+        for run in runs + report["nativeOnly"] + report["controls"]:
             print(run["case"], run["cadence"], run.get("paint", ""), flush=True)
     if args.speed:
         report.pop("normalCaptures")

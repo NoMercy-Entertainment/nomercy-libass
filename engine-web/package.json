@@ -20,6 +20,7 @@
   },
   "scripts": {
     "build": "tsc && esbuild src/worker/entry.ts --bundle --format=iife --target=chrome92 --outfile=dist/worker/renderer.js",
+    "build:fixture": "esbuild ../build/nomercy-player-web/packages/video-player/src/__tests__/frame-timing/browser.ts --bundle --platform=browser --format=esm --outfile=../build/player-timing.js",
     "postbuild": "node scripts/check-boundary.ts",
     "test": "vitest run",
     "prepack": "node scripts/check-package.ts",
