@@ -37,6 +37,16 @@ class FrameCompositorGateTest {
 	}
 
 	@Test
+	fun onePixelRowsKeepTheirPositionWithAnUnpaddedLastRow() {
+		// The second byte is padding. Only the pixel on the second row is red.
+		val mask = AssImage(0, 0, 1, 2, 2, OPAQUE_RED, byteArrayOf(0, -1, -1))
+		val frame = AndroidFrameCompositor().composite(listOf(mask), 2, 2)
+		assertEquals(Color.TRANSPARENT, frame.getPixel(0, 0))
+		assertEquals(Color.RED, frame.getPixel(0, 1))
+		assertEquals(Color.TRANSPARENT, frame.getPixel(1, 1))
+	}
+
+	@Test
 	fun anInverseAlphaOfFullMeansInvisible() {
 		// The other end of the same byte. 0x000000FF is "transparent black", and
 		// a compositor reading it as opaque paints a black box over the video.

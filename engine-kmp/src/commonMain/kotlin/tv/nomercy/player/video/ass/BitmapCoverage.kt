@@ -14,12 +14,11 @@ internal fun readableBytes(
 	stride: Int,
 	height: Int,
 	width: Int,
-): Int =
-	if (height <= 0 || width !in 1..stride || stride > Int.MAX_VALUE / height) {
-		0
-	} else {
-		stride * (height - 1) + width
-	}
+): Int {
+	if (height <= 0 || width !in 1..stride) return 0
+	if (stride > Int.MAX_VALUE / height) return 0
+	return stride * (height - 1) + width
+}
 
 // Keep the full stride in the destination so compositors can index each row.
 internal inline fun copyCoverage(

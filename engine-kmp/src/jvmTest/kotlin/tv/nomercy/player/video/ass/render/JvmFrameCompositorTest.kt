@@ -148,6 +148,24 @@ class JvmFrameCompositorTest {
 		assertEquals(OPAQUE_ARGB_RED, frame.getRGB(1, 1))
 		assertEquals(0, frame.getRGB(2, 0), "padding bytes were drawn as pixels")
 	}
+
+	@Test
+	fun finalRowNeedsOnlyItsVisibleBytes() {
+		val mask = AssImage(0, 0, 2, 2, 4, OPAQUE_RED, byteArrayOf(-1, 0, -1, -1, 0, -1))
+		val frame = compositor.composite(listOf(mask), 2, 2)
+		assertEquals(OPAQUE_ARGB_RED, frame.getRGB(0, 0))
+		assertEquals(OPAQUE_ARGB_RED, frame.getRGB(1, 1))
+		assertEquals(0, frame.getRGB(0, 1))
+	}
+
+	@Test
+	fun invalidStrideIsSkippedBeforeReadingAnyPixel() {
+		val mask = AssImage(0, 0, 2, 2, 1, OPAQUE_RED, byteArrayOf(-1, -1, -1, -1))
+		for (stride in listOf(1, Int.MAX_VALUE)) {
+			val frame = compositor.composite(listOf(mask.copy(stride = stride)), 2, 2)
+			assertEquals(0, frame.getRGB(0, 0))
+		}
+	}
 }
 
 private fun solidRun(

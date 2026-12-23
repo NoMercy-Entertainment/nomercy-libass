@@ -8,23 +8,27 @@
 
 package tv.nomercy.player.video.ass.render
 
+import tv.nomercy.player.video.ass.readableBytes
 import tv.nomercy.player.video.subtitles.AssImage
 
-// Packs a libass coverage mask into rows exactly `width` bytes wide.
-//
-// libass pads every row to `stride`, and the last row stops at the glyph's width
-// (stride * (height - 1) + width bytes in all). A bitmap reads `width` bytes per
-// row, so copying the buffer straight across shifts every row after the first.
-internal fun tightCoverage(image: AssImage): ByteArray? {
-	val width: Int = image.width
-	val height: Int = image.height
-	val stride: Int = image.stride
-	if (width <= 0 || height <= 0 || stride < width) return null
-	if (image.pixels.size < stride * (height - 1) + width) return null
+internal fun AssImage.hasReadableMask(): Boolean {
+	val count = readableBytes(stride, height, width)
+	return count in 1..pixels.size
+}
 
-	val tight = ByteArray(width * height)
-	for (row in 0 until height) {
-		image.pixels.copyInto(tight, row * width, row * stride, row * stride + width)
+// The last source row may end at its visible width. ALPHA_8 destination
+// rows may have a different alignment from the mask supplied by libass.
+internal fun tightCoverage(
+	image: AssImage,
+	rowBytes: Int = image.width,
+): ByteArray? {
+	if (!image.hasReadableMask()) return null
+	if (rowBytes < image.width || rowBytes > Int.MAX_VALUE / image.height) return null
+
+	val bytes = ByteArray(rowBytes * image.height)
+	for (row in 0 until image.height) {
+		val start = row * image.stride
+		image.pixels.copyInto(bytes, row * rowBytes, start, start + image.width)
 	}
-	return tight
+	return bytes
 }

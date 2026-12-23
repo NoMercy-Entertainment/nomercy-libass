@@ -66,4 +66,19 @@ class TightCoverageTest {
 	fun aRunShorterThanItsGeometryIsRefused() {
 		assertNull(tightCoverage(run(5, 3, 8, ByteArray(10))))
 	}
+
+	@Test
+	fun invalidStrideIsRefusedBeforeAllocatingOrCopying() {
+		for (stride in listOf(1, Int.MAX_VALUE)) {
+			assertNull(tightCoverage(run(2, 2, stride, ByteArray(4))))
+		}
+	}
+
+	@Test
+	fun destinationPitchCanDifferFromBothWidthAndSourceStride() {
+		val image = run(2, 2, 3, byteArrayOf(1, 2, 99, 3, 4))
+		assertContentEquals(byteArrayOf(1, 2, 0, 0, 3, 4, 0, 0), tightCoverage(image, rowBytes = 4))
+		assertNull(tightCoverage(image, rowBytes = 1))
+		assertNull(tightCoverage(image, rowBytes = Int.MAX_VALUE))
+	}
 }

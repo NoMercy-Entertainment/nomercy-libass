@@ -45,44 +45,40 @@ public class JvmFrameCompositor {
 		frame: BufferedImage,
 		image: AssImage,
 	) {
-		if (image.width <= 0 || image.height <= 0) return
-
-		// A run whose declared rectangle is larger than the bytes that arrived.
-		// Reading past the array here would be an exception per frame rather
-		// than a missing glyph.
-		if (image.pixels.size < image.stride * image.height) return
-
-		val tint: Int = rgbOf(image.colour)
-		val tintAlpha: Int = alphaOf(image.colour)
+		if (!image.hasReadableMask()) return
+		val tintAlpha = alphaOf(image.colour)
 		if (tintAlpha == 0) return
-
-		for (row in 0 until image.height) {
-			blitRow(frame, image, row, tint, tintAlpha)
+		val tint = rgbOf(image.colour)
+		val columns = visibleIndices(image.x, image.width, frame.width)
+		for (row in visibleIndices(image.y, image.height, frame.height)) {
+			val y = image.y + row
+			for (column in columns) {
+				val x = image.x + column
+				val coverage = image.pixels[row * image.stride + column].toInt() and BYTE_MASK
+				val alpha = coverage * tintAlpha / BYTE_MASK
+				frame.blendPixel(x, y, tint, alpha)
+			}
 		}
 	}
 
-	private fun blitRow(
-		frame: BufferedImage,
-		image: AssImage,
-		row: Int,
+	private fun BufferedImage.blendPixel(
+		x: Int,
+		y: Int,
 		tint: Int,
-		tintAlpha: Int,
+		alpha: Int,
 	) {
-		val y: Int = image.y + row
-		if (y !in 0 until frame.height) return
+		if (alpha > 0) setRGB(x, y, sourceOver(getRGB(x, y), tint, alpha))
+	}
 
-		for (column in 0 until image.width) {
-			val x: Int = image.x + column
-			if (x !in 0 until frame.width) continue
-
-			val coverage: Int = image.pixels[row * image.stride + column].toInt() and BYTE_MASK
-			if (coverage == 0) continue
-
-			val alpha: Int = coverage * tintAlpha / BYTE_MASK
-			if (alpha == 0) continue
-
-			frame.setRGB(x, y, sourceOver(frame.getRGB(x, y), tint, alpha))
-		}
+	private fun visibleIndices(
+		origin: Int,
+		size: Int,
+		limit: Int,
+	): IntRange {
+		if (origin >= limit || origin <= -size) return IntRange.EMPTY
+		val start = maxOf(0, -origin)
+		val end = minOf(size.toLong(), limit.toLong() - origin).toInt()
+		return start until end
 	}
 }
 
@@ -99,27 +95,17 @@ internal fun sourceOver(
 	val outAlpha: Int = sourceAlpha + destinationAlpha * inverse / BYTE_MASK
 	if (outAlpha == 0) return 0
 
-	val red: Int = blend(sourceRgb ushr RED_SHIFT, destination ushr RED_SHIFT, sourceAlpha, destinationAlpha, outAlpha)
-	val green: Int =
-		blend(sourceRgb ushr GREEN_SHIFT, destination ushr GREEN_SHIFT, sourceAlpha, destinationAlpha, outAlpha)
-	val blue: Int = blend(sourceRgb, destination, sourceAlpha, destinationAlpha, outAlpha)
+	fun channel(shift: Int): Int {
+		val source = (sourceRgb ushr shift) and BYTE_MASK
+		val background = (destination ushr shift) and BYTE_MASK
+		val weighted = source * sourceAlpha + background * destinationAlpha * inverse / BYTE_MASK
+		return (weighted / outAlpha).coerceIn(0, BYTE_MASK)
+	}
 
-	return (outAlpha shl ALPHA_SHIFT) or (red shl RED_SHIFT) or (green shl GREEN_SHIFT) or blue
-}
-
-@Suppress("LongParameterList")
-private fun blend(
-	source: Int,
-	destination: Int,
-	sourceAlpha: Int,
-	destinationAlpha: Int,
-	outAlpha: Int,
-): Int {
-	val weighted: Int =
-		(source and BYTE_MASK) * sourceAlpha +
-			(destination and BYTE_MASK) * destinationAlpha * (BYTE_MASK - sourceAlpha) / BYTE_MASK
-
-	return (weighted / outAlpha).coerceIn(0, BYTE_MASK)
+	return (outAlpha shl ALPHA_SHIFT) or
+		(channel(RED_SHIFT) shl RED_SHIFT) or
+		(channel(GREEN_SHIFT) shl GREEN_SHIFT) or
+		channel(0)
 }
 
 // libass packs 0xRRGGBBAA and its last byte is INVERSE alpha: zero is opaque.
