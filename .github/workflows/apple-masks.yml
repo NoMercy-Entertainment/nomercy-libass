@@ -47,6 +47,30 @@ jobs:
           bash gradlew :engine-kmp:jvmTest --info --no-daemon \
             --tests 'tv.nomercy.libass.MaskTest' \
             --tests 'tv.nomercy.player.video.ass.JvmAssRenderGateTest'
+      - name: Confirm every native cue test ran
+        working-directory: engine-kmp/build/test-results/jvmTest
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse("TEST-tv.nomercy.player.video.ass.JvmAssRenderGateTest.xml")
+          required = {
+              "oneCueRasterizesVisiblePixelsAtItsOwnTimestamp",
+              "nothingIsDrawnBeforeTheCueStarts",
+              "cueClearsAtItsEndAndReturnsAfterSeekingBack",
+              "theImagesCarryCoverageAndAPosition",
+              "aReleasedRendererDrawsNothingRatherThanCrashing",
+              "theCuesFontNameChangesWhatIsDrawn",
+          }
+          for case in suite.findall("testcase"):
+              name = case.attrib["name"].split("[")[0].removesuffix("()")
+              if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
+                  raise SystemExit(f"Unsuccessful cue test: {name}")
+              print(f"PASS {name}")
+              required.discard(name)
+          if required:
+              raise SystemExit(f"Missing cue tests: {sorted(required)}")
+          PY
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
