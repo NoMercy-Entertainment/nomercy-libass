@@ -10,6 +10,7 @@ package tv.nomercy.player.video.ass.render
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import tv.nomercy.player.video.subtitles.AssImage
@@ -58,7 +59,9 @@ public class AndroidFrameCompositor(
 		try {
 			val coverage = tightCoverage(image, mask.rowBytes) ?: return
 			mask.copyPixelsFromBuffer(ByteBuffer.wrap(coverage))
-			paint.color = assArgbOf(image.colour)
+			// The mask already includes ASS opacity. Tint it once so Canvas
+			// cannot round the translucent paint before applying coverage.
+			paint.color = assArgbOf(image.colour) or Color.BLACK
 			canvas.drawBitmap(mask, image.x.toFloat(), image.y.toFloat(), paint)
 		} finally {
 			mask.recycle()

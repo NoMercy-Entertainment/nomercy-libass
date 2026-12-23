@@ -11,6 +11,8 @@ package tv.nomercy.player.video.ass.render
 import tv.nomercy.player.video.ass.readableBytes
 import tv.nomercy.player.video.subtitles.AssImage
 
+private const val OPAQUE = 255
+
 internal fun AssImage.hasReadableMask(): Boolean {
 	val count = readableBytes(stride, height, width)
 	return count in 1..pixels.size
@@ -25,10 +27,19 @@ internal fun tightCoverage(
 	if (!image.hasReadableMask()) return null
 	if (rowBytes < image.width || rowBytes > Int.MAX_VALUE / image.height) return null
 
+	val opacity = OPAQUE - (image.colour and OPAQUE)
 	val bytes = ByteArray(rowBytes * image.height)
 	for (row in 0 until image.height) {
 		val start = row * image.stride
-		image.pixels.copyInto(bytes, row * rowBytes, start, start + image.width)
+		val target = row * rowBytes
+		if (opacity == OPAQUE) {
+			image.pixels.copyInto(bytes, target, start, start + image.width)
+			continue
+		}
+		for (column in 0 until image.width) {
+			val coverage = image.pixels[start + column].toInt() and OPAQUE
+			bytes[target + column] = (coverage * opacity / OPAQUE).toByte()
+		}
 	}
 	return bytes
 }

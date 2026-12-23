@@ -75,6 +75,14 @@ class TightCoverageTest {
 	}
 
 	@Test
+	fun maskContainsTheCombinedOpacityBeforeCanvasTintsIt() {
+		val mask = run(2, 2, 3, byteArrayOf(76, -1, 99, 0, -128))
+		val faded = mask.copy(colour = 0x4080C002)
+		assertContentEquals(byteArrayOf(75, -3, 0, 0, 0, 126, 0, 0), tightCoverage(faded, rowBytes = 4))
+		assertContentEquals(ByteArray(4), tightCoverage(mask.copy(colour = 0x4080C0FF)))
+	}
+
+	@Test
 	fun destinationPitchCanDifferFromBothWidthAndSourceStride() {
 		val image = run(2, 2, 3, byteArrayOf(1, 2, 99, 3, 4))
 		assertContentEquals(byteArrayOf(1, 2, 0, 0, 3, 4, 0, 0), tightCoverage(image, rowBytes = 4))
