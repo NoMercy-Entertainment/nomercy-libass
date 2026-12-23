@@ -1,6 +1,6 @@
 # Migration status
 
-Integration on `feat/unified-libass` as of 16 December 2026. This is a development candidate.
+The subtitle engine is on `master`. This is a development candidate.
 No remote release, package publication, repository archival or production deployment has taken place.
 
 ## Browser entry points
@@ -21,7 +21,7 @@ The web timing measurements below describe the revisions on which they were coll
 | JNA, cinterop, font processing, rendering, caches and benchmarks | [engine-kmp](engine-kmp). No player repository dependency. |
 | Player-owned Android libraries and Apple download | Removed from the KMP player. The engine stages runtime files from a common release. |
 | Web font parsers and style scaling | [engine-web](engine-web/src/fonts). The old helper paths have been removed. |
-| Web player and apps | New AssSubtitlesPlugin, worker copying in Vite, video-frame clock when available, subtitle event on item change. Removed committed worker copies. |
+| Web player and apps | The player calls `AssSubtitlesPlugin` with the presented media time. Vite bundles all five engine assets with content hashes. |
 | KMP player and Android app | New optional `ass-subtitles` module and plugin. Track changes in both players now follow the core subtitle event. Kotlin caches the published track list to resolve the index. Neither plugin selects a track on item or media readiness. Removed unused third-party bindings. The UI still drives the native renderer with its existing frame clock. |
 | Swift renderer | Retained for the interim player. Its former build script now consumes a SwiftPM zip. The new merged Apple archive still requires a Mac build. |
 | Older plugins and remote repositories | Both players use `AssSubtitlesPlugin` with id `ass-subtitles`. The former plugin aliases were removed. The web wrapper dependency has been removed. Remote retirement is pending. |
@@ -88,8 +88,10 @@ selection. They cannot establish where time was spent before a live app selected
 
 ## Reproduce the local integration
 
-For the timing and device retest, check out `feat/unified-libass` in the engine, both
-players and both apps. The exact revisions are in [issue 11](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11). Source revisions before the migration were
+Use `master` in the engine and web player. For an integration test use the player and engine
+commits pinned by the app under test. Record those commits and the app revision with the
+[issue 11](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11) results.
+Source revisions before the migration were
 `78ad5d3` (libass), `8b9c8c5` (web player), `f76c0d4` (KMP player), `59c7862` (web app)
 and `1e027e9` (KMP app, based on `feat/sdui-kit`). The web app had no corresponding SDUI branch.
 Keep web app changes isolated until the coordinated integration window.

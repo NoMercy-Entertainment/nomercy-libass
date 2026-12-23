@@ -42,8 +42,19 @@ to warm the next subtitle masks. Preparation never advances the current frame.
 `MaskCompositor.paint` only draws masks on a transparent surface above the browser's video.
 The caller owns the source, the clock and its lifetime.
 
-See [the player timing design](https://github.com/NoMercy-Entertainment/nomercy-player-web/blob/feat/unified-libass/packages/video-player/FRAME-TIMING.md)
-for the browser-specific clock, seek and recovery behavior.
+See [the player timing tests](https://github.com/NoMercy-Entertainment/nomercy-player-web/blob/master/packages/video-player/e2e/ASS-TIMING.md)
+for browser measurements. The player supplies the presented frame time and clears the overlay
+on a seek, stop or source change.
+
+## Web worker assets
+
+Vite resolves five URLs from the installed package and gives each production asset a content hash.
+The app can use the engine without copying files or setting `workerUrl`.
+For self-hosting, point `workerUrl` at `renderer.js` and place its four companion files in the same folder.
+The engine sets `v` to the package version on all five URLs and keeps the host's other query parameters.
+Run `npm run test:package` in `engine-web` after staging the worker and building the package.
+The test draws subtitles in Chromium in development and production, changes the installed worker
+in a temporary app, rebuilds and checks which URL Chromium fetched.
 
 ## Shared inputs and gaps
 
