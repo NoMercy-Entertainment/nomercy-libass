@@ -1,8 +1,25 @@
 import { expect, it, vi } from 'vitest';
 import { ready, time, workerAt } from './fake-worker.js';
 
-it('retries only the mask at the same time and recovers one step per calm window', async () => {
-	const engine = await ready();
+it.each([
+	{
+		limits: {},
+		mid: 240,
+		low: 160,
+		wait: 5000,
+	},
+	{
+		limits: {
+			reducedSizePercent: 80,
+			minimumSizePercent: 25,
+			stepUpWindowMs: 250,
+		},
+		mid: 256,
+		low: 80,
+		wait: 250,
+	},
+])('retries at the same time and recovers one step every $wait ms', async ({ limits, mid, low, wait }) => {
+	const engine = await ready(undefined, limits);
 	const worker = workerAt(0);
 	const cap = ({ id }: { id: number }) => worker.onmessage?.({ data: { id, overBudget: true } });
 	const sent = vi.spyOn(worker, 'postMessage');
@@ -16,7 +33,7 @@ it('retries only the mask at the same time and recovers one step per calm window
 	expect(notice).toHaveBeenCalledExactlyOnceWith({ code: 'memory/frame-over-cap' });
 	expect(engine.stats().frames).toBe(1);
 
-	for (const [index, width] of [320, 240, 160].entries()) {
+	for (const [index, width] of [320, mid, low].entries()) {
 		expect(sent.mock.calls[index]?.[0].command).toMatchObject({
 			kind: 'render',
 			time: 200,
@@ -28,7 +45,9 @@ it('retries only the mask at the same time and recovers one step per calm window
 		});
 	}
 
-	for (const [delay, expected] of [[4999, 160], [1, 240], [4999, 240], [1, 320]] as const) {
+	const steps = [[wait - 1, low], [1, mid], [wait - 1, mid], [1, 320]] as const;
+
+	for (const [delay, expected] of steps) {
 		vi.advanceTimersByTime(delay);
 		await engine.render(time, true);
 		expect(sent.mock.calls.at(-1)?.[0].command).toMatchObject({ width: expected });

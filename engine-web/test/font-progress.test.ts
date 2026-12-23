@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { createLibassEngine, memoryStorage } from '../src/index.js';
-import { track } from './fake-worker.js';
+import { track, workerAt, workers } from './fake-worker.js';
 
 function pendingFont() {
 	let complete = (_bytes: Uint8Array) => {};
@@ -150,4 +150,45 @@ it('applies the per-file limit to a face cached by another renderer', async () =
 	expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 7102 }));
 	expect(second.stats().fonts).toBe(0);
 	await second.close();
+});
+
+it('stops pending downloads only when worker restarts are exhausted', async () => {
+	const slow = pendingFont();
+	const fetch = vi.fn(async (_url: string, _kind: string, signal: AbortSignal) => {
+		signal.addEventListener('abort', () =>
+			slow.complete(new Uint8Array()));
+
+		return slow.bytes;
+	});
+	const engine = await createLibassEngine({
+		fetch,
+		governor: { maxRestarts: 1 },
+	});
+	const ready = vi.fn();
+	const report: number[] = [];
+
+	engine.on('fontsReady', ready);
+
+	engine.on('error', (error) =>
+		report.push(error.id));
+
+	await engine.loadTrack({ ...track, fonts: { urls: ['slow.ttf'] } });
+	await vi.advanceTimersByTimeAsync(0);
+	const signal = fetch.mock.calls[0]?.[2];
+
+	workerAt(0).onerror?.();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(engine.state()).toBe('ready');
+	expect(signal?.aborted).toBe(false);
+	expect(vi.getTimerCount()).toBe(1);
+
+	workerAt(1).onerror?.();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(engine.state()).toBe('failed');
+	expect(workers).toHaveLength(2);
+	expect(signal?.aborted).toBe(true);
+	expect(vi.getTimerCount()).toBe(0);
+	expect(ready).not.toHaveBeenCalled();
+	expect(report).toEqual([7108, 7108]);
+	await engine.close();
 });

@@ -140,7 +140,18 @@ it('indexes each face in a collection by family and file digest', async () => {
 	expect(one.id.hash).toBe(two.id.hash);
 });
 
-it('caps concurrent requests by available resources and respects a configured limit', async () => {
+it.each([
+	{
+		governor: { maxConcurrentDownloads: 3 },
+		fontTiming: { maxConcurrentDownloads: 2 },
+		cap: 2,
+	},
+	{
+		governor: { maxConcurrentDownloads: 3 },
+		fontTiming: {},
+		cap: 3,
+	},
+])('caps concurrent requests at $cap when explicitly configured', async ({ governor, fontTiming, cap }) => {
 	expect(downloadLimit({ hardwareConcurrency: 16, deviceMemory: 8 })).toBe(12);
 	expect(downloadLimit({ hardwareConcurrency: 16, deviceMemory: 1 })).toBe(2);
 	expect(downloadLimit({ hardwareConcurrency: 12, connection: { effectiveType: '3g' } })).toBe(3);
@@ -149,7 +160,8 @@ it('caps concurrent requests by available resources and respects a configured li
 	let active = 0;
 	let maximum = 0;
 	const assets = new Assets({
-		fontTiming: { maxConcurrentDownloads: 3 },
+		governor,
+		fontTiming,
 		fetch: async (url) => {
 			maximum = Math.max(maximum, ++active);
 			await new Promise((resolve) => setTimeout(resolve, 5));
@@ -170,7 +182,7 @@ it('caps concurrent requests by available resources and respects a configured li
 	const result = await assets.fonts(refs, new AbortController().signal);
 
 	expect(result.map((font) => font.name)).toEqual(refs.map((ref) => ref.url));
-	expect(maximum).toBe(3);
+	expect(maximum).toBe(cap);
 });
 
 it('prefers an available face of the dialogue style for a missing family', () => {

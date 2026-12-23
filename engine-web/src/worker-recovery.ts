@@ -19,7 +19,7 @@ export class WorkerRecovery {
 		});
 	}
 
-	private recordCrash() {
+	private recordCrash(wasReady: boolean) {
 		const now = performance.now();
 		const { restartWindowMs } = this.ctx.limits;
 
@@ -32,18 +32,26 @@ export class WorkerRecovery {
 		this.ctx.report(error);
 
 		if (this.ctx.disabled) {
-			this.ctx.release();
-			this.ctx.installed = undefined;
+			// A crash during load is cleaned up by TrackLoader.loadFailure.
+			if (wasReady) {
+				this.discardTrack();
+			}
+
 			throw error;
 		}
 
 		this.restarts.push(now);
 	}
 
-	private stopRecovery(error: ErrorOptions['cause']) {
+	private discardTrack() {
 		this.ctx.controller?.abort();
 		this.ctx.release();
 		this.ctx.installed = undefined;
+		this.ctx.fonts = 0;
+	}
+
+	private stopRecovery(error: ErrorOptions['cause']) {
+		this.discardTrack();
 
 		this.ctx.report(error instanceof RendererError
 			? error
@@ -55,7 +63,7 @@ export class WorkerRecovery {
 
 		while (current === this.ctx.token && this.ctx.installed && !signal.aborted) {
 			if (retry) {
-				this.recordCrash();
+				this.recordCrash(wasReady);
 
 				if (current !== this.ctx.token || signal.aborted) break;
 			}

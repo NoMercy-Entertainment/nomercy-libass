@@ -165,3 +165,28 @@ it('never attaches a delayed manifest to the next track', async () => {
 	expect(engine.stats().fonts).toBe(0);
 	await engine.close();
 });
+
+it('forwards custom cache limits to the worker after a track switch', async () => {
+	const engine = await ready(undefined, { glyphCacheMax: 321, bitmapCacheMegabytes: 7 });
+
+	const send = vi.spyOn(workerAt(0), 'postMessage');
+
+	await engine.loadTrack(track);
+
+	expect(send.mock.calls[0]?.[0].command).toMatchObject({
+		kind: 'load',
+		glyphs: 321,
+		megabytes: 7,
+	});
+
+	await engine.close();
+});
+
+it('reports a load crash when retries are disabled', async () => {
+	const once = await createLibassEngine({ governor: { maxRestarts: 0 } });
+
+	faults.crashOnLoad = true;
+	await expect(once.loadTrack(track)).rejects.toMatchObject({ id: 7108, severity: 'error' });
+	expect(once.state()).toBe('failed');
+	await once.close();
+});

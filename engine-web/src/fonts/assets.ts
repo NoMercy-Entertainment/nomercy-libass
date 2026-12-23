@@ -117,7 +117,8 @@ export class Assets {
 	async fonts(refs: AssetRef[], signal: AbortSignal,
 		deliver?: (font: Font) => Promise<void>): Promise<Font[]> {
 		const limit = this.options.governor?.maxFontBytes ?? ENGINE_DEFAULTS.maxFontBytes;
-		const configured = this.options.fontTiming?.maxConcurrentDownloads;
+		const configured = this.options.fontTiming?.maxConcurrentDownloads ??
+			this.options.governor?.maxConcurrentDownloads;
 		const parallel = configured ?? downloadLimit(globalThis.navigator);
 
 		if (!Number.isSafeInteger(parallel) || parallel < 1)
