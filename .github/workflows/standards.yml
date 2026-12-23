@@ -88,8 +88,15 @@ jobs:
           npm ci
           npm run build
       - uses: ./.github/actions/web-worker
+      - name: Install the browsers for the subtitle tests
+        working-directory: engine-web
+        run: npx playwright install --with-deps chromium firefox
       - name: Install the tarball and verify Vite development and production in Chromium
         working-directory: engine-web
-        run: |
-          npx playwright install --with-deps chromium
-          npm run test:package
+        run: npm run test:package
+      - name: Verify ASS timing, delayed fonts and canvas pixels in Chromium
+        working-directory: engine-web
+        run: BROWSER=chromium node test/font-playback.ts
+      - name: Verify ASS timing, delayed fonts and canvas pixels in Firefox
+        working-directory: engine-web
+        run: BROWSER=firefox node test/font-playback.ts
