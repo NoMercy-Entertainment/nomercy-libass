@@ -57,7 +57,7 @@ export function timeline(text: string): number[] {
 	return times.sort((begin, finish) => begin - finish);
 }
 
-export function nextBoundary(times: readonly number[], at: number): number | null {
+export function nextIndex(times: readonly number[], at: number): number {
 	let low = 0;
 	let high = times.length;
 
@@ -73,7 +73,11 @@ export function nextBoundary(times: readonly number[], at: number): number | nul
 		}
 	}
 
-	const next = times[low];
+	return low;
+}
+
+export function nextBoundary(times: readonly number[], at: number): number | null {
+	const next = times[nextIndex(times, at)];
 
 	return next === undefined
 		? null

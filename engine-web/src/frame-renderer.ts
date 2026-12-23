@@ -2,6 +2,7 @@ import type { PresentationTime, RenderedFrame } from './contract.js';
 import type { EngineContext } from './engine-context.js';
 import type { Reply } from './worker/protocol.js';
 import { frameSize, nextBoundary } from './frame.js';
+import { eligible } from './ahead.js';
 import { MaskBudget } from './mask-budget.js';
 import { RendererError } from './options.js';
 import { canvasFrames } from './canvas-painter.js';
@@ -96,10 +97,11 @@ export class FrameRenderer {
 		this.ctx.previous = time;
 		this.ctx.dirty = false;
 		this.ctx.frames++;
-		const next = time.prepareAtMs;
+		const next = this.ctx.collisions && time.prepareAtMs;
 
 		if (this.canPrepare() && !this.ctx.fps && time.rate === 1 && next !== undefined &&
-			next > time.mediaTimeMs && next - time.mediaTimeMs < 250) {
+			Math.round(next) > time.mediaTimeMs && next - time.mediaTimeMs < 250 &&
+			eligible(this.ctx.collisions, this.ctx.plan, next)) {
 			this.prepare(next, base, rasterSize ?? size, command.convert);
 		}
 
@@ -110,6 +112,7 @@ export class FrameRenderer {
 		source: import('./contract.js').Surface['sourceVideo']) {
 		return {
 			kind: 'render' as const,
+			...(this.ctx.collisions && { ahead: true }),
 			time: time.mediaTimeMs,
 			...size,
 			sourceWidth: source.width,

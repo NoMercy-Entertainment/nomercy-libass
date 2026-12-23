@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { ready, time, track, workerAt } from './fake-worker.js';
+import { ahead, ready, time, track, workerAt } from './fake-worker.js';
 
 function holdDraw() {
 	const worker = workerAt(0);
@@ -71,7 +71,7 @@ it('advances to the newest millisecond even when the running draw rejects', asyn
 });
 
 it('preserves a forced repaint when a later paused sample replaces it', async () => {
-	const engine = await ready();
+	const engine = await ahead();
 	const { post, release } = holdDraw();
 	const paused = { ...time, rate: 0 };
 

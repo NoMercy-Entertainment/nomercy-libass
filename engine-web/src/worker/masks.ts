@@ -1,42 +1,8 @@
 import { tv601To709 } from '../subtitle-color.js';
-import type { CanvasPixels } from '../canvas-painter.js';
 import type { SubtitleImage } from '../contract.js';
-import type { Module } from './module.js';
-import type { Command } from './protocol.js';
 
 export class FrameLimitError extends Error {
 	constructor() { super('Frame over budget'); }
-}
-
-export interface Prepared {
-	time: number;
-	head: number;
-	copied?: {
-		images: SubtitleImage[];
-		canvas: CanvasPixels | undefined;
-		limit: number;
-	};
-}
-
-export function preparedMasks(ready: Prepared, input: Extract<Command, { kind: 'render' }>,
-	api: Module, changed: number, receive?: (pixels: CanvasPixels) => void) {
-	const cached = ready.copied;
-
-	if (cached && input.limit >= cached.limit) {
-		const { canvas } = cached;
-
-		if (canvas && input.width === canvas.width && input.height === canvas.height) {
-			receive?.(canvas);
-		}
-
-		return cached.images;
-	}
-
-	const view = new DataView(api.HEAPU8.buffer);
-
-	return view.getInt32(changed, true)
-		? masks(view, ready.head, input.limit, input.convert)
-		: undefined;
 }
 
 // The last row has no guaranteed stride padding.

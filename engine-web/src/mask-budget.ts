@@ -73,6 +73,8 @@ export class MaskBudget {
 			if (!reply.overBudget)
 				return { reply, rasterSize };
 
+			ctx.collisions = undefined;
+
 			if (!retry) {
 				ctx.handlers.diagnostic.forEach((fn) => fn({ code: 'memory/frame-over-cap' }));
 			}

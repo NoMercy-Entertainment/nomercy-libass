@@ -1,64 +1,18 @@
-import { singlePixel } from './single-pixel.js';
+import { load, raster, sample, worker } from './single-pixel.js';
 import { usesTv601 } from '../src/subtitle-color.js';
 import { expect, it, vi } from 'vitest';
-import { Native, type Module } from '../src/worker/native.js';
 
-const load = {
-	kind: 'load' as const,
-	text: '[Script Info]',
-	fonts: [],
-	glyphs: 10,
-	megabytes: 1,
-};
-const sample = {
-	kind: 'render' as const,
-	time: 0,
-	width: 640,
-	height: 360,
-	sourceWidth: 640,
-	sourceHeight: 360,
-	aspect: 1,
-	scale: 1,
-	limit: 1,
-	force: false,
-};
-const raster = {
-	width: sample.width,
-	height: sample.height,
-	limit: 5,
-};
+it('keeps the live renderer and collision track isolated from future frames', () => {
+	const { native, draw } = worker();
 
-function worker(colour = 0) {
-	const { heap, draw } = singlePixel(colour);
-	const noop = () => {};
-	const native = new Native({
-		HEAPU8: heap,
-		FS: { writeFile: noop },
-		_malloc: () => 256,
-		_free: noop,
-		_ass_library_init: () => 1,
-		_ass_library_done: noop,
-		_ass_renderer_init: () => 2,
-		_ass_renderer_done: noop,
-		_ass_read_memory: () => 3,
-		_ass_free_track: noop,
-		_ass_set_cache_limits: noop,
-		_ass_set_frame_size: noop,
-		_ass_set_storage_size: noop,
-		_ass_set_font_scale: noop,
-		ccall: noop,
-		_ass_render_frame: draw,
-	} as const satisfies Module);
+	native.prepare(42);
+	native.render({ ...sample, time: 23 });
+	const [live, ahead, next] = draw.mock.calls;
 
-	native.load(load);
-	const first = native.render(sample);
-
-	return {
-		native,
-		draw,
-		first,
-	};
-}
+	expect(ahead?.[0]).not.toBe(live?.[0]);
+	expect(ahead?.[1]).not.toBe(live?.[1]);
+	expect(next?.slice(0, 2)).toEqual(live?.slice(0, 2));
+});
 
 it('consumes prepared changes, unchanged masks and clears exactly once', () => {
 	const { native, draw, first } = worker();

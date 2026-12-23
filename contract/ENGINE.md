@@ -72,8 +72,11 @@ Keep the previous overlay during worker recovery. Clear it when the surface is t
 
 ## Web composition
 
-The player supplies the media time and discontinuity. It may also supply `prepareAtMs`
-to warm the next subtitle masks. Preparation never advances the current frame.
+The player supplies the media time and discontinuity. Preparing masks for a later timestamp is off by default. To request it, the caller must set
+`aheadRendering: true` and supply `prepareAtMs`. The worker parses a separate track and uses
+a second renderer in the same library. Only unambiguous positioning overrides qualify.
+Ordinary dialogue, uncertain collision history and planned ranges render live. A font change
+drops the prepared masks. Memory pressure disables preparation for the rest of the track.
 `MaskCompositor.paint` only draws masks on a transparent surface above the browser's video.
 The caller owns the source, the clock and its lifetime.
 

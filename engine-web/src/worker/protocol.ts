@@ -44,6 +44,7 @@ export type Command =
 		scale: number;
 		limit: number;
 		force: boolean;
+		ahead?: boolean;
 		convert?: boolean;
 	} |
 	{ kind: 'font'; font: Font } |

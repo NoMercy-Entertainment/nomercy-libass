@@ -1,3 +1,4 @@
+import { checkAheadParity } from './ahead-parity.ts';
 import { checkFontAliases, checkColorAndMemory, checkOverlays, checkFallbackSize } from './browser-checks.ts';
 import { checkWorkerStartup, serve } from './worker-startup.ts';
 import { checkTrackState } from './track-state.ts';
@@ -81,6 +82,7 @@ try {
 		await checkOverlays(page, false);
 		await checkCueBoundaries(page);
 		await checkTrackState(page);
+		await checkAheadParity(page);
 		failNextFallback();
 		await checkWorkerStartup(page, fixture);
 	} finally {

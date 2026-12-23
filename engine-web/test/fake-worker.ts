@@ -56,12 +56,16 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-export async function ready(text = track.source.text, governor: GovernorOptions = {}) {
-	const engine = await createLibassEngine({ governor: {
-		renderWatchdogMs: 20,
-		restartWindowMs: 200,
-		...governor,
-	} });
+export async function ready(text = track.source.text, governor: GovernorOptions = {},
+	aheadRendering?: boolean) {
+	const engine = await createLibassEngine({
+		...(aheadRendering !== undefined && { aheadRendering }),
+		governor: {
+			renderWatchdogMs: 20,
+			restartWindowMs: 200,
+			...governor,
+		},
+	});
 	const size = { width: 320, height: 180 };
 
 	engine.setSurface({
@@ -78,4 +82,10 @@ export async function ready(text = track.source.text, governor: GovernorOptions 
 	await engine.loadTrack({ ...track, source: { ...track.source, text } });
 
 	return engine;
+}
+
+export const sign = '[Events]\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(30,40)}Sign';
+
+export function ahead() {
+	return ready(sign, {}, true);
 }

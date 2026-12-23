@@ -8,6 +8,8 @@ import { memoryStorage } from './fonts/memory.js';
 import { Assets } from './fonts/assets.js';
 import { ENGINE_DEFAULTS, RendererError } from './options.js';
 import { workerFiles } from './worker-files.js';
+import { collisionWindows } from './ahead.js';
+import { timeline } from './frame.js';
 import { Bridge } from './worker/bridge.js';
 
 let rendererSequence = 0;
@@ -30,6 +32,8 @@ type Listeners = { [K in keyof RendererEvents]: Set<RendererEvents[K]> };
 
 export class EngineContext {
 	readonly limits;
+	private readonly ahead: boolean;
+	collisions: number[] | undefined;
 	readonly bridge: Bridge;
 	readonly assets: Assets;
 	private readonly storage;
@@ -72,6 +76,7 @@ export class EngineContext {
 		this.limits.maxFontWaitMs = timing?.maxFontWaitMs ?? this.limits.maxFontWaitMs;
 		this.limits.blockingWindowMs = timing?.blockingWindowMs ?? this.limits.blockingWindowMs;
 		this.limits.prefetchLeadMs = timing?.prefetchLeadMs ?? this.limits.prefetchLeadMs;
+		this.ahead = options.aheadRendering === true;
 		this.fps = options.targetFps;
 
 		const assets = workerFiles(options.workerUrl);
@@ -80,6 +85,14 @@ export class EngineContext {
 
 		this.storage = options.storage ?? memoryStorage(this.limits.maxFontBytes);
 		this.assets = new Assets({ ...options, storage: this.storage }, this.report);
+	}
+
+	setTimeline(text: string) {
+		this.boundaries = timeline(text);
+
+		this.collisions = this.ahead
+			? collisionWindows(text)
+			: undefined;
 	}
 
 	hold(url: string) {
@@ -118,6 +131,7 @@ export class EngineContext {
 		this.controller?.abort();
 		this.controller = undefined;
 		this.boundaries = [];
+		this.collisions = undefined;
 		this.fontTimeMs = 0;
 		this.fonts = 0;
 	}

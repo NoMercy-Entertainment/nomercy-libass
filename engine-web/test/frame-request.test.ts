@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest';
-import { faults, ready, time, workerAt, workers } from './fake-worker.js';
+import { ahead, faults, ready, time, workerAt, workers } from './fake-worker.js';
 
 it('prepares only the next indexed playing sample and counts only requested renders', async () => {
-	const engine = await ready();
+	const engine = await ahead();
 	const post = vi.spyOn(workerAt(0), 'postMessage');
 	const sample = { ...time, prepareAtMs: 241.708 };
 
@@ -85,7 +85,7 @@ it('uses the same rounded millisecond for a capped cue boundary and the worker',
 });
 
 it('watches a hung preparation without holding the current picture', async () => {
-	const engine = await ready();
+	const engine = await ahead();
 	const worker = workerAt(0);
 	const post = worker.postMessage.bind(worker);
 

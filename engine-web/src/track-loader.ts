@@ -4,7 +4,6 @@ import { usesTv601 } from './subtitle-color.js';
 import type { AssetRef, TrackInput } from './contract.js';
 import type { EngineContext } from './engine-context.js';
 import type { WorkerRecovery } from './worker-recovery.js';
-import { timeline } from './frame.js';
 import { RendererError } from './options.js';
 
 type References = (order?: FontOrder) => Promise<AssetRef[]>;
@@ -192,7 +191,7 @@ export class TrackLoader {
 			throw new RendererError('libass:track/aborted');
 
 		this.ctx.tv601 = usesTv601(text);
-		this.ctx.boundaries = timeline(text);
+		this.ctx.setTimeline(text);
 		const result = {
 			token: this.ctx.token,
 			events: this.ctx.boundaries.length / 2,
