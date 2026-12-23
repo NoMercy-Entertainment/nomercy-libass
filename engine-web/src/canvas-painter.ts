@@ -137,6 +137,64 @@ export function prepareCanvas(images: readonly SubtitleImage[], plan: CanvasPlan
 	};
 }
 
+function scratch(mask: CanvasRenderingContext2D, width: number, height: number, data?: ImageData) {
+	if (!data)
+		return mask.createImageData(width, height);
+
+	if (data.width < width || data.height < height)
+		return mask.createImageData(Math.max(data.width, width), Math.max(data.height, height));
+
+	data.data.fill(0, 0, height * data.width * 4);
+
+	return data;
+}
+
+function drawTiles(ctx: CanvasRenderingContext2D, mask: CanvasRenderingContext2D,
+	truncate: boolean, regions: Map<number, Tile>, data?: ImageData, rgba?: CanvasPixels['bytes']) {
+	let offset = 0;
+
+	for (const region of regions.values()) {
+		const { left: x, top: y, right, bottom } = region;
+		const width = right - x, height = bottom - y;
+		let patchData: ImageData;
+
+		if (rgba) {
+			const end = offset + width * height * 4;
+
+			patchData = new ImageData(rgba.subarray(offset, end), width, height);
+			offset = end;
+		} else {
+			data = scratch(mask, width, height, data);
+			paintLayers(data, region, truncate);
+			patchData = data;
+		}
+
+		ctx.putImageData(patchData, x, y, 0, 0, width, height);
+	}
+
+	return data;
+}
+
+function takePixels(images: readonly SubtitleImage[], canvas: HTMLCanvasElement,
+	truncate: boolean, regions: Map<number, Tile>) {
+	const hint = canvasFrames.get(images);
+	const ready = hint?.pixels;
+
+	if (hint) {
+		hint.mode.truncate = truncate;
+		delete hint.pixels;
+	}
+
+	const rgba = ready && ready.width === canvas.width &&
+		ready.height === canvas.height &&
+		ready.truncate === truncate && typeof ImageData === 'function' &&
+		ready.bytes.length === byteLength(regions)
+		? ready.bytes
+		: undefined;
+
+	return { hint, rgba };
+}
+
 export function canvasPainter(canvas: HTMLCanvasElement) {
 	const ctx = canvas.getContext('2d');
 	const tile = document.createElement('canvas');
@@ -156,48 +214,9 @@ export function canvasPainter(canvas: HTMLCanvasElement) {
 
 			ctx.clearRect(0, 0, surfaceWidth, surfaceHeight);
 			const regions = tiles(images, surfaceWidth, surfaceHeight);
-			const hint = canvasFrames.get(images);
-			const ready = hint?.pixels;
+			const { hint, rgba } = takePixels(images, canvas, truncate, regions);
 
-			if (hint) {
-				hint.mode.truncate = truncate;
-				delete hint.pixels;
-			}
-
-			const rgba = ready && ready.width === surfaceWidth &&
-				ready.height === surfaceHeight &&
-				ready.truncate === truncate && typeof ImageData === 'function' &&
-				ready.bytes.length === byteLength(regions)
-				? ready.bytes
-				: undefined;
-			let offset = 0;
-
-			for (const region of regions.values()) {
-				const { left: x, top: y, right, bottom } = region;
-				const width = right - x, height = bottom - y;
-				let patchData: ImageData;
-
-				if (rgba) {
-					const end = offset + width * height * 4;
-
-					patchData = new ImageData(rgba.subarray(offset, end), width, height);
-					offset = end;
-				} else {
-					if (!data) {
-						data = mask.createImageData(width, height);
-					} else if (data.width < width || data.height < height) {
-						data = mask.createImageData(Math.max(data.width, width),
-							Math.max(data.height, height));
-					} else {
-						data.data.fill(0, 0, height * data.width * 4);
-					}
-
-					paintLayers(data, region, truncate);
-					patchData = data;
-				}
-
-				ctx.putImageData(patchData, x, y, 0, 0, width, height);
-			}
+			data = drawTiles(ctx, mask, truncate, regions, data, rgba);
 
 			// putImageData copied the mask, so the worker can reuse this buffer.
 			if (hint && rgba) {

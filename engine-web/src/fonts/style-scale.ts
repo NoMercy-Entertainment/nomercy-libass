@@ -46,23 +46,27 @@ export function scaleAssFontSize(content: string, scale: number): string {
 		if (sizeColumn < 0 || !/^Style:/iu.test(trimmed))
 			return line;
 
-		const prefixLength = line.indexOf(':') + 1;
-		const fields = line.slice(prefixLength).split(',');
-		const field = fields[sizeColumn];
-
-		if (!field)
-			return line;
-
-		const size = Number.parseFloat(field);
-
-		if (Number.isNaN(size))
-			return line;
-
-		const indent = field.slice(0, field.length - field.trimStart().length);
-
-		fields[sizeColumn] = `${indent}${Math.round(size * scale * 100) / 100}`;
-
-		return `${line.slice(0, prefixLength)}${fields.join(',')}`;
+		return scaledStyle(line, sizeColumn, scale);
 	})
 		.join('\n');
+}
+
+function scaledStyle(line: string, sizeColumn: number, scale: number) {
+	const prefixLength = line.indexOf(':') + 1;
+	const fields = line.slice(prefixLength).split(',');
+	const field = fields[sizeColumn];
+
+	if (!field)
+		return line;
+
+	const size = Number.parseFloat(field);
+
+	if (Number.isNaN(size))
+		return line;
+
+	const indent = field.slice(0, field.length - field.trimStart().length);
+
+	fields[sizeColumn] = `${indent}${Math.round(size * scale * 100) / 100}`;
+
+	return `${line.slice(0, prefixLength)}${fields.join(',')}`;
 }

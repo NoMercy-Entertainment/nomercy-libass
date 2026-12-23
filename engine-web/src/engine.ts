@@ -5,25 +5,8 @@ import { TrackLoader } from './track-loader.js';
 import { WorkerRecovery } from './worker-recovery.js';
 import { RendererError } from './options.js';
 
-export function createLibassEngine(options: LibassEngineOptions = {}): Promise<TrackRenderer> {
-	const ctx = new EngineContext(options, () =>
-		worker.crashed());
-	const worker = new WorkerRecovery(ctx);
-	const output = new FrameRenderer(ctx);
-	const loader = new TrackLoader(ctx, worker);
-	let closing: Promise<void> | undefined;
-	const inspections = new Set<AbortController>();
-
-	const renderer = {
-		loadTrack: (track, signal) => loader.loadTrack(track, signal),
-		render: (time, repaint) => output.request(time, repaint),
-		async clearTrack() {
-			if (ctx.state === 'closed' || ctx.state === 'idle') return;
-
-			ctx.reset();
-			ctx.transition('idle');
-			ctx.bridge.close();
-		},
+function surfaceSettings(ctx: EngineContext) {
+	return {
 		setSurface(value) {
 			if (ctx.state === 'closed') return;
 
@@ -45,6 +28,11 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 				ctx.invalidate();
 			}
 		},
+	} as const satisfies Pick<TrackRenderer, 'setSurface' | 'setFontScale'>;
+}
+
+function scheduling(ctx: EngineContext) {
+	return {
 		setTargetFps(value) {
 			if (ctx.state === 'closed') return;
 
@@ -66,6 +54,20 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 				ctx.invalidate();
 			}
 		},
+	} as const satisfies Pick<TrackRenderer, 'setTargetFps' | 'setPlan'>;
+}
+
+function lifecycle(ctx: EngineContext) {
+	const inspections = new Set<AbortController>();
+
+	return {
+		async clearTrack() {
+			if (ctx.state === 'closed' || ctx.state === 'idle') return;
+
+			ctx.reset();
+			ctx.transition('idle');
+			ctx.bridge.close();
+		},
 		async fontsFor(track) {
 			if (ctx.state === 'closed')
 				throw new RendererError('libass:engine/closed');
@@ -80,6 +82,49 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 				inspections.delete(inspection);
 			}
 		},
+		close: shutdown(ctx, inspections),
+	} as const satisfies Pick<TrackRenderer, 'close' | 'fontsFor' | 'clearTrack'>;
+}
+
+function shutdown(ctx: EngineContext, inspections: Set<AbortController>) {
+	let closing: Promise<void> | undefined;
+
+	return () => {
+		if (closing)
+			return closing;
+
+		closing = Promise.resolve();
+
+		for (const inspection of inspections) {
+			inspection.abort();
+		}
+
+		inspections.clear();
+		ctx.reset();
+		ctx.bridge.close();
+		ctx.transition('closed');
+
+		for (const set of Object.values(ctx.handlers)) {
+			set.clear();
+		}
+
+		return closing;
+	};
+}
+
+export function createLibassEngine(options: LibassEngineOptions = {}): Promise<TrackRenderer> {
+	const ctx = new EngineContext(options, () =>
+		worker.crashed());
+	const worker = new WorkerRecovery(ctx);
+	const output = new FrameRenderer(ctx);
+	const loader = new TrackLoader(ctx, worker);
+
+	const renderer = {
+		...lifecycle(ctx),
+		...surfaceSettings(ctx),
+		...scheduling(ctx),
+		loadTrack: (track, signal) => loader.loadTrack(track, signal),
+		render: (time, repaint) => output.request(time, repaint),
 		state: () => ctx.state,
 		stats: () => ({
 			token: ctx.token,
@@ -89,27 +134,6 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 		}),
 		on(event, handler) {
 			return subscribe(ctx.handlers, event, handler);
-		},
-		close() {
-			if (closing)
-				return closing;
-
-			closing = Promise.resolve();
-
-			for (const inspection of inspections) {
-				inspection.abort();
-			}
-
-			inspections.clear();
-			ctx.reset();
-			ctx.bridge.close();
-			ctx.transition('closed');
-
-			for (const set of Object.values(ctx.handlers)) {
-				set.clear();
-			}
-
-			return closing;
 		},
 	} as const satisfies TrackRenderer;
 

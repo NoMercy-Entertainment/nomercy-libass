@@ -86,6 +86,16 @@ type Face = {
 	italic: boolean;
 };
 
+function style(view: DataView, offset: number) {
+	const metrics = readTableDirectory(view, offset, 0x4F532F32); // OS/2
+	const weight = metrics === null
+		? 400
+		: view.getUint16(metrics + 4);
+	const italic = metrics !== null && (view.getUint16(metrics + 62) & 1) !== 0;
+
+	return { weight, italic };
+}
+
 export function readFaces(buffer: ArrayBuffer): Face[] {
 	try {
 		const view = new DataView(buffer);
@@ -114,17 +124,10 @@ export function readFaces(buffer: ArrayBuffer): Face[] {
 
 			if (!names.size) continue;
 
-			const metrics = readTableDirectory(view, offset, 0x4F532F32); // OS/2
-			const weight = metrics === null
-				? 400
-				: view.getUint16(metrics + 4);
-			const italic = metrics !== null && (view.getUint16(metrics + 62) & 1) !== 0;
-
 			result.push({
 				faceIndex,
 				names: [...names],
-				weight,
-				italic,
+				...style(view, offset),
 			});
 		}
 

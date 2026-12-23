@@ -1,3 +1,4 @@
+import type { Font } from './worker/protocol.js';
 import { FontOrder } from './fonts/font-order.js';
 import { usesTv601 } from './subtitle-color.js';
 import type { AssetRef, TrackInput } from './contract.js';
@@ -36,52 +37,56 @@ export class TrackLoader {
 		}
 	}
 
-	private async attachFonts(current: number, signal: AbortSignal,
-		references: References) {
+	private notifyFonts(current: number) {
+		this.ctx.handlers.fontsReady.forEach((fn) => fn(current));
+	}
+
+	private async attachFonts(current: number, signal: AbortSignal, references: References) {
 		const order = new FontOrder(this.ctx);
 		const refs = await references(order);
 
 		if (signal.aborted || current !== this.ctx.token) return;
 
-		for (const ref of refs) {
-			this.ctx.hold(ref.url);
-		}
+		refs.forEach((ref) => this.ctx.hold(ref.url));
 
-		await this.ctx.assets.fonts(refs, signal, async (font) => {
-			// A replacement worker only has the fonts sent in its load message.
-			if (this.ctx.recovering) {
-				await this.ctx.recovery;
-			}
+		await this.ctx.assets.fonts(refs, signal, (font) =>
+			this.installFont(current, signal, font), order);
 
-			if (signal.aborted || current !== this.ctx.token || !this.ctx.installed || this.ctx.state !== 'ready') return;
+		if (this.ctx.fonts || current !== this.ctx.token || signal.aborted) return;
 
-			this.ctx.installed.fonts.push(font);
-
-			try {
-				await this.ctx.bridge.send({ kind: 'font', font });
-			} catch (error) {
-				if (!(error instanceof RendererError) || error.code !== 'libass:engine/crashed')
-					throw error;
-
-				// The restart replays all registered faces, including this one.
-				await this.ctx.recovery;
-
-				if (this.ctx.state !== 'ready') return;
-			}
-
-			if (signal.aborted || current !== this.ctx.token || !this.ctx.installed) return;
-
-			this.ctx.fonts++;
-			this.ctx.invalidate();
-			this.ctx.handlers.fontsReady.forEach((fn) => fn(current));
-		}, order);
-
-		if (!this.ctx.fonts && current === this.ctx.token && !signal.aborted) {
-			this.ctx.handlers.fontsReady.forEach((fn) => fn(current));
-		}
+		this.notifyFonts(current);
 	}
 
-	async loadTrack(track: TrackInput, signal?: AbortSignal) {
+	private async installFont(current: number, signal: AbortSignal, font: Font) {
+		// A replacement worker only has the fonts sent in its load message.
+		if (this.ctx.recovering) {
+			await this.ctx.recovery;
+		}
+
+		if (signal.aborted || current !== this.ctx.token || !this.ctx.installed || this.ctx.state !== 'ready') return;
+
+		this.ctx.installed.fonts.push(font);
+
+		try {
+			await this.ctx.bridge.send({ kind: 'font', font });
+		} catch (error) {
+			if (!(error instanceof RendererError) || error.code !== 'libass:engine/crashed')
+				throw error;
+
+			// The restart replays all registered faces, including this one.
+			await this.ctx.recovery;
+
+			if (this.ctx.state !== 'ready') return;
+		}
+
+		if (signal.aborted || current !== this.ctx.token || !this.ctx.installed) return;
+
+		this.ctx.fonts++;
+		this.ctx.invalidate();
+		this.notifyFonts(current);
+	}
+
+	private checkLoad(signal?: AbortSignal) {
 		if (this.ctx.state === 'closed')
 			throw new RendererError('libass:engine/closed');
 
@@ -94,7 +99,10 @@ export class TrackLoader {
 			this.ctx.report(error);
 			throw error;
 		}
+	}
 
+	async loadTrack(track: TrackInput, signal?: AbortSignal) {
+		this.checkLoad(signal);
 		this.ctx.reset();
 		const current = this.ctx.token;
 		const local = new AbortController();
@@ -153,7 +161,7 @@ export class TrackLoader {
 		return error;
 	}
 
-	private async open(track: TrackInput, current: number, local: AbortController) {
+	private holdAssets(track: TrackInput) {
 		if (track.source.kind === 'url') {
 			this.ctx.hold(track.source.url);
 		}
@@ -161,7 +169,10 @@ export class TrackLoader {
 		if (track.fonts?.manifestUrl) {
 			this.ctx.hold(track.fonts.manifestUrl);
 		}
+	}
 
+	private async open(track: TrackInput, current: number, local: AbortController) {
+		this.holdAssets(track);
 		const { text, references, pending } = await this.ctx.assets.start(track, local.signal);
 
 		if (local.signal.aborted)

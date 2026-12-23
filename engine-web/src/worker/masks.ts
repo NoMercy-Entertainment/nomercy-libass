@@ -39,7 +39,18 @@ export function preparedMasks(ready: Prepared, input: Extract<Command, { kind: '
 		: undefined;
 }
 
-// wasm32 ASS_Image. The last row has no guaranteed stride padding.
+// The last row has no guaranteed stride padding.
+function copyRows(view: DataView, data: number, stride: number, width: number, height: number) {
+	const pixels = new Uint8Array(width * height);
+
+	for (let row = 0; row < height; row++) {
+		pixels.set(new Uint8Array(view.buffer, data + row * stride, width), row * width);
+	}
+
+	return pixels;
+}
+
+// wasm32 ASS_Image.
 export function masks(view: DataView, pointer: number, remaining: number,
 	convert = false): SubtitleImage[] {
 	const images: SubtitleImage[] = [];
@@ -58,18 +69,12 @@ export function masks(view: DataView, pointer: number, remaining: number,
 		if (remaining < 0)
 			throw new FrameLimitError();
 
-		const pixels = new Uint8Array(width * height);
-
-		for (let row = 0; row < height; row++) {
-			pixels.set(new Uint8Array(view.buffer, data + row * stride, width), row * width);
-		}
-
 		const colour = view.getUint32(pointer + 16, true);
 
 		images.push({
 			width,
 			height,
-			pixels,
+			pixels: copyRows(view, data, stride, width, height),
 			colour: convert
 				? tv601To709(colour)
 				: colour,

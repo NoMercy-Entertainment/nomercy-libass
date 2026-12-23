@@ -63,6 +63,19 @@ export class Bridge {
 		return worker;
 	}
 
+	private post(worker: Worker, id: number, command: Command, first: boolean) {
+		const recycle = command.kind === 'prepare' && command.canvas?.recycle;
+		const message: WorkerRequest = { id, command };
+
+		if (first) {
+			message.files = this.assets.files;
+		}
+
+		worker.postMessage(message, recycle
+			? [recycle]
+			: []);
+	}
+
 	send(command: Command): Promise<Reply> {
 		const first = !this.worker;
 
@@ -85,17 +98,7 @@ export class Bridge {
 			});
 
 			try {
-				const recycle = command.kind === 'prepare' && command.canvas?.recycle;
-
-				const message: WorkerRequest = { id, command };
-
-				if (first) {
-					message.files = this.assets.files;
-				}
-
-				worker.postMessage(message, recycle
-					? [recycle]
-					: []);
+				this.post(worker, id, command, first);
 			} catch (error) {
 				clearTimeout(timer);
 				this.pending.delete(id);

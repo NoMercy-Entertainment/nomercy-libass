@@ -162,6 +162,24 @@ export class Native {
 		}
 	}
 
+	private configure(input: Extract<Command, { kind: 'render' }>) {
+		const { api, renderer } = this;
+
+		api._ass_set_frame_size(renderer, input.width, input.height);
+
+		api._ass_set_storage_size(renderer, input.sourceWidth ||
+		input.width, input.sourceHeight || input.height);
+
+		api._ass_set_pixel_aspect?.(renderer, input.aspect);
+
+		if (api._ass_set_font_scale) {
+			api._ass_set_font_scale(renderer, input.scale);
+		} else if (this.appliedScale !== input.scale) {
+			this.parse(scaleAssFontSize(this.script, input.scale));
+			this.appliedScale = input.scale;
+		}
+	}
+
 	render(input: Extract<Command, { kind: 'render' }>,
 		receive?: (pixels: CanvasPixels) => void): SubtitleImage[] | undefined {
 		const { api, renderer } = this;
@@ -183,20 +201,7 @@ export class Native {
 			this.refreshFonts();
 		}
 
-		api._ass_set_frame_size(renderer, input.width, input.height);
-
-		api._ass_set_storage_size(renderer, input.sourceWidth ||
-		input.width, input.sourceHeight || input.height);
-
-		api._ass_set_pixel_aspect?.(renderer, input.aspect);
-
-		if (api._ass_set_font_scale) {
-			api._ass_set_font_scale(renderer, input.scale);
-		} else if (this.appliedScale !== input.scale) {
-			this.parse(scaleAssFontSize(this.script, input.scale));
-			this.appliedScale = input.scale;
-		}
-
+		this.configure(input);
 		const timestamp = BigInt(Math.round(input.time));
 		const head = api._ass_render_frame(renderer, this.track, timestamp, this.changed);
 		const view = new DataView(api.HEAPU8.buffer);

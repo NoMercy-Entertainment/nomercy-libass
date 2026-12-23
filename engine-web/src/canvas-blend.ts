@@ -19,7 +19,6 @@ export function blend(data: BufferView, image: SubtitleImage, x: number,
 	y: number, width: number, height: number) {
 	const { pixels, colour } = image;
 	const opacity = 255 - (colour & 255);
-	const red = colour >>> 24, green = (colour >>> 16) & 255, blue = (colour >>> 8) & 255;
 	const bytes = data.data;
 	const mask = new DataView(pixels.buffer, pixels.byteOffset, pixels.byteLength);
 	const output = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -34,45 +33,55 @@ export function blend(data: BufferView, image: SubtitleImage, x: number,
 		let i = ((row - y) * data.width + left - x) * 4;
 
 		for (let col = left; col < right; col++, i += 4) {
-			// Skip blank runs and paint solid runs without blending. Never
-			// read across a clipped row, even on an unaligned mask view.
-			if ((col & 3) === 0 && col + 4 <= right) {
-				const run = mask.getUint32(source);
-
-				if (run === 0 || (run === 0xffffffff && opacity === 255)) {
-					if (run) {
-						output.setUint32(i, solid);
-						output.setUint32(i + 4, solid);
-						output.setUint32(i + 8, solid);
-						output.setUint32(i + 12, solid);
-					}
-
-					source += 4;
-					col += 3;
-					i += 12;
-					continue;
-				}
-			}
-
-			// Preserve fractional opacity through the colour multiplication.
-			const weight = mask.getUint8(source++) * opacity;
-			const alpha = Math.floor(weight / 255);
-
-			if (!alpha) continue;
-
-			if (alpha === 255) {
-				output.setUint32(i, solid);
+			if ((col & 3) === 0 && col + 4 <= right &&
+				paintRun(mask.getUint32(source), opacity, output, i, solid)) {
+				source += 4;
+				col += 3;
+				i += 12;
 				continue;
 			}
 
-			const inverse = 255 - alpha;
-
-			bytes[i] = tint(red, weight) + multiply(output.getUint8(i), inverse);
-			bytes[i + 1] = tint(green, weight) + multiply(output.getUint8(i + 1), inverse);
-			bytes[i + 2] = tint(blue, weight) + multiply(output.getUint8(i + 2), inverse);
-			bytes[i + 3] = alpha + multiply(output.getUint8(i + 3), inverse);
+			blendPixel(bytes, output, i, mask.getUint8(source++) * opacity, colour);
 		}
 	}
+}
+
+// Skip blank runs and paint solid runs without blending. The caller
+// checks that all four pixels are inside the clipped row.
+function paintRun(run: number, opacity: number, output: DataView, i: number, solid: number) {
+	if (run === 0)
+		return true;
+
+	if (run !== 0xffffffff || opacity !== 255)
+		return false;
+
+	output.setUint32(i, solid);
+	output.setUint32(i + 4, solid);
+	output.setUint32(i + 8, solid);
+	output.setUint32(i + 12, solid);
+
+	return true;
+}
+
+function blendPixel(bytes: BufferView['data'], output: DataView, i: number, weight: number, colour: number) {
+	// Preserve fractional opacity through the colour multiplication.
+	const alpha = Math.floor(weight / 255);
+
+	if (!alpha) return;
+
+	if (alpha === 255) {
+		output.setUint32(i, colour | 255);
+
+		return;
+	}
+
+	const inverse = 255 - alpha;
+	const red = colour >>> 24, green = (colour >>> 16) & 255, blue = (colour >>> 8) & 255;
+
+	bytes[i] = tint(red, weight) + multiply(output.getUint8(i), inverse);
+	bytes[i + 1] = tint(green, weight) + multiply(output.getUint8(i + 1), inverse);
+	bytes[i + 2] = tint(blue, weight) + multiply(output.getUint8(i + 2), inverse);
+	bytes[i + 3] = alpha + multiply(output.getUint8(i + 3), inverse);
 }
 
 // Canvas uses straight colour on input but stores premultiplied bytes.

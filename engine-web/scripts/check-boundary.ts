@@ -2,10 +2,24 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 
+const maximumLines = 40;
+
+function checkLength(path: string, file: ts.SourceFile, node: ts.Node) {
+	if (!ts.isFunctionLike(node) || !('body' in node) || !node.body) return;
+
+	const start = file.getLineAndCharacterOfPosition(node.getStart(file)).line;
+	const end = file.getLineAndCharacterOfPosition(node.getEnd()).line;
+	const length = end - start + 1;
+
+	if (length > maximumLines)
+		throw Error(`${path}:${start + 1} function spans ${length} lines (maximum ${maximumLines})`);
+}
+
 function checkApi(path: string, code: string) {
 	const file = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
 
 	function visit(node: ts.Node) {
+		checkLength(path, file, node);
 		const cast = ts.isAsExpression(node) && node.type.getText(file) !== 'const';
 
 		if (cast || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) ||

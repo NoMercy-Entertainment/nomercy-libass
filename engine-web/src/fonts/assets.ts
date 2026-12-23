@@ -54,6 +54,24 @@ export class Assets {
 		return bytes;
 	}
 
+	private async catalog(manifest: string | undefined, signal: AbortSignal) {
+		let catalog: ReturnType<typeof parseManifest> | undefined;
+
+		if (manifest) {
+			await this.bytes(manifest, 'font', signal, (bytes) => {
+				const json: ManifestValue = JSON.parse(new TextDecoder().decode(bytes));
+
+				catalog = parseManifest(json, manifest);
+			}).catch((error) => {
+				if (!signal.aborted) {
+					this.report(new RendererError('libass:font/manifest-invalid', error));
+				}
+			});
+		}
+
+		return catalog;
+	}
+
 	async start(track: TrackInput, signal: AbortSignal) {
 		const { source, fonts } = track;
 		const manifest = fonts?.manifestUrl;
@@ -61,49 +79,13 @@ export class Assets {
 			? this.bytes(source.url, 'subtitle', signal)
 			: undefined;
 		// Do not await the manifest on the critical path to the first picture.
-		let catalog: ReturnType<typeof parseManifest> | undefined;
-		const list = manifest
-			? this.bytes(manifest, 'font', signal, (bytes) => {
-					const json: ManifestValue = JSON.parse(new TextDecoder().decode(bytes));
-
-					catalog = parseManifest(json, manifest);
-				}).catch((error) => {
-					if (!signal.aborted) {
-						this.report(new RendererError('libass:font/manifest-invalid', error));
-					}
-
-					return undefined;
-				})
-			: undefined;
+		const catalog = this.catalog(manifest, signal);
 		const text = source.kind === 'text'
 			? source.text
 			: new TextDecoder().decode(await subtitle);
 
-		const references = async (order?: FontOrder) => {
-			const refs: AssetRef[] = [];
-
-			if (source.kind === 'url') {
-				refs.push({ url: source.url, kind: 'subtitle' });
-			}
-
-			await list;
-
-			if (signal.aborted)
-				throw new RendererError('libass:track/aborted');
-
-			const direct = fonts?.urls;
-			const urls = new Set<string>(catalog
-				? await selectFiles(catalog, text, signal, direct, order)
-				: direct);
-
-			this.options.fallbackFonts?.forEach((font) => urls.add(font.url));
-
-			for (const url of urls) {
-				refs.push({ url, kind: 'font' });
-			}
-
-			return refs;
-		};
+		const references = async (order?: FontOrder) =>
+			this.references(track, text, signal, await catalog, order);
 
 		return {
 			text,
@@ -112,15 +94,39 @@ export class Assets {
 		};
 	}
 
+	private async references(track: TrackInput, text: string, signal: AbortSignal,
+		entries: ReturnType<typeof parseManifest> | undefined, order?: FontOrder) {
+		const { source, fonts } = track;
+		const refs: AssetRef[] = [];
+
+		if (source.kind === 'url') {
+			refs.push({ url: source.url, kind: 'subtitle' });
+		}
+
+		if (signal.aborted)
+			throw new RendererError('libass:track/aborted');
+
+		const direct = fonts?.urls;
+		const urls = new Set<string>(entries
+			? await selectFiles(entries, text, signal, direct, order)
+			: direct);
+
+		this.options.fallbackFonts?.forEach((font) => urls.add(font.url));
+
+		for (const url of urls) {
+			refs.push({ url, kind: 'font' });
+		}
+
+		return refs;
+	}
+
 	async resolve(track: TrackInput, signal: AbortSignal) {
 		const { text, references } = await this.start(track, signal);
 
 		return { text, refs: await references() };
 	}
 
-	async fonts(refs: AssetRef[], signal: AbortSignal,
-		deliver?: (font: Font) => Promise<void>, order?: FontOrder): Promise<Font[]> {
-		const limit = this.options.governor?.maxFontBytes ?? ENGINE_DEFAULTS.maxFontBytes;
+	private parallelDownloads() {
 		const configured = this.options.fontTiming?.maxConcurrentDownloads ??
 			this.options.governor?.maxConcurrentDownloads;
 		const parallel = configured ?? downloadLimit(globalThis.navigator);
@@ -128,6 +134,13 @@ export class Assets {
 		if (!Number.isSafeInteger(parallel) || parallel < 1)
 			throw RangeError('maxConcurrentDownloads');
 
+		return parallel;
+	}
+
+	async fonts(refs: AssetRef[], signal: AbortSignal,
+		deliver?: (font: Font) => Promise<void>, order?: FontOrder): Promise<Font[]> {
+		const limit = this.options.governor?.maxFontBytes ?? ENGINE_DEFAULTS.maxFontBytes;
+		const parallel = this.parallelDownloads();
 		const queue = refs.filter((ref) => ref.kind === 'font');
 		const result: Font[] = [];
 		const batch = new FontBatch(limit);

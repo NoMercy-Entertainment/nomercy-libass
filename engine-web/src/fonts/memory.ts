@@ -100,18 +100,18 @@ class MemoryFiles {
 	}
 }
 
+function drop(leases: Map<string, Set<{ owner: string }>>, url: string, key: { owner: string }) {
+	const active = leases.get(url);
+
+	if (active?.delete(key) && !active.size) {
+		leases.delete(url);
+	}
+}
+
 export function memoryStorage(limitBytes: number) {
 	const leases = new Map<string, Set<{ owner: string }>>();
 	const files = new MemoryFiles(limitBytes, (url) =>
 		leases.has(url));
-
-	function drop(url: string, key: { owner: string }) {
-		const active = leases.get(url);
-
-		if (active?.delete(key) && !active.size) {
-			leases.delete(url);
-		}
-	}
 
 	return {
 		get: async (url) => files.get(url),
@@ -125,7 +125,7 @@ export function memoryStorage(limitBytes: number) {
 
 			return {
 				release() {
-					drop(url, key);
+					drop(leases, url, key);
 					files.trim();
 				},
 			};
@@ -134,7 +134,7 @@ export function memoryStorage(limitBytes: number) {
 			for (const [url, active] of leases) {
 				for (const key of active) {
 					if (key.owner === owner) {
-						drop(url, key);
+						drop(leases, url, key);
 					}
 				}
 			}

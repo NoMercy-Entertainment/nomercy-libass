@@ -32,7 +32,7 @@ void main(){
   colour = (src + floor(dst * (255. - src.a) / 255.)) / 255.;
 }`;
 
-export function gpu(gl: WebGL2RenderingContext) {
+function link(gl: WebGL2RenderingContext) {
 	const program = gl.createProgram();
 
 	if (!program)
@@ -61,105 +61,147 @@ export function gpu(gl: WebGL2RenderingContext) {
 	}
 
 	gl.useProgram(program);
+
+	return program;
+}
+
+function textureFor(gl: WebGL2RenderingContext, unit: number) {
+	gl.activeTexture(unit);
 	const texture = gl.createTexture();
 
 	gl.bindTexture(gl.TEXTURE_2D, texture);
 	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
 	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-	gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-	gl.disable(gl.DITHER);
-	const background = gl.createTexture();
 
-	gl.activeTexture(gl.TEXTURE1);
-	gl.bindTexture(gl.TEXTURE_2D, background);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-	gl.uniform1i(gl.getUniformLocation(program, 'background'), 1);
-	const saved = gl.getUniformLocation(program, 'saved');
-	let allocatedWidth = 0;
-	let allocatedHeight = 0;
+	return texture;
+}
 
-	function allocate(width: number, height: number) {
+class StagingTexture {
+	private width = 0;
+	private height = 0;
+	private readonly saved: WebGLUniformLocation | null;
+
+	constructor(private readonly gl: WebGL2RenderingContext, program: WebGLProgram) {
+		this.saved = gl.getUniformLocation(program, 'saved');
+		this.allocate(1, 1);
+	}
+
+	private allocate(width: number, height: number) {
+		const { gl } = this;
+
 		gl.activeTexture(gl.TEXTURE1);
 
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height,
 			0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
-		allocatedWidth = width;
-		allocatedHeight = height;
+		this.width = width;
+		this.height = height;
 	}
 
-	// Keep the sampler complete even before the first overlap.
-	allocate(1, 1);
+	resize(width: number, height: number) {
+		if (this.width > width || this.height > height) {
+			this.allocate(1, 1);
+		}
+	}
+
+	save(sx: number, sy: number, dx: number, dy: number,
+		viewWidth: number, viewHeight: number) {
+		const { gl, saved } = this;
+
+		if (dx <= 0 || dy <= 0) {
+			gl.uniform4i(saved, 0, 0, 0, 0);
+
+			return;
+		}
+
+		// Grow in blocks so moving glyphs can reuse the scratch texture.
+		if (dx > this.width || dy > this.height) {
+			const nextWidth = Math.max(this.width, Math.ceil(dx / 64) * 64);
+			const nextHeight = Math.max(this.height, Math.ceil(dy / 64) * 64);
+
+			this.allocate(Math.min(viewWidth, nextWidth), Math.min(viewHeight, nextHeight));
+		} else {
+			gl.activeTexture(gl.TEXTURE1);
+		}
+
+		gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sx, sy, dx, dy);
+		gl.uniform4i(saved, sx, sy, dx, dy);
+	}
+}
+
+function maskUploader(gl: WebGL2RenderingContext, program: WebGLProgram) {
 	const rect = gl.getUniformLocation(program, 'rect');
 	const tint = gl.getUniformLocation(program, 'tint');
 
+	return (image: SubtitleImage, viewWidth: number, viewHeight: number) => {
+		const { x, y, width, height, colour, pixels } = image;
+
+		gl.activeTexture(gl.TEXTURE0);
+
+		gl.uniform4f(rect, x / viewWidth, y / viewHeight,
+			width / viewWidth, height / viewHeight);
+
+		gl.uniform4f(tint, ...rgba(colour));
+
+		gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height,
+			0, gl.RED, gl.UNSIGNED_BYTE, pixels);
+
+		gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+	};
+}
+
+function drawMasks(gl: WebGL2RenderingContext, program: WebGLProgram) {
+	const staging = new StagingTexture(gl, program);
+	const paint = maskUploader(gl, program);
+
+	return (images: readonly SubtitleImage[]) => {
+		const viewWidth = gl.drawingBufferWidth;
+		const viewHeight = gl.drawingBufferHeight;
+
+		if (!viewWidth || !viewHeight) return;
+
+		staging.resize(viewWidth, viewHeight);
+		gl.viewport(0, 0, viewWidth, viewHeight);
+		gl.clear(gl.COLOR_BUFFER_BIT);
+
+		// Only previously drawn masks can overlap this mask.
+		let minX = viewWidth, minY = viewHeight;
+		let maxX = 0, maxY = 0;
+
+		for (const image of images) {
+			const { x, y, width, height } = image;
+
+			const left = Math.max(0, x), right = Math.min(viewWidth, x + width);
+			const bottom = Math.max(0, viewHeight - y - height),
+				top = Math.min(viewHeight, viewHeight - y);
+
+			if (right <= left || top <= bottom) continue;
+
+			const sx = Math.max(left, minX), sy = Math.max(bottom, minY);
+			const dx = Math.min(right, maxX) - sx, dy = Math.min(top, maxY) - sy;
+
+			staging.save(sx, sy, dx, dy, viewWidth, viewHeight);
+			minX = Math.min(minX, left);
+			minY = Math.min(minY, bottom);
+			maxX = Math.max(maxX, right);
+			maxY = Math.max(maxY, top);
+			paint(image, viewWidth, viewHeight);
+		}
+	};
+}
+
+export function gpu(gl: WebGL2RenderingContext) {
+	const program = link(gl);
+	const texture = textureFor(gl, gl.TEXTURE0);
+
+	gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+	gl.disable(gl.DITHER);
+	const background = textureFor(gl, gl.TEXTURE1);
+
+	gl.uniform1i(gl.getUniformLocation(program, 'background'), 1);
+
 	return {
-		draw(images) {
-			const viewWidth = gl.drawingBufferWidth;
-			const viewHeight = gl.drawingBufferHeight;
-
-			if (!viewWidth || !viewHeight) return;
-
-			// Release a large staging texture when leaving fullscreen.
-			if (allocatedWidth > viewWidth || allocatedHeight > viewHeight) {
-				allocate(1, 1);
-			}
-
-			gl.viewport(0, 0, viewWidth, viewHeight);
-			gl.clear(gl.COLOR_BUFFER_BIT);
-
-			// Only previously drawn masks can overlap this mask.
-			let minX = viewWidth, minY = viewHeight;
-			let maxX = 0, maxY = 0;
-
-			for (const { x, y, width, height, colour, pixels } of images) {
-				if (!width || !height) continue;
-
-				const left = Math.max(0, x), right = Math.min(viewWidth, x + width);
-				const bottom = Math.max(0, viewHeight - y - height),
-					top = Math.min(viewHeight, viewHeight - y);
-
-				if (right <= left || top <= bottom) continue;
-
-				const sx = Math.max(left, minX), sy = Math.max(bottom, minY);
-				const dx = Math.min(right, maxX) - sx, dy = Math.min(top, maxY) - sy;
-
-				if (dx > 0 && dy > 0) {
-					// Pack the saved pixels at the origin. Grow in blocks so that
-					// small changes in glyph size do not reallocate on every frame.
-					if (dx > allocatedWidth || dy > allocatedHeight) {
-						const nextWidth = Math.max(allocatedWidth, Math.ceil(dx / 64) * 64);
-						const nextHeight = Math.max(allocatedHeight, Math.ceil(dy / 64) * 64);
-
-						allocate(Math.min(viewWidth, nextWidth), Math.min(viewHeight, nextHeight));
-					} else {
-						gl.activeTexture(gl.TEXTURE1);
-					}
-
-					gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sx, sy, dx, dy);
-					gl.uniform4i(saved, sx, sy, dx, dy);
-				} else {
-					gl.uniform4i(saved, 0, 0, 0, 0);
-				}
-
-				minX = Math.min(minX, left);
-				minY = Math.min(minY, bottom);
-				maxX = Math.max(maxX, right);
-				maxY = Math.max(maxY, top);
-				gl.activeTexture(gl.TEXTURE0);
-
-				gl.uniform4f(rect, x / viewWidth, y / viewHeight,
-					width / viewWidth, height / viewHeight);
-
-				gl.uniform4f(tint, ...rgba(colour));
-
-				gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height,
-					0, gl.RED, gl.UNSIGNED_BYTE, pixels);
-
-				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-			}
-		},
+		draw: drawMasks(gl, program),
 		dispose() {
 			gl.deleteTexture(background);
 			gl.deleteTexture(texture);

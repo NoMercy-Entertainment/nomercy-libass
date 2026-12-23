@@ -50,7 +50,11 @@ export class WorkerRecovery {
 		this.ctx.fonts = 0;
 	}
 
-	private stopRecovery(error: ErrorOptions['cause']) {
+	private stopRecovery(error: ErrorOptions['cause'], wasReady: boolean) {
+		this.ctx.recovering = false;
+
+		if (!wasReady) return;
+
 		this.discardTrack();
 
 		this.ctx.report(error instanceof RendererError
@@ -84,12 +88,7 @@ export class WorkerRecovery {
 				if (current !== this.ctx.token || signal.aborted) break;
 
 				if (!(error instanceof RendererError) || error.code !== 'libass:engine/crashed') {
-					this.ctx.recovering = false;
-
-					if (wasReady) {
-						this.stopRecovery(error);
-					}
-
+					this.stopRecovery(error, wasReady);
 					throw error;
 				}
 
