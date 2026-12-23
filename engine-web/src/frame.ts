@@ -12,7 +12,7 @@ export function frameSize({ videoRect, density, screen }: Surface) {
 	return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
 
-function milliseconds(field: string): number {
+export function milliseconds(field: string): number {
 	const [hours, minutes, seconds] = field.split(':').map(Number);
 
 	if (hours === undefined || minutes === undefined || seconds === undefined)

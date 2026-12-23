@@ -62,11 +62,16 @@ export class EngineContext {
 	previous: PresentationTime | undefined;
 	dirty = true;
 	fps: number | undefined;
+	fontTimeMs = 0;
 	plan: readonly PlannedRange[] = [];
 
 	constructor(options: LibassEngineOptions, crashed: () => void) {
 		this.limits = { ...ENGINE_DEFAULTS, ...options.governor };
-		this.limits.maxFontWaitMs = options.fontTiming?.maxFontWaitMs ?? this.limits.maxFontWaitMs;
+		const timing = options.fontTiming;
+
+		this.limits.maxFontWaitMs = timing?.maxFontWaitMs ?? this.limits.maxFontWaitMs;
+		this.limits.blockingWindowMs = timing?.blockingWindowMs ?? this.limits.blockingWindowMs;
+		this.limits.prefetchLeadMs = timing?.prefetchLeadMs ?? this.limits.prefetchLeadMs;
 		this.fps = options.targetFps;
 
 		const assets = workerFiles(options.workerUrl);
@@ -113,6 +118,7 @@ export class EngineContext {
 		this.controller?.abort();
 		this.controller = undefined;
 		this.boundaries = [];
+		this.fontTimeMs = 0;
 		this.fonts = 0;
 	}
 }

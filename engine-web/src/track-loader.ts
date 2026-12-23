@@ -1,3 +1,4 @@
+import { FontOrder } from './fonts/font-order.js';
 import { usesTv601 } from './subtitle-color.js';
 import type { AssetRef, TrackInput } from './contract.js';
 import type { EngineContext } from './engine-context.js';
@@ -5,11 +6,13 @@ import type { WorkerRecovery } from './worker-recovery.js';
 import { timeline } from './frame.js';
 import { RendererError } from './options.js';
 
+type References = (order?: FontOrder) => Promise<AssetRef[]>;
+
 export class TrackLoader {
 	constructor(private readonly ctx: EngineContext, private readonly worker: WorkerRecovery) {}
 
 	private async watchFonts(current: number, signal: AbortSignal,
-		references: () => Promise<AssetRef[]>, pending: boolean) {
+		references: References, pending: boolean) {
 		if (signal.aborted || current !== this.ctx.token) return;
 
 		if (!pending)
@@ -34,8 +37,9 @@ export class TrackLoader {
 	}
 
 	private async attachFonts(current: number, signal: AbortSignal,
-		references: () => Promise<AssetRef[]>) {
-		const refs = await references();
+		references: References) {
+		const order = new FontOrder(this.ctx);
+		const refs = await references(order);
 
 		if (signal.aborted || current !== this.ctx.token) return;
 
@@ -70,7 +74,7 @@ export class TrackLoader {
 			this.ctx.fonts++;
 			this.ctx.invalidate();
 			this.ctx.handlers.fontsReady.forEach((fn) => fn(current));
-		});
+		}, order);
 
 		if (!this.ctx.fonts && current === this.ctx.token && !signal.aborted) {
 			this.ctx.handlers.fontsReady.forEach((fn) => fn(current));

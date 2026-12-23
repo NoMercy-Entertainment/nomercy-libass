@@ -1,4 +1,5 @@
-import { assFontNames } from './ass-font-names.js';
+import type { FontOrder } from './font-order.js';
+import { assFontNames, collectFonts } from './ass-font-names.js';
 
 const keys = ['url', 'file', 'file_name', 'path', 'href'];
 const extension = /\.(?:ttf|otf|woff2?|ttc|eot)(?:[?#]|$)/iu;
@@ -36,7 +37,11 @@ function entries(value: ManifestValue): Candidate[] {
 
 export function manifestUrls(value: ManifestValue, url: string, script: string,
 	direct?: readonly string[]): string[] {
-	return parseManifest(value, url)(script, direct);
+	const manifest = parseManifest(value, url);
+
+	return manifest.select(manifest.named
+		? assFontNames(script)
+		: [], direct);
 }
 
 export function parseManifest(value: ManifestValue, url: string) {
@@ -53,14 +58,35 @@ export function parseManifest(value: ManifestValue, url: string) {
 			: base + path.replace(/^\//u, '');
 	const listed = new Set(fonts.map(({ path }) => resolve(path)));
 
-	return (script: string, direct: readonly string[] = []) => {
-		const required = new Set(named
-			? assFontNames(script).map((name) => name.toLowerCase())
-			: []);
+	const select = (names: string[], direct: readonly string[] = [], order?: FontOrder) => {
+		const required = new Set(names.map((name) => name.toLowerCase()));
 		const needed = (name: string) => required.has(name.toLowerCase());
 		const selected = fonts.filter((font) => !named || font.family.some(needed))
-			.map(({ path }) => resolve(path));
+			.map(({ path, family }) => {
+				const file = resolve(path);
+
+				if (named) {
+					order?.candidate(file, family);
+				}
+
+				return file;
+			});
 
 		return direct.filter((path) => !listed.has(path)).concat(selected);
 	};
+
+	return { named, select };
+}
+
+export async function selectFiles(catalog: ReturnType<typeof parseManifest>,
+	text: string, signal: AbortSignal, direct?: readonly string[], order?: FontOrder) {
+	let names: string[] = [];
+
+	if (catalog.named) {
+		names = order
+			? await collectFonts(text, order, signal)
+			: assFontNames(text);
+	}
+
+	return catalog.select(names, direct, order);
 }

@@ -10,7 +10,7 @@ import { checkOverlayTransitions } from './overlay-transitions.ts';
 import { readFile } from 'node:fs/promises';
 import { chromium, firefox, webkit, type Page } from 'playwright';
 
-async function measure(page: Page, fixture: string) {
+async function measure(page: Page, fixture: string, named = false) {
 	const errors: string[] = [];
 
 	page.on('console', (message) => {
@@ -23,8 +23,11 @@ async function measure(page: Page, fixture: string) {
 		errors.push(error.message));
 
 	const extra = 'Dialogue: 0,0:15:00.00,0:15:00.04,Default,,0,0,0,,A short line in a later scene.\n';
-	const text = fixture + '\n' + extra.repeat(26433 - fixture.split('Dialogue:').length + 1);
-	const result = await page.evaluate(async (script) => {
+	const later = named
+		? extra.replace('Default', 'Top')
+		: extra;
+	const text = fixture + '\n' + later.repeat(26433 - fixture.split('Dialogue:').length + 1);
+	const result = await page.evaluate(async ({ script, ordered }) => {
 		const path = '/index.js';
 		const { createLibassEngine }: typeof import('../src/index.js') = await import(path);
 		const calls: { url: string; elapsed: number }[] = [];
@@ -34,7 +37,9 @@ async function measure(page: Page, fixture: string) {
 			release = resolve;
 		});
 		const engine = await createLibassEngine({
-			fontTiming: { maxConcurrentDownloads: 2 },
+			fontTiming: { maxConcurrentDownloads: ordered
+				? 1
+				: 2 },
 			fetch: async (url, _kind, signal) => {
 				calls.push({ url, elapsed: performance.now() - start });
 
@@ -44,7 +49,14 @@ async function measure(page: Page, fixture: string) {
 				if (url === '/fonts.json') {
 					await blocked;
 
-					return new TextEncoder().encode('["face.ttf","pending.ttf"]');
+					const manifest = ordered
+						? [
+								{ file: 'pending.ttf', family: ['Credits'] },
+								{ file: 'face.ttf', family: ['Gelasio'] },
+							]
+						: ['face.ttf', 'pending.ttf'];
+
+					return new TextEncoder().encode(JSON.stringify(manifest));
 				}
 
 				// Keep an unrelated face pending until teardown. The paused cue
@@ -116,7 +128,7 @@ async function measure(page: Page, fixture: string) {
 			fallback,
 			actual,
 		};
-	}, text);
+	}, { script: text, ordered: named });
 
 	console.log({
 		bytes: text.length,
@@ -155,6 +167,9 @@ try {
 		const fixture = await readFile('../conformance/testdata/golden-ass/static-dialogue/fixture.ass', 'utf8');
 
 		await measure(page, fixture);
+		const credits = fixture.replace('Style: Top,Arimo', 'Style: Top,Credits');
+
+		await measure(page, credits.replaceAll(',Top,', ',Default,'), true);
 		await checkFontAliases(page, fixture);
 		await checkFallbackSize(page);
 		await checkMatrixColor(page);

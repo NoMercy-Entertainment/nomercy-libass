@@ -6,6 +6,8 @@
 //  SPDX-License-Identifier: Apache-2.0
 // -----------------------------------------------------------------------------
 
+import type { FontOrder } from './font-order.js';
+
 // A port of the KMP AssFontNames (video-player/subtitles/AssFontNames.kt), so both players pick the same fonts.
 
 const FONT_OVERRIDE = /\\fn([^\\}]+)/gu;
@@ -57,24 +59,86 @@ function fontsIn(line: string, section: Section): string[] {
 	return [];
 }
 
-/** The font names an ASS file asks for: each style's Fontname and every inline `\fn` override. */
-export function assFontNames(content: string): string[] {
+function reader(order?: FontOrder) {
 	const fonts = new Set<string>();
 	let section: Section = 'other';
 
-	for (const raw of content.split(/\r?\n/u)) {
-		const line = raw.trim();
+	function read(line: string) {
 		const heading = sectionOf(line);
 
 		if (heading) {
 			section = heading;
-			continue;
+
+			return;
 		}
 
-		for (const name of fontsIn(line, section)) {
+		const names = fontsIn(line, section);
+
+		if (order && section === 'styles' && names[0]) {
+			order.styleFont(line, names[0]);
+		} else if (order && section === 'events') {
+			if (/^format:/iu.test(line)) {
+				order.format(line);
+			} else if (/^dialogue:/iu.test(line)) {
+				order.dialogue(line, names);
+			}
+		}
+
+		for (const name of names) {
 			fonts.add(name);
 		}
 	}
 
+	return { read, fonts };
+}
+
+/** The font names requested in styles and inline overrides. */
+export function assFontNames(content: string): string[] {
+	const { read, fonts } = reader();
+
+	for (const line of content.split(/\r\n?|\n/u)) {
+		read(line.trim());
+	}
+
 	return [...fonts];
+}
+
+// Yield between batches without the delay browsers impose on nested timers.
+// Only the current track owns these ports, including during cancellation.
+export async function collectFonts(content: string, order: FontOrder, signal: AbortSignal) {
+	const { read, fonts } = reader(order);
+	let lines = 0;
+	let channel: MessageChannel | undefined;
+
+	try {
+		for (const [line] of content.matchAll(/[^\r\n]+/gu)) {
+			if (++lines % 512 === 0) {
+				channel ??= new MessageChannel();
+				await yieldToRenderer(channel, signal);
+
+				if (signal.aborted) break;
+			}
+
+			read(line.trim());
+		}
+
+		return [...fonts];
+	} finally {
+		channel?.port1.close();
+		channel?.port2.close();
+	}
+}
+
+function yieldToRenderer(channel: MessageChannel, signal: AbortSignal) {
+	return new Promise<void>((resolve) => {
+		const resume = () => {
+			channel.port1.onmessage = null;
+			signal.removeEventListener('abort', resume);
+			resolve();
+		};
+
+		signal.addEventListener('abort', resume, { once: true });
+		channel.port1.onmessage = resume;
+		channel.port2.postMessage(null);
+	});
 }

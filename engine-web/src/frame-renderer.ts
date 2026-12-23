@@ -174,6 +174,8 @@ export class FrameRenderer {
 	request(time: PresentationTime, repaint = false) {
 		// Freeze the worker's millisecond before queueing or testing a cue boundary.
 		const sample = { ...time, mediaTimeMs: Math.round(time.mediaTimeMs) };
+
+		this.ctx.fontTimeMs = sample.mediaTimeMs;
 		const requested = {
 			token: this.ctx.token,
 			generation: this.ctx.generation,

@@ -1,8 +1,12 @@
+import type { FontOrder } from './font-order.js';
 import type { AssetRef, LibassEngineOptions, RendererFetch, StoredEntry, TrackInput } from '../contract.js';
 import { ENGINE_DEFAULTS, RendererError } from '../options.js';
 import { FontBatch, inspectFont } from './font-batch.js';
-import { parseManifest, type ManifestValue } from './manifest.js';
+import { parseManifest, selectFiles, type ManifestValue } from './manifest.js';
 import type { Font } from '../worker/protocol.js';
+import { downloadLimit } from './downloads.js';
+
+export { downloadLimit } from './downloads.js';
 
 const noFaces: StoredEntry = { faces: [] };
 
@@ -57,12 +61,12 @@ export class Assets {
 			? this.bytes(source.url, 'subtitle', signal)
 			: undefined;
 		// Do not await the manifest on the critical path to the first picture.
-		let select: ReturnType<typeof parseManifest> | undefined;
+		let catalog: ReturnType<typeof parseManifest> | undefined;
 		const list = manifest
 			? this.bytes(manifest, 'font', signal, (bytes) => {
 					const json: ManifestValue = JSON.parse(new TextDecoder().decode(bytes));
 
-					select = parseManifest(json, manifest);
+					catalog = parseManifest(json, manifest);
 				}).catch((error) => {
 					if (!signal.aborted) {
 						this.report(new RendererError('libass:font/manifest-invalid', error));
@@ -75,7 +79,7 @@ export class Assets {
 			? source.text
 			: new TextDecoder().decode(await subtitle);
 
-		const references = async () => {
+		const references = async (order?: FontOrder) => {
 			const refs: AssetRef[] = [];
 
 			if (source.kind === 'url') {
@@ -88,8 +92,8 @@ export class Assets {
 				throw new RendererError('libass:track/aborted');
 
 			const direct = fonts?.urls;
-			const urls = new Set<string>(select
-				? select(text, direct)
+			const urls = new Set<string>(catalog
+				? await selectFiles(catalog, text, signal, direct, order)
 				: direct);
 
 			this.options.fallbackFonts?.forEach((font) => urls.add(font.url));
@@ -115,7 +119,7 @@ export class Assets {
 	}
 
 	async fonts(refs: AssetRef[], signal: AbortSignal,
-		deliver?: (font: Font) => Promise<void>): Promise<Font[]> {
+		deliver?: (font: Font) => Promise<void>, order?: FontOrder): Promise<Font[]> {
 		const limit = this.options.governor?.maxFontBytes ?? ENGINE_DEFAULTS.maxFontBytes;
 		const configured = this.options.fontTiming?.maxConcurrentDownloads ??
 			this.options.governor?.maxConcurrentDownloads;
@@ -127,11 +131,17 @@ export class Assets {
 		const queue = refs.filter((ref) => ref.kind === 'font');
 		const result: Font[] = [];
 		const batch = new FontBatch(limit);
+		const take = order?.slots(queue);
 		let index = 0;
 
 		const next = async () => {
-			while (index < queue.length && !signal.aborted) {
-				const slot = index++;
+			while (!signal.aborted) {
+				const slot = take
+					? take()
+					: index++;
+
+				if (slot === undefined) return;
+
 				const ref = queue[slot];
 
 				if (!ref) return;
@@ -188,29 +198,4 @@ export class Assets {
 			return undefined;
 		}
 	}
-}
-
-interface ClientResources {
-	hardwareConcurrency?: number;
-	deviceMemory?: number;
-	connection?: { effectiveType?: string; saveData?: boolean };
-}
-
-export function downloadLimit(client?: ClientResources): number {
-	const network = client?.connection;
-
-	if (network?.saveData || network?.effectiveType?.endsWith('2g'))
-		return 1;
-
-	const cores = client?.hardwareConcurrency || ENGINE_DEFAULTS.maxConcurrentDownloads;
-	const memory = client?.deviceMemory;
-	const ceiling = network?.effectiveType === '3g'
-		? 3
-		: 12;
-
-	const available = Math.min(cores, memory
-		? memory * 2
-		: ceiling, ceiling);
-
-	return Math.max(1, Math.floor(available));
 }
