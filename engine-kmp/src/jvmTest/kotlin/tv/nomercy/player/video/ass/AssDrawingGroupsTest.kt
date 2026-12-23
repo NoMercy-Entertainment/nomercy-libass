@@ -9,6 +9,8 @@
 package tv.nomercy.player.video.ass
 
 import com.sun.jna.Pointer
+import tv.nomercy.player.video.subtitles.AssRenderer
+import tv.nomercy.player.video.subtitles.compositeAssFrame
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,7 +22,8 @@ import kotlin.test.assertTrue
 class AssDrawingGroupsTest {
 	private val lines =
 		List(30) { i ->
-			"""Dialogue: 2,0:00:02.00,0:00:02.50,Skeleton,,0,0,0,fx,{\blur2.4\an8\move($i,-68.00,77.37,40)\p1}m 0 0 l 0 100 80 20"""
+			"Dialogue: 2,0:00:02.00,0:00:02.50,Skeleton,,0,0,0,fx," +
+				"""{\blur2.4\an8\move($i,-68.00,77.37,40)\p1}m 0 0 l 0 100 80 20"""
 		}
 	private val above = """Dialogue: 3,0:00:01.00,0:00:05.00,Skeleton,,0,0,0,,{\clip(0,0,1920,1080)}Top"""
 	private val script = skeletonAss() + above + "\n" + lines.joinToString("\n")
@@ -51,6 +54,53 @@ class AssDrawingGroupsTest {
 		)) {
 			assertNull(AssDrawingGroups.index(text.encodeToByteArray()))
 		}
+	}
+
+	@Test
+	fun simultaneousAndAdjacentGroupsRespectLayerOrder() {
+		val next = lines.map { it.replace("02.00,0:00:02.50", "02.50,0:00:03.00") }
+		val pair = script + "\n" + next.joinToString("\n")
+		val plan = assertNotNull(AssDrawingGroups.index(pair.encodeToByteArray()))
+		assertTrue(plan.contains(2499))
+		assertTrue(plan.contains(2500))
+		assertFalse(plan.contains(3000))
+		val overlapping = pair.replace("02.50,0:00:03.00", "02.49,0:00:03.00")
+		assertNull(AssDrawingGroups.index(overlapping.encodeToByteArray()))
+		val differentLayer = pair.replace("2,0:00:02.50", "4,0:00:02.50")
+		assertNull(AssDrawingGroups.index(differentLayer.encodeToByteArray()))
+	}
+
+	@Test
+	fun groupedMasksMatchTheOriginalTrackAcrossReverseSeeks() {
+		val plan = assertNotNull(AssDrawingGroups.index(script.encodeToByteArray()))
+		val control = LibassRequirement.rendererOrSkip() ?: return
+		val parts = mutableListOf<AssRenderer>()
+		try {
+			control.frameSize(640, 360)
+			control.loadTrack(script)
+			for (bytes in plan.scripts) {
+				val renderer = assertNotNull(LibassRequirement.rendererOrSkip())
+				parts.add(renderer)
+				renderer.frameSize(640, 360)
+				renderer.loadTrack(bytes.decodeToString())
+			}
+			for (ms in listOf(2000L, 2249L, 2499L, 2010L, 2480L, 2000L)) {
+				val expected = pixels(listOf(control), ms)
+				assertTrue(expected.any { it != 0 })
+				assertTrue(expected.contentEquals(pixels(parts, ms)), "split mask at $ms")
+			}
+		} finally {
+			parts.forEach { it.release() }
+			control.release()
+		}
+	}
+
+	private fun pixels(
+		renderers: List<AssRenderer>,
+		ms: Long,
+	): IntArray {
+		val images = renderers.flatMap { assertNotNull(it.render(ms)).images }
+		return compositeAssFrame(images, 640, 360)
 	}
 
 	private class Faults(
