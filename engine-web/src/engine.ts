@@ -27,8 +27,15 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 		setSurface(value) {
 			if (ctx.state === 'closed') return;
 
+			const known = !ctx.surface || ctx.surface.sourceVideo.matrix;
+			const notify = !value.sourceVideo.matrix && known;
+
 			ctx.surface = value;
 			ctx.invalidate();
+
+			if (notify) {
+				ctx.handlers.diagnostic.forEach((fn) => fn({ code: 'color/video-matrix-unknown' }));
+			}
 		},
 		setFontScale(value) {
 			if (ctx.state === 'closed') return;

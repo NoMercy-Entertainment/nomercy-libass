@@ -1,3 +1,4 @@
+import { usesTv601 } from '../src/subtitle-color.js';
 import { expect, it, vi } from 'vitest';
 import { Native, type Module } from '../src/worker/native.js';
 
@@ -21,7 +22,7 @@ const sample = {
 	force: false,
 };
 
-function worker() {
+function worker(colour = 0) {
 	const heap = new Uint8Array(512);
 	// One 1x1 ASS_Image at address 64 with its byte at 128.
 	const view = new DataView(heap.buffer);
@@ -31,6 +32,7 @@ function worker() {
 	}
 
 	view.setUint32(76, 128, true);
+	view.setUint32(80, colour, true);
 	let previous = -1;
 	const draw = vi.fn((_renderer: number, _track: number, ms: bigint, changed: number) => {
 		const tail = ms < 100n
@@ -181,4 +183,41 @@ it('applies the current byte limit when collecting a prepared list', () => {
 		time: 42,
 		limit: 0,
 	})).toThrow('Frame over budget');
+});
+
+it('reads only the script info matrix and applies the default for older scripts', () => {
+	expect(usesTv601('[Script Info]\nTitle: Example')).toBe(true);
+	expect(usesTv601('\uFEFF[Script Info]\r\nycbcr matrix: tv.601  ')).toBe(true);
+
+	for (const value of ['None', 'TV.709', 'PC.601', 'unknown']) {
+		const script = '[Script Info]\nYCbCr Matrix: ' + value + '\n[Events]\nYCbCr Matrix: TV.601';
+
+		expect(usesTv601(script)).toBe(false);
+	}
+});
+
+it('converts prepared colours once and preserves transparency', () => {
+	for (const copy of [true, false]) {
+		const { native } = worker(0x4080c080);
+		const plan = {
+			width: sample.width,
+			height: sample.height,
+			limit: 5,
+			convert: true,
+			truncate: true,
+		};
+
+		native.prepare(42, copy
+			? plan
+			: undefined);
+
+		const result = native.render({
+			...sample,
+			time: 42,
+			limit: 5,
+			convert: true,
+		});
+
+		expect(result?.[0]?.colour).toBe(0x397ec580);
+	}
 });

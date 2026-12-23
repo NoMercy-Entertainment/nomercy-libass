@@ -20,13 +20,20 @@ internal class Boundaries(
 	private var size = 0
 	val events: Int get() = size / 2
 
+	var tv601 = true
+		private set
+
 	private var startField = 1
 	private var endField = 2
 
 	init {
+		var info = false
 		for (raw in lines) {
-			val line = raw.trimStart()
+			val line = raw.removePrefix("\uFEFF").trimStart()
 			when {
+				line.startsWith('[') -> info = line.trimEnd().equals("[Script Info]", ignoreCase = true)
+				info && line.startsWith("YCbCr Matrix:", ignoreCase = true) ->
+					tv601 = line.substringAfter(':').trim().equals("TV.601", ignoreCase = true)
 				line.startsWith("Format:", ignoreCase = true) -> readFormat(line)
 				line.startsWith("Dialogue:", ignoreCase = true) -> readDialogue(line)
 			}

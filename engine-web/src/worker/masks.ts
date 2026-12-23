@@ -1,3 +1,4 @@
+import { tv601To709 } from '../subtitle-color.js';
 import type { CanvasPixels } from '../canvas-painter.js';
 import type { SubtitleImage } from '../contract.js';
 import type { Module } from './module.js';
@@ -30,12 +31,13 @@ export function preparedMasks(ready: Prepared, input: Extract<Command, { kind: '
 	const view = new DataView(api.HEAPU8.buffer);
 
 	return view.getInt32(changed, true)
-		? masks(view, ready.head, input.limit)
+		? masks(view, ready.head, input.limit, input.convert)
 		: undefined;
 }
 
 // wasm32 ASS_Image. The last row has no guaranteed stride padding.
-export function masks(view: DataView, pointer: number, remaining: number): SubtitleImage[] {
+export function masks(view: DataView, pointer: number, remaining: number,
+	convert = false): SubtitleImage[] {
 	const images: SubtitleImage[] = [];
 
 	while (pointer) {
@@ -55,11 +57,15 @@ export function masks(view: DataView, pointer: number, remaining: number): Subti
 			pixels.set(new Uint8Array(view.buffer, data + row * stride, width), row * width);
 		}
 
+		const colour = view.getUint32(pointer + 16, true);
+
 		images.push({
 			width,
 			height,
 			pixels,
-			colour: view.getUint32(pointer + 16, true),
+			colour: convert
+				? tv601To709(colour)
+				: colour,
 			x: view.getInt32(pointer + 20, true),
 			y: view.getInt32(pointer + 24, true),
 		});

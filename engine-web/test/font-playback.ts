@@ -1,3 +1,4 @@
+import { checkMatrixColor } from './matrix-color.ts';
 import { checkWorkerStartup, serve } from './worker-startup.ts';
 import { checkCueBoundaries } from './cue-boundaries.ts';
 import { checkCanvasTiles } from './canvas-tiles.ts';
@@ -152,6 +153,7 @@ try {
 
 		await measure(page, fixture);
 		await checkFallbackSize(page);
+		await checkMatrixColor(page);
 		await checkCanvasTiles(page);
 		await checkOverlayTransitions(page);
 		await checkCueBoundaries(page);

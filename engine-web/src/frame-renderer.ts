@@ -69,6 +69,7 @@ export class FrameRenderer {
 
 	private async draw(time: PresentationTime, force: boolean, base: FrameId, size: Size,
 		source: import('./contract.js').Surface['sourceVideo']): Promise<RenderedFrame> {
+		const convert = this.ctx.tv601 && source.matrix === 'bt709' && source.range === 'tv';
 		let reply;
 
 		try {
@@ -79,6 +80,7 @@ export class FrameRenderer {
 				sourceWidth: source.width,
 				sourceHeight: source.height,
 				aspect: source.pixelAspect,
+				convert,
 				scale: this.ctx.scale,
 				limit: this.ctx.limits.maxFrameMaskBytes,
 				force,
@@ -103,13 +105,13 @@ export class FrameRenderer {
 
 		if (!this.ctx.fps && time.rate === 1 && next !== undefined &&
 			next > time.mediaTimeMs && next - time.mediaTimeMs < 250) {
-			this.prepare(next, base, size);
+			this.prepare(next, base, size, convert);
 		}
 
 		return this.result(reply, base, next);
 	}
 
-	private prepare(next: number, base: FrameId, size: Size) {
+	private prepare(next: number, base: FrameId, size: Size, convert: boolean) {
 		// Keep preparation under the worker watchdog. Only a real render
 		// may consume masks, update stats or signal a change to the player.
 		const { truncate, recycle } = this.ctx.canvasMode;
@@ -118,6 +120,7 @@ export class FrameRenderer {
 			: {
 					canvas: {
 						...size,
+						convert,
 						truncate,
 						limit: this.ctx.limits.maxFrameMaskBytes,
 						...(recycle && { recycle }),

@@ -151,7 +151,7 @@ export class Native {
 
 			if (!view.getInt32(this.changed, true)) return;
 
-			const images = masks(view, head, plan.limit);
+			const images = masks(view, head, plan.limit, plan.convert);
 			const canvas = prepareCanvas(images, plan, plan.limit, plan.recycle);
 
 			this.prepared.copied = {
@@ -206,6 +206,6 @@ export class Native {
 		if (!ready && !input.force && !view.getInt32(this.changed, true))
 			return undefined;
 
-		return masks(view, head, input.limit);
+		return masks(view, head, input.limit, input.convert);
 	}
 }

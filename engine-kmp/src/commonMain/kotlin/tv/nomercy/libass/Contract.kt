@@ -48,11 +48,17 @@ public data class Size(
 	val height: Int,
 )
 
+public enum class VideoMatrix { Bt601, Bt709, Bt2020 }
+
+public enum class VideoRange { Tv, Pc }
+
 public data class Surface(
 	val videoRect: Size,
 	val density: Double,
 	val screen: Size,
 	val sourceVideo: Size,
+	val sourceMatrix: VideoMatrix? = null,
+	val sourceRange: VideoRange? = null,
 )
 
 public data class PlannedRange(

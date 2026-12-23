@@ -24,6 +24,9 @@ public class LibassEngine(
 	cache: TwoTierFontCache? = null,
 	fetch: RendererFetch,
 ) : TrackRenderer {
+	/** Optional informational notices. Missing metadata is never a rendering failure. */
+	public var onDiagnostic: ((String) -> Unit)? = null
+	private var unknownMatrix = false
 	private val listeners = mutableSetOf<(RendererError) -> Unit>()
 	private val assets = Assets(fetch, cache, ::report)
 	private val output = FrameOutput(native, ::report)
@@ -115,6 +118,7 @@ public class LibassEngine(
 		assets.close()
 		native.release()
 		listeners.clear()
+		onDiagnostic = null
 	}
 
 	private fun checkOpen() {
@@ -202,7 +206,13 @@ public class LibassEngine(
 		if (status != RendererState.Closed) update(output)
 	}
 
-	override fun setSurface(surface: Surface): Unit = configure { it.setSurface(surface) }
+	override fun setSurface(surface: Surface): Unit =
+		configure {
+			it.setSurface(surface)
+			val notify = !unknownMatrix && surface.sourceMatrix == null
+			unknownMatrix = surface.sourceMatrix == null
+			if (notify) onDiagnostic?.invoke("color/video-matrix-unknown")
+		}
 
 	override fun setFontScale(scale: Double): Unit = configure { it.setFontScale(scale) }
 

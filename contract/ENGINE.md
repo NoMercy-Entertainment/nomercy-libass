@@ -21,6 +21,22 @@ Composite source over destination in list order. Integer products divide by 255 
 The browser GPU implementation copies only the affected destination rectangle before applying each mask.
 The next event boundary can wake an idle renderer. Animated cues still need intermediate samples.
 
+## Subtitle colour
+
+Supply the source matrix and range with the surface when known. On web use
+`sourceVideo.matrix` and `sourceVideo.range`. Kotlin takes `Surface.sourceMatrix` and
+`Surface.sourceRange`. These are metadata from the player. The renderer never reads video.
+A source change requires another `setSurface`, including on pause.
+
+For mpv's basic compatibility mode the engine adjusts straight RGB only when both conditions hold.
+
+- The script declares `YCbCr Matrix: TV.601` in Script Info or omits the header.
+- The player reports BT.709 with limited range (`bt709` and `tv`, or `VideoMatrix.Bt709` and `VideoRange.Tv`).
+
+Any other combination retains the original RGB. A missing source matrix emits
+`color/video-matrix-unknown` on entry to that state through the web diagnostic listener or
+Kotlin's `LibassEngine.onDiagnostic`. See [the E10 test and reference formulas](../conformance/color.md).
+
 ## Lifecycle and failure handling
 
 | Operation | Behaviour in this candidate |
@@ -87,6 +103,6 @@ style or the first style in the header. If a serif or monospace face of that cla
 already available it can serve as the fallback. Otherwise the bundled sans-serif face
 is available immediately. Mixed missing styles share this fallback until their files arrive.
 
-The Kotlin API currently exposes fewer diagnostics and source colour fields than TypeScript.
+The Kotlin API currently exposes fewer diagnostics than TypeScript.
 Playback ranges invalidate cached frames. Range-based prefetch, full shared storage leases, waiting-line handling,
-adaptive memory budgets, colour conversion and speculative rendering still need implementation and device tests.
+adaptive memory budgets and speculative rendering still need implementation and device tests.

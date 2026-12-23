@@ -27,7 +27,11 @@ export type Command =
 	{
 		kind: 'prepare';
 		time: number;
-		canvas?: CanvasPlan & { limit: number; recycle?: ArrayBuffer };
+		canvas?: CanvasPlan & {
+			limit: number;
+			convert?: boolean;
+			recycle?: ArrayBuffer;
+		};
 	} |
 	{
 		kind: 'render';
@@ -40,6 +44,7 @@ export type Command =
 		scale: number;
 		limit: number;
 		force: boolean;
+		convert?: boolean;
 	} |
 	{ kind: 'font'; font: Font } |
 	{ kind: 'clear' };

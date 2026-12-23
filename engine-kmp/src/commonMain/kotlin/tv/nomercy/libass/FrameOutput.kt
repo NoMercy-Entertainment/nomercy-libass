@@ -25,6 +25,7 @@ internal class FrameOutput(
 	private var surface: Surface? = null
 	private var hiddenToken: Long? = null
 	private var scale = 1.0
+	private var convertColor = false
 	private var configureSurface = true
 	private var previous: PresentationTime? = null
 	private var previousBoundary: Long? = null
@@ -62,7 +63,10 @@ internal class FrameOutput(
 		invalidate()
 	}
 
-	private fun configure(token: Long): Boolean {
+	private fun configure(
+		token: Long,
+		tv601: Boolean,
+	): Boolean {
 		val target = surface ?: return false
 		val size = target.maskSize()
 		if (size == null) {
@@ -73,6 +77,7 @@ internal class FrameOutput(
 			return false
 		}
 		hiddenToken = null
+		convertColor = tv601 && target.sourceMatrix == VideoMatrix.Bt709 && target.sourceRange == VideoRange.Tv
 		native.storageSize(target.sourceVideo.width, target.sourceVideo.height)
 		native.frameSize(size.width, size.height)
 		native.fontScale(scale)
@@ -100,7 +105,8 @@ internal class FrameOutput(
 		val last = previous
 		val force = last == null || last.discontinuity != time.discontinuity
 		return when {
-			configureSurface && !configure(token) -> RenderedFrame.Held(token, generation, next, HoldReason.SurfaceTooSmall)
+			configureSurface && !configure(token, current.tv601) ->
+				RenderedFrame.Held(token, generation, next, HoldReason.SurfaceTooSmall)
 			!force && skipWithinCue(last, time, next) ->
 				RenderedFrame.Unchanged(token, generation, next)
 			else -> draw(token, time, next, force)
@@ -138,6 +144,12 @@ internal class FrameOutput(
 		return RenderedFrame.Empty(token, generation, next)
 	}
 
+	private fun SubtitleImage.snapshot(): SubtitleImage =
+		copy(
+			colour = if (convertColor) tv601To709(colour) else colour,
+			pixels = pixels.copyOf(),
+		)
+
 	private fun draw(
 		token: Long,
 		time: PresentationTime,
@@ -161,7 +173,7 @@ internal class FrameOutput(
 					previous = null
 					throw RendererError(Failure.ENGINE_OUT_OF_MEMORY)
 				}
-				val images = frame.images.map { it.copy(pixels = it.pixels.copyOf()) }
+				val images = frame.images.map { it.snapshot() }
 				RenderedFrame.Frame(token, generation, next, images, 0)
 			}
 		}

@@ -1,3 +1,4 @@
+import { usesTv601 } from './subtitle-color.js';
 import type { AssetRef, TrackInput } from './contract.js';
 import type { EngineContext } from './engine-context.js';
 import type { WorkerRecovery } from './worker-recovery.js';
@@ -175,6 +176,7 @@ export class TrackLoader {
 		if (local.signal.aborted)
 			throw new RendererError('libass:track/aborted');
 
+		this.ctx.tv601 = usesTv601(text);
 		this.ctx.boundaries = timeline(text);
 		const result = {
 			token: this.ctx.token,

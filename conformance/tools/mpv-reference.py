@@ -8,6 +8,8 @@ import os
 import sys
 import time
 
+from mpv_screenshot import check_colors
+
 ROOT = Path(__file__).resolve().parents[2]
 WIDTH, HEIGHT = 320, 180
 mpv = c.CDLL(os.environ.get("LIBMPV_REFERENCE", "libmpv.so.2"))
@@ -52,7 +54,7 @@ def run(handle, *args):
 
 
 class Reference:
-    def __init__(self, path, background, fps):
+    def __init__(self, path, background, fps, filters=''):
         self.player = create()
         self.ctx = ptr()
         self.buffer = c.create_string_buffer(WIDTH * HEIGHT * 4)
@@ -67,17 +69,20 @@ class Reference:
         opts = {
             "untimed": "yes", "vo": "libmpv", "audio": "no", "pause": "yes", "keep-open": "yes",
             "osd-level": "0", "sub-ass-override": "no", "sub-ass-hinting": "none",
+            "sub-ass-vsfilter-color-compat": "basic", "screenshot-sw": "yes",
             "sub-ass-shaper": "complex", "sub-ass-vsfilter-aspect-compat": "yes",
             "sub-auto": "no", "sub-font": "Roboto", "sub-fonts-dir": str(ROOT / "native/fonts"),
             "sub-files": str(path), "config": "no", "idle": "yes",
         }
+        if "format=yuv444p" in filters:
+            opts["vf"] = "format=chroma-location=mpeg1/jpeg"
         try:
             for key, value in opts.items():
                 check(option(self.player, key.encode(), value.encode()), key)
             check(init(self.player), "initialize")
             params = (Param * 2)(Param(1, c.cast(string(b"sw"), ptr)), Param(0, None))
             check(setup(c.byref(self.ctx), self.player, params), "software context")
-            run(self.player, "loadfile", f"av://lavfi:color=c={background}:s={WIDTH}x{HEIGHT}:r={fps}:d=11")
+            run(self.player, "loadfile", f"av://lavfi:color=c={background}:s={WIDTH}x{HEIGHT}:r={fps}:d=11{filters}")
             self.initial = self.frame(0, initial=True)
         except BaseException:
             self.close()
@@ -153,6 +158,8 @@ if __name__ == "__main__":
         raise RuntimeError(f"Run LD_PRELOAD={expected} python3 {__file__}")
     chunks = (ROOT / "conformance/cases/chunks.txt").read_text().splitlines()
     failures = 0
+    if len(sys.argv) == 1 or "color" in sys.argv[1:]:
+        failures += check_colors(ROOT, Reference, bind, check, WIDTH, HEIGHT)
     for chunk in chunks:
         name, rate = chunk.split()
         if len(sys.argv) == 1 or name in sys.argv[1:]:

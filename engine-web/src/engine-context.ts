@@ -55,6 +55,7 @@ export class EngineContext {
 	frames = 0;
 	fonts = 0;
 	scale = 1;
+	tv601 = true;
 	surface: Surface | undefined;
 	controller: AbortController | undefined;
 	boundaries: number[] = [];
