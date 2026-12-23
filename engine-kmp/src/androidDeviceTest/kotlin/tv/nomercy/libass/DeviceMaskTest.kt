@@ -23,7 +23,6 @@ class DeviceMaskTest {
 		runTest(timeout = 5.minutes) {
 			val engine = LibassEngine(assertNotNull(newTestRenderer())) { _, _ -> error("Unexpected fetch") }
 			try {
-				engine.setSurface(Surface(screen, 1.0, screen, screen))
 				for (chunk in chunks(::read)) {
 					engine.checkChunk(chunk, read(chunk.name + ".ass"))
 				}

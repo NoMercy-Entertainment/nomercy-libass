@@ -87,7 +87,6 @@ class MaskTest {
 		runTest(timeout = 3.minutes) {
 			val engine = renderer()
 			try {
-				engine.setSurface(Surface(screen, 1.0, screen, screen))
 				val dir = File("build/conformance").apply { mkdirs() }
 				for (chunk in chunks(::fixture)) writeFrames(engine, chunk, dir)
 			} finally {
@@ -100,12 +99,12 @@ class MaskTest {
 		chunk: Chunk,
 		dir: File,
 	) {
-		val pixels = ByteBuffer.allocate(screen.width * screen.height * 4)
+		val pixels = ByteBuffer.allocate(chunk.size.width * chunk.size.height * Int.SIZE_BYTES)
 		val target = File(dir, chunk.stem + ".argb.z")
 		writeCompressed(target) { frames ->
 			File(dir, chunk.stem + ".txt").bufferedWriter().use { writer ->
 				engine.checkChunk(chunk, fixture(chunk.name + ".ass")) { answer, line ->
-					pixels.update(answer)
+					pixels.update(answer, chunk.size)
 					frames.write(pixels.array())
 					writer.write(line)
 				}
@@ -125,9 +124,12 @@ class MaskTest {
 		}
 	}
 
-	private fun ByteBuffer.update(answer: RenderedFrame) {
+	private fun ByteBuffer.update(
+		answer: RenderedFrame,
+		size: Size = screen,
+	) {
 		when (answer) {
-			is RenderedFrame.Frame -> asIntBuffer().put(compositeAssFrame(answer.images, screen.width, screen.height))
+			is RenderedFrame.Frame -> asIntBuffer().put(compositeAssFrame(answer.images, size.width, size.height))
 			is RenderedFrame.Empty -> array().fill(0)
 			is RenderedFrame.Unchanged -> Unit
 			is RenderedFrame.Held -> error("Unexpected held frame")

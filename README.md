@@ -89,7 +89,15 @@ to exercise the cinterop path with the same cue.
 
 ## Compare frames
 
-On an Android emulator or device, run `./gradlew :engine-kmp:connectedAndroidDeviceTest` to check the packaged native library and compare the same sequences against `conformance/cases/masks.sha256`.
+On an Android emulator or device, run `./gradlew :engine-kmp:connectedAndroidDeviceTest` to check the packaged native library and compare the same sequences against `conformance/cases/masks.sha256` and `conformance/cases/surfaces.sha256`.
+
+The 320×180 sequences cover 8,067 frames. The `handover` script checks adjacent lines, a
+zero-duration event, a gap, overlapping layers and a 20 ms cue at 24, 30 and 60 fps. The surface matrix adds 11 timestamps per script
+(0 through 10 seconds, including the clear) at 640×360, 1280×720 and 1920×1080. It uses all
+13 chunk scripts plus `fallback-size.ass`, for 462 additional frames. The same pinned mask digests
+apply to the JVM, Android and web. `surfaces.txt` records the limited-range colour matrix
+reported by libmpv for each test source. The test verifies the metadata on both backgrounds.
+The player supplies the actual source metadata during playback. The browser and libmpv comparisons use the JVM pixel files.
 
 The JVM test writes compressed premultiplied ARGB and SHA-256 hashes of tightly packed masks into
 `engine-kmp/build/conformance`. Generate them first. If Gradle has cached the tests but the files

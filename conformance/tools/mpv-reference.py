@@ -8,7 +8,8 @@ import os
 import sys
 import time
 
-from mpv_screenshot import check_colors
+from mpv_screenshot import Capture, check_colors
+from results import comparison_cases
 
 ROOT = Path(__file__).resolve().parents[2]
 WIDTH, HEIGHT = 320, 180
@@ -54,15 +55,16 @@ def run(handle, *args):
 
 
 class Reference:
-    def __init__(self, path, background, fps, filters=''):
+    def __init__(self, path, background, fps, filters='', size=(WIDTH, HEIGHT)):
+        width, height = size
         self.player = create()
         self.ctx = ptr()
-        self.buffer = c.create_string_buffer(WIDTH * HEIGHT * 4)
+        self.buffer = c.create_string_buffer(width * height * 4)
         self.params = (Param * 6)(
             Param(12, c.cast(c.pointer(c.c_int(0)), ptr)),
-            Param(17, c.cast((c.c_int * 2)(WIDTH, HEIGHT), ptr)),
+            Param(17, c.cast((c.c_int * 2)(width, height), ptr)),
             Param(18, c.cast(string(b"rgb0"), ptr)),
-            Param(19, c.cast(c.pointer(c.c_size_t(WIDTH * 4)), ptr)),
+            Param(19, c.cast(c.pointer(c.c_size_t(width * 4)), ptr)),
             Param(20, c.cast(self.buffer, ptr)),
             Param(0, None),
         )
@@ -75,6 +77,9 @@ class Reference:
             "sub-files": str(path), "config": "no", "idle": "yes",
         }
         if "format=yuv444p" in filters:
+            # E10 models this conversion with libswscale. Some distro builds
+            # otherwise select zimg, which is absent from the pinned build.
+            opts["sws-allow-zimg"] = "no"
             opts["vf"] = "format=chroma-location=mpeg1/jpeg"
         try:
             for key, value in opts.items():
@@ -82,7 +87,7 @@ class Reference:
             check(init(self.player), "initialize")
             params = (Param * 2)(Param(1, c.cast(string(b"sw"), ptr)), Param(0, None))
             check(setup(c.byref(self.ctx), self.player, params), "software context")
-            run(self.player, "loadfile", f"av://lavfi:color=c={background}:s={WIDTH}x{HEIGHT}:r={fps}:d=11{filters}")
+            run(self.player, "loadfile", f"av://lavfi:color=c={background}:s={width}x{height}:r={fps}:d=11{filters}")
             self.initial = self.frame(0, initial=True)
         except BaseException:
             self.close()
@@ -111,31 +116,35 @@ class Reference:
         destroy(self.player)
 
 
-def pixels(data):
-    return np.frombuffer(data, np.uint8).reshape((HEIGHT, WIDTH, 4)).astype(np.int16)
+def pixels(data, width, height):
+    return np.frombuffer(data, np.uint8).reshape((height, width, 4)).astype(np.int16)
 
 
-def compare(name, fps):
+def compare(name, rate, matrix):
+    width, height = map(int, rate.split("x")) if "x" in rate else (WIDTH, HEIGHT)
+    fps = 1 if "x" in rate else int(rate)
     path = ROOT / f"conformance/cases/{name}.ass"
-    actual = ROOT / f"engine-kmp/build/conformance/{name}-{fps}.argb.z"
+    actual = ROOT / f"engine-kmp/build/conformance/{name}-{rate}.argb.z"
     frames = zlib.decompress(actual.read_bytes())
-    frame_bytes = WIDTH * HEIGHT * 4
+    frame_bytes = width * height * 4
     count = fps * 10 + 1
     if len(frames) != frame_bytes * count:
         raise ValueError(f"{name}: wrong frame count")
     failed = maximum = 0
     with ExitStack() as stack:
+        capture = Capture(bind, check, width, height)
         refs = []
         for colour in ["black", "white"]:
-            ref = Reference(path, colour, fps)
+            ref = Reference(path, colour, fps, size=(width, height))
             stack.callback(ref.close)
+            capture.verify_matrix(ref.player, matrix.replace("bt", "bt.").encode())
             refs.append(ref)
         for index in range(count):
             at = index / fps
-            black, white = [pixels(r.frame(at) if index else r.initial)[:, :, :3] for r in refs]
+            black, white = [pixels(r.frame(at) if index else r.initial, width, height)[:, :, :3] for r in refs]
             alpha = 255 - np.median(white - black, axis=2)
             start = index * frame_bytes
-            engine = pixels(frames[start:start + frame_bytes])
+            engine = pixels(frames[start:start + frame_bytes], width, height)
             diff_rgb = np.abs(black - engine[:, :, 1:]).max()
             diff_a = np.abs(alpha - engine[:, :, 0]).max()
             peak = int(max(diff_rgb, diff_a))
@@ -144,7 +153,7 @@ def compare(name, fps):
                     print(f"first diff at {at}s: RGB {diff_rgb}, alpha {diff_a}", flush=True)
                 failed += 1
             maximum = max(maximum, peak)
-    print(f"{name} {fps}: {count} frames, {failed} failed, maximum delta {maximum}", flush=True)
+    print(f"{name} {rate}: {count} frames, {failed} failed, maximum delta {maximum}", flush=True)
     return failed
 
 
@@ -156,12 +165,12 @@ if __name__ == "__main__":
         raise RuntimeError("mpv loaded a second copy of libass")
     if not any(str(expected) in line for line in mapped):
         raise RuntimeError(f"Run LD_PRELOAD={expected} python3 {__file__}")
-    chunks = (ROOT / "conformance/cases/chunks.txt").read_text().splitlines()
+    chunks = comparison_cases(ROOT)
     failures = 0
     if len(sys.argv) == 1 or "color" in sys.argv[1:]:
         failures += check_colors(ROOT, Reference, bind, check, WIDTH, HEIGHT)
-    for chunk in chunks:
+    for chunk, matrix in chunks.items():
         name, rate = chunk.split()
         if len(sys.argv) == 1 or name in sys.argv[1:]:
-            failures += compare(name, int(rate))
+            failures += compare(name, rate, matrix)
     sys.exit(1 if failures else 0)

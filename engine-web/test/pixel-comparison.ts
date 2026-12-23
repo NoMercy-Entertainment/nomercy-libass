@@ -4,7 +4,7 @@ import type { RenderedFrame, Surface } from '../src/contract.js';
 export type Chunk = {
 	text: string;
 	fps: number;
-	name: string | undefined;
+	stem: string;
 	gpu: boolean;
 	canvas: boolean;
 	surface: Surface;
@@ -95,8 +95,8 @@ function difference(rgba: Uint8Array, expected: Uint8Array, size: Surface['scree
 	return delta;
 }
 
-async function reference({ name, fps }: Chunk, frameBytes: number) {
-	const data = (await fetch('/' + name + '-' + fps + '.argb.z')).body;
+async function reference({ stem, fps }: Chunk, frameBytes: number) {
+	const data = (await fetch('/' + stem + '.argb.z')).body;
 	const stream = data?.pipeThrough(new DecompressionStream('deflate'));
 	const expected = stream
 		? new Uint8Array(await new Response(stream).arrayBuffer())

@@ -1,6 +1,7 @@
 import { testSurface } from './surface.ts';
 import { checkFallbackSize, checkOverlays } from './browser-checks.ts';
 import { probes } from './browser-probes.ts';
+import { createHash } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -27,7 +28,7 @@ const server = createServer(async (req, res) => {
 	if (req.url === '/favicon.ico')
 		return emptyResponse(res);
 
-	const frame = /^\/([a-z0-9]+-\d+\.argb\.z)$/u.exec(req.url ?? '');
+	const frame = /^\/([a-z0-9-]+-\d+(?:x\d+)?\.argb\.z)$/u.exec(req.url ?? '');
 	const path = frame
 		? resolve('../engine-kmp/build/conformance', frame[1] ?? '')
 		: resolve(root, '.' + req.url);
@@ -50,6 +51,41 @@ const server = createServer(async (req, res) => {
 		res.end();
 	}
 });
+
+async function comparisons() {
+	const cases = '../conformance/cases/';
+	const masks = await readFile(cases + 'masks.sha256', 'utf8');
+	const surfaces = await readFile(cases + 'surfaces.sha256', 'utf8');
+	const chunks = await readFile(cases + 'chunks.txt', 'utf8');
+	const lines = chunks.trim().split(/\r?\n/u);
+	const names = new Set(lines.map((line) => line.split(' ')[0]));
+
+	names.add('fallback-size');
+
+	const sizes = await readFile(cases + 'surfaces.txt', 'utf8');
+	const matrices = new Map<string, 'bt601' | 'bt709'>();
+
+	for (const source of sizes.trim().split(/\r?\n/u)) {
+		const [size, matrix] = source.split(' ');
+
+		if (!size || (matrix !== 'bt601' && matrix !== 'bt709'))
+			throw Error('Invalid comparison surface');
+
+		matrices.set(size, matrix);
+
+		for (const name of names) {
+			lines.push(name + ' ' + size);
+		}
+	}
+
+	const hashes = (masks.trim() + '\n' + surfaces.trim()).split(/\r?\n/u);
+
+	if (hashes.length !== lines.length || hashes.some((row, i) => !row.startsWith(lines[i] + ' ')))
+		throw Error('Incomplete mask comparison matrix');
+
+	return { hashes, matrices };
+}
+
 const canvas = process.env.CANVAS === '1';
 const gpu = process.env.GPU === '1';
 
@@ -94,14 +130,41 @@ try {
 		console.log('WebGL context loss and Canvas fallback verified');
 	}
 
-	const chunks = await readFile('../conformance/cases/chunks.txt', 'utf8');
 	let checked = 0;
 	let differences = 0;
 
-	for (const record of chunks.trim().split(/\r?\n/u)) {
-		const [name, rate] = record.split(' ');
+	const { hashes, matrices } = await comparisons();
+
+	for (const row of hashes) {
+		const [name, rate, hash] = row.split(' ');
+		const record = name + ' ' + rate;
+
+		if (!name || !rate)
+			throw Error('Invalid comparison record');
+
+		const [width, height] = rate.split('x').map(Number);
+		const matrix = height
+			? matrices.get(rate)
+			: 'bt601';
+
+		if (!matrix)
+			throw Error('Missing source colour matrix');
+
+		const surface = width && height
+			? testSurface(width, height)
+			: testSurface(320, 180);
+		const sourceVideo = {
+			...surface.sourceVideo,
+			matrix,
+			range: 'tv',
+		} as const;
+		const stem = name + '-' + rate;
 		const text = await readFile('../conformance/cases/' + name + '.ass', 'utf8');
-		const baseline = await readFile('../engine-kmp/build/conformance/' + name + '-' + rate + '.txt', 'utf8');
+		const baseline = await readFile('../engine-kmp/build/conformance/' + stem + '.txt', 'utf8');
+
+		if (createHash('sha256').update(baseline.replaceAll('\r\n', '\n')).digest('hex') !== hash)
+			throw Error('Unexpected JVM mask digest for ' + record);
+
 		const actual = await page.evaluate(async (input) => {
 			const path = '/checks/chunk-probe.js';
 			const probe: typeof import('./chunk-probe.ts') = await import(path);
@@ -109,11 +172,13 @@ try {
 			return probe.checkChunk(input);
 		}, {
 			text,
-			fps: Number(rate),
-			name,
+			fps: height
+				? 1
+				: Number(rate),
+			stem,
 			gpu,
 			canvas,
-			surface: testSurface(320, 180),
+			surface: { ...surface, sourceVideo },
 		});
 		const expected = baseline.trim().split(/\r?\n/u);
 

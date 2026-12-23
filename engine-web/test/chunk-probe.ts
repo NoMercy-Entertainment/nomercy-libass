@@ -29,7 +29,7 @@ async function render(engine: TrackRenderer, { text, fps }: Chunk,
 	const result = await engine.loadTrack({ id: 'test',
 		source: { kind: 'text', text } });
 
-	if (result.events !== 1)
+	if (result.events !== text.split(/^[ \t]*Dialogue:/imu).length - 1)
 		throw Error('Incorrect event count');
 
 	const lines: string[] = [];

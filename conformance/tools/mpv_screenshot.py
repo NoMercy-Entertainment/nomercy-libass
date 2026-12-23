@@ -61,8 +61,8 @@ class Capture:
         self.width = width
         self.height = height
 
-    def verify_709(self, player):
-        for key, required in [(b"colormatrix", b"bt.709"), (b"colorlevels", b"limited")]:
+    def verify_matrix(self, player, matrix):
+        for key, required in [(b"colormatrix", matrix), (b"colorlevels", b"limited")]:
             value = self.prop(player, b"video-params/" + key)
             if not value:
                 raise ValueError(f"Missing {key}")
@@ -94,7 +94,7 @@ def compare(ref, capture, overlay, background, yuv):
     rendered = np.frombuffer(ref.initial, np.uint8).reshape(overlay.shape)[:, :, :3]
     direct = np.max(np.abs(rendered - expected), axis=(0, 1))
     if yuv:
-        capture.verify_709(ref.player)
+        capture.verify_matrix(ref.player, b"bt.709")
         expected = blend_gray(overlay, background)
     return np.max(np.abs(composite - expected), axis=(0, 1)), direct
 

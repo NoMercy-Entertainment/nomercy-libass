@@ -22,3 +22,6 @@ static6 1
 transform 24
 transform 30
 transform 60
+handover 24
+handover 30
+handover 60

@@ -52,8 +52,10 @@ internal data class Chunk(
 	val name: String,
 	val fps: Int,
 	val expected: String,
+	val size: Size = screen,
+	val matrix: VideoMatrix = VideoMatrix.Bt601,
 ) {
-	val stem: String get() = "$name-$fps"
+	val stem: String get() = if (size == screen) "$name-$fps" else "$name-${size.width}x${size.height}"
 }
 
 internal fun chunks(read: (String) -> String): List<Chunk> {
@@ -63,7 +65,30 @@ internal fun chunks(read: (String) -> String): List<Chunk> {
 			Chunk(name, rate.toInt(), hash)
 		}
 	check(records.map { "${it.name} ${it.fps}" } == read("chunks.txt").trim().lines())
-	return records
+	val names = records.map { it.name }.distinct() + "fallback-size"
+	val matrices =
+		read("surfaces.txt").trim().lines().associate {
+			val (size, matrix) = it.split(" ")
+			size to
+				when (matrix) {
+					"bt601" -> VideoMatrix.Bt601
+					"bt709" -> VideoMatrix.Bt709
+					else -> error("Unknown surface matrix $matrix")
+				}
+		}
+	check(matrices.keys == setOf("640x360", "1280x720", "1920x1080"))
+	val surfaces =
+		read("surfaces.sha256").trim().lines().map {
+			val (name, dimensions, hash) = it.split(" ")
+			val (width, height) = dimensions.split("x")
+			Chunk(name, 1, hash, Size(width.toInt(), height.toInt()), matrices.getValue(dimensions))
+		}
+	val expected =
+		matrices.keys.flatMap { size ->
+			names.map { "$it-$size" }
+		}
+	check(surfaces.map { it.stem } == expected) { "Incomplete surface matrix" }
+	return records + surfaces
 }
 
 internal suspend fun TrackRenderer.checkChunk(
@@ -74,6 +99,7 @@ internal suspend fun TrackRenderer.checkChunk(
 	val digest = MessageDigest.getInstance("SHA-256")
 	val sequence = MessageDigest.getInstance("SHA-256")
 	val fps = chunk.fps
+	setSurface(Surface(chunk.size, 1.0, chunk.size, chunk.size, chunk.matrix, VideoRange.Tv))
 	loadTrack(TrackInput(chunk.name, TrackSource.Text(text)))
 	var previous = ""
 	var visible = false
