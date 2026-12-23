@@ -106,7 +106,7 @@ jobs:
             echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
           fi
           sudo apt-get update -y || true
-          sudo apt-get install -y meson ninja-build nasm ${{ matrix.packages }} || \
+          sudo apt-get install -y file meson ninja-build nasm ${{ matrix.packages }} || \
             brew install meson ninja nasm
 
       # The compiler is pinned in versions.env like every other source, and
@@ -202,7 +202,10 @@ jobs:
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: libass-${{ matrix.target }}
-          path: native/build/dist/*.tar.gz
+          path: |
+            native/build/dist/*.tar.gz
+            native/build/dist/*.tar.gz.sha256
+          if-no-files-found: error
 
       # Make the tested SwiftPM candidate available independently of Android
       # and Maven. The packaging job reuses this exact zip for a tagged release.
@@ -252,7 +255,7 @@ jobs:
           test "$(node -p "require('./engine-web/package.json').version")" = "$LIBASS_PAYLOAD_VERSION"
           node --experimental-strip-types contract/generate.ts
           git diff --exit-code
-          python3 native/scripts/stage.py --version "$LIBASS_PAYLOAD_VERSION"
+          python3 native/scripts/stage.py --version "$LIBASS_PAYLOAD_VERSION" --verify-checksums
       - name: Test Kotlin and generate CPU frames
         run: bash gradlew :engine-api:jvmTest :engine-kmp:jvmTest :engine-kmp:testAndroidHostTest
       - name: Test the worker against the same cases
@@ -316,7 +319,7 @@ jobs:
       - name: Check the assembled runtime on the Apple host
         run: |
           . native/versions.env
-          python3 native/scripts/stage.py --version "$LIBASS_PAYLOAD_VERSION"
+          python3 native/scripts/stage.py --version "$LIBASS_PAYLOAD_VERSION" --verify-checksums
           (cd native/build/dist && shasum -a 256 -c "NoMercyLibass-$LIBASS_PAYLOAD_VERSION.zip.sha256")
           bash gradlew :engine-kmp:jvmTest
       - name: Stage Maven publications for the release mirror
@@ -388,6 +391,7 @@ jobs:
         with:
           files: |
             libass-*/*.tar.gz
+            libass-*/*.tar.gz.sha256
             npm/*.tgz
             maven/*
             packages/*.zip

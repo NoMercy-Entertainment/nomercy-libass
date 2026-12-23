@@ -69,10 +69,19 @@ def stage(archive: Path, target: str, entries: dict[Path, tarfile.TarInfo]) -> N
     print(f"{target} staged ({len(entries)} files)")
 
 
+def verify_checksum(archive: Path) -> None:
+    record = archive.with_name(archive.name + ".sha256").read_text(encoding="ascii").rstrip("\n")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if record not in (f"{digest}  {archive.name}", f"{digest} *{archive.name}"):
+        raise ValueError(f"Digest or filename mismatch for {archive.name}")
+    print(f"{archive.name} verified ({digest})")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archives", type=Path, default=NATIVE / "build/dist")
     parser.add_argument("--version", help="Use the current build's archives instead of the bootstrap release")
+    parser.add_argument("--verify-checksums", action="store_true", help="Require a matching .sha256 per archive")
     parser.add_argument("--without-apple", action="store_true", help="Local Linux/Windows builds only")
     parser.add_argument("--wasm-only", action="store_true", help="Stage only the web worker, leaving native runtimes alone")
     args = parser.parse_args()
@@ -98,6 +107,8 @@ def main() -> None:
             ], check=True)
         if not args.version and hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Digest mismatch for {name}")
+        if args.verify_checksums:
+            verify_checksum(archive)
         entries = inspect(archive, target)
         if target.startswith("android-"):
             required = {"libass.so"}

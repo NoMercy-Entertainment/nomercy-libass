@@ -34,16 +34,46 @@ class WebStage(unittest.TestCase):
         self.worker.mkdir(parents=True)
         (self.worker / "renderer.js").write_bytes(b"built separately")
 
-    def build(self, data=b"fixture fontfixture notice"):
+    def build(self, data=b"fixture fontfixture notice", module=b"module"):
         with tarfile.open(self.archive, "w:gz") as payload:
-            for ext, body in {"js": b"glue", "wasm": b"module", "data": data}.items():
+            for ext, body in {"js": b"glue", "wasm": module, "data": data}.items():
                 entry = tarfile.TarInfo("./nomercy-libass-worker." + ext)
                 entry.size = len(body)
                 payload.addfile(entry, io.BytesIO(body))
 
-    def stage(self):
-        return subprocess.run([sys.executable, str(self.script), "--wasm-only", "--version", "1.0.0-2"],
+    def stage(self, *args):
+        return subprocess.run([sys.executable, str(self.script), "--wasm-only", "--version", "1.0.0-2", *args],
                               text=True, capture_output=True)
+
+    def test_artifact_verifier_rejects_bad_module_and_hashes_valid_worker(self):
+        verifier = Path(__file__).resolve().parents[1] / "scripts/verify-artifact.sh"
+        command = ["bash", verifier.as_posix(), "wasm", self.archive.as_posix()]
+        checksum = self.archive.with_name(self.archive.name + ".sha256")
+        self.build()
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertFalse(checksum.exists())
+        self.build(module=b"\0asm\x01\0\0\0")
+        run = subprocess.run(command, capture_output=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(checksum.is_file())
+        checked = self.stage("--verify-checksums")
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+    def test_release_checks_bytes_and_filename_before_staging(self):
+        self.build()
+        checksum = self.archive.with_name(self.archive.name + ".sha256")
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.assertNotEqual(self.stage("--verify-checksums").returncode, 0)
+        for record in (f"{digest}  other.tar.gz", f"{'0' * 64}  {self.archive.name}"):
+            checksum.write_text(record + "\n")
+            run = self.stage("--verify-checksums")
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn("Digest or filename mismatch", run.stderr)
+        self.assertEqual(list(self.worker.iterdir()), [self.worker / "renderer.js"])
+        for separator in ("  ", " *"):
+            checksum.write_text(digest + separator + self.archive.name + "\n")
+            run = self.stage("--verify-checksums")
+            self.assertEqual(run.returncode, 0, run.stderr)
 
     def stage_android(self, files):
         self.build()

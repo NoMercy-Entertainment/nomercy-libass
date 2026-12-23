@@ -69,6 +69,7 @@ esac
 # Include the revision so the archive and tag agree.
 ARCHIVE="$DIST/libass-$LIBASS_PAYLOAD_VERSION-$PLATFORM.tar.gz"
 python3 "$ROOT/scripts/archive.py" "$STAGE" "$ARCHIVE"
+bash "$ROOT/scripts/verify-artifact.sh" "$PLATFORM" "$ARCHIVE"
 
 echo "== packaged $PLATFORM"
 tar -tzf "$ARCHIVE" | sed 's/^/   /'
