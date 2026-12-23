@@ -48,7 +48,10 @@ jobs:
       - name: Enforce detekt on Kotlin sources, tests and Gradle scripts
         working-directory: config/detekt
         run: |
-          curl -fsSLo "$RUNNER_TEMP/detekt.jar" https://repo.maven.apache.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/1.23.8/detekt-cli-1.23.8-all.jar
+          jar=io/gitlab/arturbosch/detekt/detekt-cli/1.23.8/detekt-cli-1.23.8-all.jar
+          if ! curl -fsSLo "$RUNNER_TEMP/detekt.jar" "https://repo.maven.apache.org/maven2/$jar"; then
+            curl --retry 2 -fsSLo "$RUNNER_TEMP/detekt.jar" "https://maven-central.storage-download.googleapis.com/maven2/$jar"
+          fi
           echo "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245  $RUNNER_TEMP/detekt.jar" | sha256sum -c -
           java -jar "$RUNNER_TEMP/detekt.jar" --input "$GITHUB_WORKSPACE" --config detekt.yml --build-upon-default-config
 
