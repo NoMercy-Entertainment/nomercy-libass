@@ -9,12 +9,17 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.test.runTest
+import tv.nomercy.player.video.subtitles.AssFrame
+import tv.nomercy.player.video.subtitles.AssRenderer
 import kotlin.math.roundToLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class FrameTimingTest {
+	private val staticCue = TrackInput("cue", TrackSource.Text(fixture("static.ass")))
+
 	private suspend fun TrackRenderer.loadMotion() {
 		setSurface(Surface(screen, 1.0, screen, screen))
 		loadTrack(TrackInput("motion", TrackSource.Text(fixture("move.ass"))))
@@ -78,7 +83,7 @@ class FrameTimingTest {
 			try {
 				val surface = Surface(screen, 1.0, screen, screen)
 				engine.setSurface(surface)
-				engine.loadTrack(TrackInput("cue", TrackSource.Text(fixture("static.ass"))))
+				engine.loadTrack(staticCue)
 				val playing = PresentationTime(2000, 1.0, 0)
 				val paused = playing.copy(rate = 0.0)
 				assertIs<RenderedFrame.Frame>(engine.render(playing))
@@ -101,7 +106,7 @@ class FrameTimingTest {
 		runTest {
 			val engine: TrackRenderer = renderer()
 			try {
-				engine.loadTrack(TrackInput("cue", TrackSource.Text(fixture("static.ass"))))
+				engine.loadTrack(staticCue)
 				engine.setSurface(Surface(screen, 1.0, screen, screen))
 				engine.setTargetFps(1.0)
 				val before = PresentationTime(9998, 1.0, 0)
@@ -114,6 +119,60 @@ class FrameTimingTest {
 				assertEquals(first.images.size, back.images.size)
 				assertEquals(RendererState.Ready, engine.state())
 				assertEquals(3L, engine.stats().frames)
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun smallSurfaceReportsOnceAndThePausedMaskReturnsAtTheMinimum() =
+		runTest {
+			val engine = renderer()
+			val notices = mutableListOf<Failure>()
+			engine.on { notices.add(it.failure) }
+			val paused = PresentationTime(2000, 0.0, 0)
+			val size = Size(32, Defaults.MIN_SURFACE_PX)
+			val small = Surface(screen, 1.0, size.copy(height = size.height - 1), screen)
+			try {
+				engine.loadTrack(staticCue)
+				assertIs<RenderedFrame.Held>(engine.render(paused))
+				assertTrue(notices.isEmpty())
+				repeat(3) {
+					engine.setSurface(small)
+					assertEquals(HoldReason.SurfaceTooSmall, assertIs<RenderedFrame.Held>(engine.render(paused)).reason)
+				}
+				assertEquals(listOf(Failure.SURFACE_TOO_SMALL), notices)
+				assertEquals(0L, engine.stats().frames)
+				engine.setSurface(small.copy(screen = size))
+				val restored = assertIs<RenderedFrame.Frame>(engine.render(paused))
+				assertTrue(restored.images.any { image -> image.pixels.any { it.toInt() != 0 } })
+				engine.setSurface(small)
+				assertIs<RenderedFrame.Held>(engine.render(paused))
+				assertEquals(2, notices.size)
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun unchangedNativeResultKeepsTheCueOnlyWhileItsTrackAndIntervalAreCurrent() =
+		runTest {
+			val native = nativeRenderer()
+			val adapter =
+				object : AssRenderer by native {
+					override fun render(timeMillis: Long): AssFrame? = if (timeMillis == 2000L) native.render(timeMillis) else null
+				}
+			val engine = LibassEngine(adapter) { _, _ -> error("Unexpected fetch") }
+			try {
+				val initial = PresentationTime(2000L, 1.0, 0)
+				engine.setSurface(Surface(screen, 1.0, screen, screen))
+				engine.loadTrack(staticCue)
+				assertIs<RenderedFrame.Frame>(engine.render(initial))
+				assertIs<RenderedFrame.Unchanged>(engine.render(initial.copy(mediaTimeMs = 2010L)))
+				assertIs<RenderedFrame.Empty>(engine.render(initial.copy(mediaTimeMs = 10000L)))
+				assertIs<RenderedFrame.Frame>(engine.render(initial))
+				native.loadTrack("")
+				assertIs<RenderedFrame.Empty>(engine.render(initial.copy(mediaTimeMs = 2020L)))
 			} finally {
 				engine.close()
 			}

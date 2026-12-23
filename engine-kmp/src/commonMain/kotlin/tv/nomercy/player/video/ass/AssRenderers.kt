@@ -8,7 +8,12 @@
 
 package tv.nomercy.player.video.ass
 
+import tv.nomercy.player.video.subtitles.AssFrame
 import tv.nomercy.player.video.subtitles.AssRenderer
+
+// Identity distinguishes a skipped call from an empty result returned by libass.
+// Existing AssRenderer callers still see an unchanged frame.
+internal val busyFrame = AssFrame(images = emptyList(), changed = false)
 
 // Whether this platform can draw styled subtitles yet, and why not when it
 // cannot.

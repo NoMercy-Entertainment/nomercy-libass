@@ -8,6 +8,7 @@
 
 package tv.nomercy.libass
 
+import tv.nomercy.player.video.ass.busyFrame
 import tv.nomercy.player.video.subtitles.AssRenderer
 import kotlin.math.roundToInt
 
@@ -15,19 +16,24 @@ private const val MILLIS_PER_SECOND = 1000
 
 internal class FrameOutput(
 	private val native: AssRenderer,
+	private val report: (RendererError) -> Unit,
 ) {
 	var generation = 0L
 		private set
 	var frames = 0L
 		private set
 	private var surface: Surface? = null
+	private var hiddenToken: Long? = null
 	private var scale = 1.0
+	private var configureSurface = true
 	private var previous: PresentationTime? = null
+	private var previousBoundary: Long? = null
 	private var targetFps: Double? = null
 	private var plan: List<PlannedRange> = emptyList()
 
 	fun invalidate() {
 		generation++
+		configureSurface = true
 		previous = null
 	}
 
@@ -56,12 +62,21 @@ internal class FrameOutput(
 		invalidate()
 	}
 
-	private fun configure(): Boolean {
+	private fun configure(token: Long): Boolean {
 		val target = surface ?: return false
-		val size = target.maskSize() ?: return false
+		val size = target.maskSize()
+		if (size == null) {
+			if (hiddenToken != token) {
+				hiddenToken = token
+				report(RendererError(Failure.SURFACE_TOO_SMALL))
+			}
+			return false
+		}
+		hiddenToken = null
 		native.storageSize(target.sourceVideo.width, target.sourceVideo.height)
 		native.frameSize(size.width, size.height)
 		native.fontScale(scale)
+		configureSurface = false
 		return true
 	}
 
@@ -85,8 +100,8 @@ internal class FrameOutput(
 		val last = previous
 		val force = last == null || last.discontinuity != time.discontinuity
 		return when {
-			force && !configure() -> RenderedFrame.Held(token, generation, next, HoldReason.SurfaceTooSmall)
-			!force && skipWithinCue(last, time, current, next) ->
+			configureSurface && !configure(token) -> RenderedFrame.Held(token, generation, next, HoldReason.SurfaceTooSmall)
+			!force && skipWithinCue(last, time, next) ->
 				RenderedFrame.Unchanged(token, generation, next)
 			else -> draw(token, time, next, force)
 		}
@@ -95,14 +110,32 @@ internal class FrameOutput(
 	private fun skipWithinCue(
 		last: PresentationTime,
 		time: PresentationTime,
-		current: Boundaries,
 		next: Long?,
 	): Boolean {
 		if (time.mediaTimeMs == last.mediaTimeMs) return true
 		val cap = targetFps ?: return false
 		val elapsed = time.mediaTimeMs - last.mediaTimeMs
 		val interval = (MILLIS_PER_SECOND / cap - Defaults.SCHEDULE_TOLERANCE_MS) * time.rate
-		return time.rate > 0 && elapsed >= 0 && elapsed < interval && current.nextBoundaryAfter(last.mediaTimeMs) == next
+		return time.rate > 0 && elapsed >= 0 && elapsed < interval && previousBoundary == next
+	}
+
+	private fun missed(
+		token: Long,
+		next: Long?,
+		force: Boolean,
+		busy: Boolean,
+	): RenderedFrame {
+		val keep =
+			when {
+				force || previousBoundary != next -> false
+				// The renderer still owns its lock. Calling hasTrack here would wait for it.
+				busy -> true
+				else -> native.hasTrack()
+			}
+		if (keep) return RenderedFrame.Unchanged(token, generation, next)
+		// The cleared layer needs a full redraw even if libass saw the same time elsewhere.
+		previous = null
+		return RenderedFrame.Empty(token, generation, next)
 	}
 
 	private fun draw(
@@ -111,8 +144,12 @@ internal class FrameOutput(
 		next: Long?,
 		force: Boolean,
 	): RenderedFrame {
-		val frame = native.render(time.mediaTimeMs) ?: return RenderedFrame.Empty(token, generation, next)
+		val frame = native.render(time.mediaTimeMs)
+		if (frame == null || frame === busyFrame) {
+			return missed(token, next, force, frame === busyFrame)
+		}
 		previous = time
+		previousBoundary = next
 		frames++
 		return when {
 			!force && !frame.changed -> RenderedFrame.Unchanged(token, generation, next)

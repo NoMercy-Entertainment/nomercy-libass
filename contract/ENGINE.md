@@ -30,7 +30,8 @@ The next event boundary can wake an idle renderer. Animated cues still need inte
 | Render | Idle, loading, failed without recovery, and closed engines return an empty layer. A loaded track needs a usable surface. Web render requests are serialized and superseded results are discarded. |
 | Timing | Both engines search a sorted index of event boundaries. A seek or surface change forces an update even inside the FPS interval. |
 | Storage | Web holds leases on selected URLs during playback. Its memory store indexes font collection faces by digest and face number. The Kotlin adapter optionally accepts a two-tier cache. |
-| Web surface | Rendering before the first surface is set holds silently. An explicitly undersized surface emits one informational `libass:surface/too-small` (7111) per hidden interval on the selected track. Rendering resumes at the minimum size. |
+| Surface | Rendering before the first surface is set holds silently. An explicitly undersized surface emits one informational `libass:surface/too-small` (7111) per hidden interval on the selected track. Rendering resumes at the minimum size. |
+| KMP render retries | If the native renderer is busy, the last mask can stay only within the same cue interval. Clear at a cue boundary or seek, then allow another render at the same timestamp. A skipped native call does not count as a drawn frame. |
 | Worker startup | If the browser blocks worker construction or a required native asset fails to load, the layer reports `libass:native/unavailable` (7110). The next explicit track load starts a fresh worker. A script rejected by libass reports `libass:track/invalid` (7104). |
 | Worker recovery | A crash or expired watchdog terminates the worker. The browser retries the load with the selected fonts. The fourth crash within the default window disables rendering for that item. |
 | Clear | Cancels pending work, releases track resources and leaves the engine idle. |

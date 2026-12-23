@@ -23,8 +23,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 
-internal fun renderer(): LibassEngine =
-	LibassEngine(assertNotNull(AssRenderers.create(AssPlatformContext()))) { _, _ -> error("Unexpected fetch") }
+internal fun nativeRenderer() = assertNotNull(AssRenderers.create(AssPlatformContext()))
+
+internal fun renderer(): LibassEngine = LibassEngine(nativeRenderer()) { _, _ -> error("Unexpected fetch") }
 
 private const val STATIC_SCRIPT = "static.ass"
 private const val FALLBACK_FACE = "Roboto"
@@ -52,7 +53,7 @@ class EngineTest {
 	fun exhaustionFailsTheTrackAndAllowsAnExplicitReplacement() =
 		runTest {
 			val engine =
-				LibassEngine(assertNotNull(AssRenderers.create(AssPlatformContext()))) { _, _ ->
+				LibassEngine(nativeRenderer()) { _, _ ->
 					throw OutOfMemoryError("test")
 				}
 			try {
@@ -155,7 +156,7 @@ class EngineTest {
 			val release = CompletableDeferred<Unit>()
 			val face = checkNotNull(EngineTest::class.java.getResourceAsStream("/default.ttf")).use { it.readBytes() }
 			val renderer =
-				LibassEngine(assertNotNull(AssRenderers.create(AssPlatformContext()))) { url, _ ->
+				LibassEngine(nativeRenderer()) { url, _ ->
 					when (url) {
 						"sub.ass" -> fixture(STATIC_SCRIPT).replace(FALLBACK_FACE, "Display").encodeToByteArray()
 						"https://example.test/fonts.json" -> {

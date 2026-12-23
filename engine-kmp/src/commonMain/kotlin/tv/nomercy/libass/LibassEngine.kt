@@ -26,7 +26,7 @@ public class LibassEngine(
 ) : TrackRenderer {
 	private val listeners = mutableSetOf<(RendererError) -> Unit>()
 	private val assets = Assets(fetch, cache, ::report)
-	private val output = FrameOutput(native)
+	private val output = FrameOutput(native, ::report)
 	private val loads = PendingFetches()
 	private val inspections = PendingFetches()
 	private var installed = false

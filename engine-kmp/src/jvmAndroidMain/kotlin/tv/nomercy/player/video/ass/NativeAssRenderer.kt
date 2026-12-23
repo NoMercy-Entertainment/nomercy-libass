@@ -117,7 +117,7 @@ internal class NativeAssRenderer(
 	override fun render(timeMillis: Long): AssFrame? {
 		if (!session.lock.tryLock()) {
 			session.dropped.incrementAndGet()
-			return AssFrame(images = emptyList(), changed = false)
+			return busyFrame
 		}
 		return try {
 			if (session.released) null else session.renderFrame(timeMillis)

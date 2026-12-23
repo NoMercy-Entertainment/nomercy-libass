@@ -9,9 +9,15 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.test.runTest
+import tv.nomercy.player.video.ass.createRenderer
+import tv.nomercy.player.video.ass.recordingBinding
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class CappedCueChangeTest {
@@ -61,6 +67,46 @@ class CappedCueChangeTest {
 				assertIs<RenderedFrame.Empty>(engine.render(PresentationTime(2030, 1.0, 0)))
 			} finally {
 				engine.close()
+			}
+		}
+
+	@Test
+	fun aBusyRendererCannotKeepThePreviousCueOrConsumeThePausedRetry() =
+		runTest {
+			val binding = assertNotNull(recordingBinding())
+			val native = binding.createRenderer()
+			val engine = LibassEngine(native) { _, _ -> error("Unexpected fetch") }
+			val entered = CountDownLatch(1)
+			val release = CountDownLatch(1)
+			val executor = Executors.newSingleThreadExecutor()
+			try {
+				engine.setSurface(Surface(screen, 1.0, screen, screen))
+				engine.loadTrack(TrackInput("short", TrackSource.Text(script)))
+				val left = assertIs<RenderedFrame.Frame>(engine.render(PresentationTime(2009, 1.0, 0)))
+				assertTrue(left.images.all { it.x < 100 })
+				binding.beforeRender = { _, _ ->
+					entered.countDown()
+					assertTrue(release.await(5, SECONDS))
+				}
+				val busy = executor.submit { native.render(2030) }
+				assertTrue(entered.await(5, SECONDS))
+				val paused = PresentationTime(2010, 0.0, 0)
+				val missed = engine.render(paused)
+				val retry = engine.render(paused)
+				release.countDown()
+				busy.get(5, SECONDS)
+				assertEquals(2L, native.droppedRenders())
+				assertIs<RenderedFrame.Empty>(missed)
+				assertIs<RenderedFrame.Empty>(retry)
+				assertEquals(1L, engine.stats().frames)
+				val right = assertIs<RenderedFrame.Frame>(engine.render(paused))
+				assertTrue(right.images.isNotEmpty() && right.images.all { it.x > 100 })
+				assertIs<RenderedFrame.Unchanged>(engine.render(paused))
+			} finally {
+				release.countDown()
+				executor.shutdownNow()
+				engine.close()
+				assertTrue(executor.awaitTermination(5, SECONDS))
 			}
 		}
 }
