@@ -8,12 +8,16 @@
 
 package tv.nomercy.libass
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import tv.nomercy.player.video.ass.newTestRenderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class FallbackSizeTest {
 	private fun resource(path: String) = checkNotNull(javaClass.getResourceAsStream(path)).use { it.readBytes() }
@@ -52,8 +56,36 @@ class FallbackSizeTest {
 			}
 		}
 
-	private suspend fun withEngine(test: suspend (LibassEngine) -> Unit) {
-		val engine = LibassEngine(assertNotNull(newTestRenderer())) { _, _ -> error("Unexpected fetch") }
+	@Test
+	fun switchingTracksDuringFontDownloadReplacesThePausedMask() =
+		runTest {
+			withEngine(fetch = { _, _ -> awaitCancellation() }) { engine ->
+				val fonts = FontSources(urls = listOf("face.ttf"))
+				val first = TrackInput("left", TrackSource.Text(source), fonts)
+				val pending = async { assertFailsWith<RendererError> { engine.loadTrack(first) } }
+				testScheduler.runCurrent()
+				val left = assertIs<RenderedFrame.Frame>(engine.render(paused)).images.single()
+				assertTrue(left.x + left.width < screen.width / 2)
+
+				val replacement = source.replace("HHH", "{\\an3}HHH")
+				val selected = engine.loadTrack(TrackInput("right", TrackSource.Text(replacement)))
+				testScheduler.runCurrent()
+				assertTrue(pending.isCompleted)
+				assertEquals(Failure.TRACK_SUPERSEDED, pending.await().failure)
+				val frame = assertIs<RenderedFrame.Frame>(engine.render(paused))
+				assertEquals(selected.token, frame.token)
+				assertTrue(frame.images.single().x > screen.width / 2)
+				assertIs<RenderedFrame.Unchanged>(engine.render(paused))
+				engine.clearTrack()
+				assertIs<RenderedFrame.Empty>(engine.render(paused))
+			}
+		}
+
+	private suspend fun withEngine(
+		fetch: RendererFetch = RendererFetch { _, _ -> error("Unexpected fetch") },
+		test: suspend (LibassEngine) -> Unit,
+	) {
+		val engine = LibassEngine(assertNotNull(newTestRenderer()), fetch = fetch)
 		try {
 			engine.setSurface(Surface(screen, 1.0, screen, screen))
 			test(engine)

@@ -9,9 +9,9 @@ The type declarations are in [TypeScript](../engine-web/src/contract.ts) and
 
 1. Give the engine a fetch function that applies the player's URL and authentication policy. The Kotlin engine also takes a platform renderer. Confine Kotlin calls to a single dispatcher.
 2. Call `setSurface` with video geometry, density, physical screen bounds and source dimensions. Update it when any of these changes. Supply a positive font scale.
-3. Call `loadTrack` with a stable identifier and either text or a URL. A track can carry a manifest URL and direct font URLs. A newer load supersedes the older token. Call `clearTrack` when selection is disabled or becomes a different format.
+3. Call `loadTrack` with a stable identifier and either text or a URL. A track can carry a manifest URL and direct font URLs. A newer load supersedes the older token and cancels outstanding subtitle and font requests for that selection. Call `clearTrack` when selection is disabled or becomes a different format.
 4. Call `render` with media time in milliseconds, playback rate and a discontinuity counter. Increase the counter on seeks. Ignore stale tokens and generations. Replace the overlay on a frame, keep it on unchanged and clear on empty. A held result means the engine could not draw on the current surface.
-5. Call `close` on disposal. The closed engine cannot load another track.
+5. Call `close` on disposal. Closing the engine also cancels outstanding `fontsFor` calls. The closed engine ignores setters and cannot load another track.
 
 When a frame rate limit applies, the renderer divides the difference between supplied media times by the playback rate. It allows `scheduleToleranceMs` (1 ms by default) for rounding so a 33 ms step can meet a 30 fps target. A cue change or forced redraw always takes priority. The player supplies every timestamp.
 

@@ -48,6 +48,8 @@ jobs:
           bash gradlew :engine-kmp:jvmTest --info --no-daemon \
             --tests 'tv.nomercy.libass.MaskTest' \
             --tests 'tv.nomercy.libass.CueBoundaryReplayTest' \
+            --tests 'tv.nomercy.libass.TrackLifecycleTest' \
+            --tests 'tv.nomercy.libass.FallbackSizeTest' \
             --tests 'tv.nomercy.libass.FrameTimingTest' \
             --tests 'tv.nomercy.libass.CappedCueChangeTest' \
             --tests 'tv.nomercy.player.video.ass.JvmAssRenderGateTest'
@@ -59,11 +61,22 @@ jobs:
 
           suites = (
               "tv.nomercy.player.video.ass.JvmAssRenderGateTest",
+              "tv.nomercy.libass.TrackLifecycleTest",
+              "tv.nomercy.libass.FallbackSizeTest",
               "tv.nomercy.libass.FrameTimingTest",
               "tv.nomercy.libass.CueBoundaryReplayTest",
               "tv.nomercy.libass.CappedCueChangeTest",
           )
           required = {
+              "aPausedCueUsesTheSelectedSizeBeforeAndAfterFontArrival",
+              "changingOnlyTheAssStyleResizesThePausedCueWithEitherFace",
+              "switchingTracksDuringFontDownloadReplacesThePausedMask",
+              "callerCancellationStillWinsWhenReplacementStartsBeforeCleanup",
+              "replacementCancelsBothDownloadsWithoutCancellingTheCaller",
+              "clearStopsFontFetchAndASecondClearDoesNothing",
+              "closeStopsIndependentFontInspections",
+              "cancelledCallerLeavesTheExistingSelectionIntact",
+              "repeatedClearAndSettersAfterClosePreserveTheGeneration",
               "twoSecondsOfPresentedFramesFollowTheScheduleAtEachSpeed",
               "roundingAllowanceUsesWallTimeAndNeverSkipsASeek",
               "allShortCuesStartAndClearAtEverySpeedAndAfterSeeks",

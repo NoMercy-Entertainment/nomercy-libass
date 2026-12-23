@@ -27,6 +27,8 @@ public class LibassEngine(
 	private val listeners = mutableSetOf<(RendererError) -> Unit>()
 	private val assets = Assets(fetch, cache, ::report)
 	private val output = FrameOutput(native)
+	private val loads = PendingFetches()
+	private val inspections = PendingFetches()
 	private var installed = false
 	private var clearBeforeUse = false
 
@@ -73,6 +75,7 @@ public class LibassEngine(
 	}
 
 	override fun on(handler: (RendererError) -> Unit): () -> Unit {
+		if (status == RendererState.Closed) return {}
 		listeners += handler
 		return { listeners.remove(handler) }
 	}
@@ -82,12 +85,14 @@ public class LibassEngine(
 	override fun state(): RendererState = status
 
 	override suspend fun clearTrack() {
+		if (status == RendererState.Idle && fontCount == 0) return
 		reset(blank = true)
 	}
 
 	private fun reset(blank: Boolean) {
 		if (status == RendererState.Closed) return
 		token++
+		loads.cancelAll()
 		output.invalidate()
 		model = null
 		fontCount = 0
@@ -105,6 +110,7 @@ public class LibassEngine(
 		if (status == RendererState.Closed) return
 		clearTrack()
 		status = RendererState.Closed
+		inspections.cancelAll()
 		assets.close()
 		native.release()
 		listeners.clear()
@@ -116,17 +122,18 @@ public class LibassEngine(
 
 	override suspend fun fontsFor(track: TrackInput): List<AssetRef> {
 		checkOpen()
-		return assets.resolve(track).refs
+		return inspections.run { assets.resolve(track).refs }
 	}
 
 	override suspend fun loadTrack(track: TrackInput): LoadResult {
 		checkOpen()
+		currentCoroutineContext().ensureActive()
 		val replacing = installed
 		reset(blank = replacing)
 		clearBeforeUse = !replacing
 		val current = token
 		status = RendererState.Loading
-		return runCatching { load(track, current) }.getOrElse { cause -> fail(current, cause) }
+		return runCatching { loads.run { load(track, current) } }.getOrElse { cause -> fail(current, cause) }
 	}
 
 	private suspend fun load(
@@ -164,14 +171,18 @@ public class LibassEngine(
 		status = RendererState.Ready
 	}
 
-	private fun fail(
+	private suspend fun fail(
 		current: Long,
 		cause: Throwable,
 	): Nothing {
 		if (cause is CancellationException) {
-			if (token == current) reset(blank = installed || fontCount > 0)
-			report(RendererError(Failure.TRACK_ABORTED, cause))
-			throw cause
+			if (token == current) {
+				reset(blank = installed || fontCount > 0)
+				report(RendererError(Failure.TRACK_ABORTED, cause))
+				throw cause
+			}
+			// Only a still-active caller should receive TRACK_SUPERSEDED.
+			currentCoroutineContext().ensureActive()
 		}
 		val error = cause.asRendererError(current != token)
 		if (token == current) {
@@ -183,13 +194,17 @@ public class LibassEngine(
 		throw error
 	}
 
-	override fun setSurface(surface: Surface): Unit = output.setSurface(surface)
+	private inline fun configure(update: (FrameOutput) -> Unit) {
+		if (status != RendererState.Closed) update(output)
+	}
 
-	override fun setFontScale(scale: Double): Unit = output.setFontScale(scale)
+	override fun setSurface(surface: Surface): Unit = configure { it.setSurface(surface) }
 
-	override fun setPlan(ranges: List<PlannedRange>): Unit = output.setPlan(ranges)
+	override fun setFontScale(scale: Double): Unit = configure { it.setFontScale(scale) }
 
-	override fun setTargetFps(fps: Double?): Unit = output.setTargetFps(fps)
+	override fun setPlan(ranges: List<PlannedRange>): Unit = configure { it.setPlan(ranges) }
+
+	override fun setTargetFps(fps: Double?): Unit = configure { it.setTargetFps(fps) }
 
 	override suspend fun render(time: PresentationTime): RenderedFrame = output.render(token, model, time)
 }
