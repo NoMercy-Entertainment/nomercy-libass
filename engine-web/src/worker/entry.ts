@@ -81,10 +81,23 @@ let native: Promise<Native> | undefined;
 
 self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 	const { id, command, files } = event.data;
+	let engine: Native;
 
 	try {
 		native ??= initialize(files);
-		const reply = execute(await native, command, id);
+		engine = await native;
+	} catch (error) {
+		postMessage({
+			id,
+			error: String(error),
+			unavailable: true,
+		}, []);
+
+		return;
+	}
+
+	try {
+		const reply = execute(engine, command, id);
 
 		const transfer = reply.images?.map((image) => image.pixels.buffer) ?? [];
 

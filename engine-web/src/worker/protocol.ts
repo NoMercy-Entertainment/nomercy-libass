@@ -49,6 +49,7 @@ export type Reply = {
 	images?: SubtitleImage[];
 	canvas?: CanvasPixels;
 	error?: string;
+	unavailable?: true;
 };
 
 function image(value: unknown): value is SubtitleImage {
@@ -78,5 +79,6 @@ export function valid(value: unknown): value is Reply {
 		'id' in value && typeof value.id === 'number' &&
 		(!('canvas' in value) || ('images' in value && canvas(value.canvas))) &&
 		(!('error' in value) || typeof value.error === 'string') &&
+		(!('unavailable' in value) || (value.unavailable === true && 'error' in value && !('images' in value))) &&
 		(!('images' in value) || (Array.isArray(value.images) && value.images.every(image)));
 }

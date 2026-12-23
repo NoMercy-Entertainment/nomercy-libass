@@ -26,36 +26,50 @@ export class Bridge {
 		this.onCrash?.();
 	}
 
+	private receive(worker: Worker, reply: Reply) {
+		if (worker !== this.worker) return;
+
+		if (!valid(reply))
+			return this.crashed(worker);
+
+		const { id, error } = reply;
+		const entry = this.pending.get(id);
+
+		if (!entry) return;
+
+		// All requests on this worker share its failed initialization.
+		if (reply.unavailable) {
+			const cause = new Error(error);
+
+			return this.close(new RendererError('libass:native/unavailable', cause));
+		}
+
+		clearTimeout(entry.timer);
+		this.pending.delete(id);
+
+		if (error !== undefined) {
+			entry.reject(new Error(error));
+		} else {
+			entry.resolve(reply);
+		}
+	}
+
+	private start() {
+		const worker = new Worker(this.assets.renderer);
+
+		worker.onerror = worker.onmessageerror = () => this.crashed(worker);
+		worker.onmessage = (event: MessageEvent<Reply>) => this.receive(worker, event.data);
+
+		return worker;
+	}
+
 	send(command: Command): Promise<Reply> {
 		const first = !this.worker;
 
-		if (!this.worker) {
-			const worker = new Worker(this.assets.renderer);
-
-			worker.onerror = worker.onmessageerror = () => this.crashed(worker);
-
-			worker.onmessage = (event: MessageEvent<Reply>) => {
-				if (worker !== this.worker) return;
-
-				if (!valid(event.data))
-					return this.crashed(worker);
-
-				const { id, error } = event.data;
-				const entry = this.pending.get(id);
-
-				if (!entry) return;
-
-				clearTimeout(entry.timer);
-				this.pending.delete(id);
-
-				if (error) {
-					entry?.reject(new Error(error));
-				} else {
-					entry?.resolve(event.data);
-				}
-			};
-
-			this.worker = worker;
+		try {
+			this.worker ??= this.start();
+		} catch (error) {
+			return Promise.reject(new RendererError('libass:native/unavailable', error));
 		}
 
 		const worker = this.worker;
@@ -94,13 +108,13 @@ export class Bridge {
 		});
 	}
 
-	close(): void {
+	close(error = new RendererError('libass:engine/crashed')): void {
 		this.worker?.terminate();
 		this.worker = undefined;
 
 		for (const task of this.pending.values()) {
 			clearTimeout(task.timer);
-			task.reject(new RendererError('libass:engine/crashed'));
+			task.reject(error);
 		}
 
 		this.pending.clear();

@@ -1,14 +1,12 @@
+import { checkWorkerStartup, serve } from './worker-startup.ts';
 import { checkCueBoundaries } from './cue-boundaries.ts';
 import { checkCanvasTiles } from './canvas-tiles.ts';
 import { checkFallbackSize } from './fallback-size.ts';
 import { checkOverlayTransitions } from './overlay-transitions.ts';
 import { readFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
 import { chromium, firefox, webkit, type Page } from 'playwright';
 
-async function measure(page: Page) {
+async function measure(page: Page, fixture: string) {
 	const errors: string[] = [];
 
 	page.on('console', (message) => {
@@ -20,55 +18,6 @@ async function measure(page: Page) {
 	page.on('pageerror', (error) =>
 		errors.push(error.message));
 
-	const server = createServer(async (req, res) => {
-		const path = req.url ?? '';
-
-		if (path === '/') {
-			res.setHeader('content-type', 'text/html');
-
-			return res.end('<!doctype html>');
-		}
-
-		if (path === '/favicon.ico') {
-			res.writeHead(204);
-
-			return res.end();
-		}
-
-		if (!/^\/(?:worker\/|fonts\/)?[a-z0-9-]+\.(?:js|ttf|wasm|data)$/iu.test(path)) {
-			res.writeHead(404);
-
-			return res.end();
-		}
-
-		const file = path === '/face.ttf'
-			? '../conformance/testdata/golden-ass/fonts/gelasio_regular.ttf'
-			: join('dist', path);
-		const type = extname(file) === '.js'
-			? 'text/javascript'
-			: 'application/' + extname(file).slice(1);
-		const bytes = await readFile(file).catch(() => undefined);
-
-		res.writeHead(bytes
-			? 200
-			: 404, { 'Content-Type': type });
-
-		res.end(bytes);
-	});
-
-	server.listen(0, '127.0.0.1');
-	await once(server, 'listening');
-
-	page.on('close', () =>
-		server.close());
-
-	const address = server.address();
-
-	if (!address || typeof address === 'string')
-		throw Error('Missing port');
-
-	await page.goto('http://127.0.0.1:' + address.port);
-	const fixture = await readFile('../conformance/testdata/golden-ass/static-dialogue/fixture.ass', 'utf8');
 	const extra = 'Dialogue: 0,0:15:00.00,0:15:00.04,Default,,0,0,0,,A short line in a later scene.\n';
 	const text = fixture + '\n' + extra.repeat(26433 - fixture.split('Dialogue:').length + 1);
 	const result = await page.evaluate(async (script) => {
@@ -198,11 +147,16 @@ try {
 	}, 15000);
 
 	try {
-		await measure(page);
+		const failNextFallback = await serve(page);
+		const fixture = await readFile('../conformance/testdata/golden-ass/static-dialogue/fixture.ass', 'utf8');
+
+		await measure(page, fixture);
 		await checkFallbackSize(page);
 		await checkCanvasTiles(page);
 		await checkOverlayTransitions(page);
 		await checkCueBoundaries(page);
+		failNextFallback();
+		await checkWorkerStartup(page, fixture);
 	} finally {
 		clearTimeout(timer);
 	}

@@ -2,15 +2,30 @@ import type { PresentationTime, RenderedFrame } from './contract.js';
 import type { EngineContext } from './engine-context.js';
 import type { Reply } from './worker/protocol.js';
 import { frameSize, nextBoundary } from './frame.js';
+import { RendererError } from './options.js';
 import { canvasFrames } from './canvas-painter.js';
 
 type Size = ReturnType<typeof frameSize>;
 type FrameId = Pick<RenderedFrame, 'token' | 'generation' | 'nextChangeAtMs'>;
 
 export class FrameRenderer {
+	private hiddenToken: number | undefined;
 	private active: Promise<RenderedFrame> | undefined;
 
 	constructor(private readonly ctx: EngineContext) {}
+
+	private hidden(base: FrameId) {
+		if (this.ctx.surface && this.hiddenToken !== base.token) {
+			this.hiddenToken = base.token;
+			this.ctx.report(new RendererError('libass:surface/too-small'));
+		}
+
+		return {
+			...base,
+			kind: 'held',
+			reason: 'surface-too-small',
+		} as const satisfies RenderedFrame;
+	}
 
 	async render(time: PresentationTime, repaint: boolean): Promise<RenderedFrame> {
 		const at = time.mediaTimeMs;
@@ -35,11 +50,9 @@ export class FrameRenderer {
 		const size = surface && frameSize(surface);
 
 		if (!size || !surface || Math.min(size.width, size.height) < limits.minSurfacePx)
-			return {
-				...base,
-				kind: 'held',
-				reason: 'surface-too-small',
-			};
+			return this.hidden(base);
+
+		this.hiddenToken = undefined;
 
 		const force = repaint || this.ctx.dirty || previous?.discontinuity !== time.discontinuity;
 

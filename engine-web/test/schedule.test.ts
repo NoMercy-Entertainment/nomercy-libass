@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
-import { ready, workerAt } from './fake-worker.js';
+import { createLibassEngine } from '../src/engine.js';
+import { testSurface } from './canvas-tiles.ts';
+import { ready, time, track, workerAt } from './fake-worker.js';
 
 const rows = readFileSync('../contract/cases/timing/schedule.txt', 'utf8')
 	.split(/\r?\n/u)
@@ -86,6 +88,41 @@ it('honours a zero tolerance override for strictly spaced draws', async () => {
 		}
 
 		expect(engine.stats().frames).toBe(1);
+	} finally {
+		await engine.close();
+	}
+});
+
+it('reports one notice per hidden interval only for an explicitly undersized surface', async () => {
+	const engine = await createLibassEngine({ governor: { minSurfacePx: 32 } });
+	const report = vi.fn();
+	const held = { kind: 'held', reason: 'surface-too-small' };
+
+	engine.on('error', report);
+
+	try {
+		await engine.loadTrack(track);
+		expect(await engine.render(time)).toMatchObject(held);
+		expect(report).not.toHaveBeenCalled();
+
+		for (const height of [31, 30, 30]) {
+			engine.setSurface(testSurface(64, height));
+			expect(await engine.render(time)).toMatchObject(held);
+		}
+
+		expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			code: 'libass:surface/too-small',
+			id: 7111,
+			severity: 'info',
+		}));
+
+		expect(engine.stats().frames).toBe(0);
+		engine.setSurface(testSurface(64, 32));
+		await engine.render(time);
+		expect(engine.stats().frames).toBe(1);
+		engine.setSurface(testSurface(64, 31));
+		expect(await engine.render(time)).toMatchObject(held);
+		expect(report).toHaveBeenCalledTimes(2);
 	} finally {
 		await engine.close();
 	}

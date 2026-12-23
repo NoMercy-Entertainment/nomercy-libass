@@ -40,6 +40,16 @@ export class WorkerRecovery {
 		this.restarts.push(now);
 	}
 
+	private stopRecovery(error: ErrorOptions['cause']) {
+		this.ctx.controller?.abort();
+		this.ctx.release();
+		this.ctx.installed = undefined;
+
+		this.ctx.report(error instanceof RendererError
+			? error
+			: new RendererError('libass:engine/crashed', error));
+	}
+
 	async install(current: number, signal: AbortSignal, retry = false) {
 		const wasReady = retry;
 
@@ -69,7 +79,7 @@ export class WorkerRecovery {
 					this.ctx.recovering = false;
 
 					if (wasReady) {
-						this.ctx.report(new RendererError('libass:engine/crashed', error));
+						this.stopRecovery(error);
 					}
 
 					throw error;
