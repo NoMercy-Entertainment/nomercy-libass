@@ -7,7 +7,32 @@ import { RendererError } from './options.js';
 export class TrackLoader {
 	constructor(private readonly ctx: EngineContext, private readonly worker: WorkerRecovery) {}
 
-	async attachFonts(current: number, signal: AbortSignal,
+	private async watchFonts(current: number, signal: AbortSignal,
+		references: () => Promise<AssetRef[]>, pending: boolean) {
+		if (signal.aborted || current !== this.ctx.token) return;
+
+		if (!pending)
+			return this.attachFonts(current, signal, references);
+
+		// This timer only reports a slow download. Drawing never waits on it.
+		const timer = setTimeout(() => {
+			if (current === this.ctx.token && this.ctx.state === 'ready') {
+				this.ctx.report(new RendererError('libass:font/late'));
+			}
+		}, this.ctx.limits.maxFontWaitMs);
+		const cancel = () => clearTimeout(timer);
+
+		signal.addEventListener('abort', cancel, { once: true });
+
+		try {
+			await this.attachFonts(current, signal, references);
+		} finally {
+			cancel();
+			signal.removeEventListener('abort', cancel);
+		}
+	}
+
+	private async attachFonts(current: number, signal: AbortSignal,
 		references: () => Promise<AssetRef[]>) {
 		const refs = await references();
 
@@ -41,11 +66,12 @@ export class TrackLoader {
 
 			if (signal.aborted || current !== this.ctx.token || !this.ctx.installed) return;
 
-			this.ctx.fonts = this.ctx.installed.fonts.length;
+			this.ctx.fonts++;
 			this.ctx.invalidate();
+			this.ctx.handlers.fontsReady.forEach((fn) => fn(current));
 		});
 
-		if (current === this.ctx.token && !signal.aborted) {
+		if (!this.ctx.fonts && current === this.ctx.token && !signal.aborted) {
 			this.ctx.handlers.fontsReady.forEach((fn) => fn(current));
 		}
 	}
@@ -131,7 +157,7 @@ export class TrackLoader {
 			this.ctx.hold(track.fonts.manifestUrl);
 		}
 
-		const { text, references } = await this.ctx.assets.start(track, local.signal);
+		const { text, references, pending } = await this.ctx.assets.start(track, local.signal);
 
 		if (local.signal.aborted)
 			throw new RendererError('libass:track/aborted');
@@ -158,7 +184,7 @@ export class TrackLoader {
 
 		this.ctx.transition('ready');
 
-		void this.attachFonts(current, local.signal, references).catch((error) => {
+		void this.watchFonts(current, local.signal, references, pending).catch((error) => {
 			if (current === this.ctx.token && !local.signal.aborted) {
 				this.ctx.report(error instanceof RendererError
 					? error

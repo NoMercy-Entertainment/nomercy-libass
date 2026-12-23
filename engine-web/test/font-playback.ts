@@ -81,7 +81,8 @@ async function measure(page: Page) {
 			release = resolve;
 		});
 		const engine = await createLibassEngine({
-			fetch: async (url) => {
+			fontTiming: { maxConcurrentDownloads: 2 },
+			fetch: async (url, _kind, signal) => {
 				calls.push({ url, elapsed: performance.now() - start });
 
 				if (url === '/sub.ass')
@@ -90,8 +91,14 @@ async function measure(page: Page) {
 				if (url === '/fonts.json') {
 					await blocked;
 
-					return new TextEncoder().encode('["face.ttf"]');
+					return new TextEncoder().encode('["face.ttf","pending.ttf"]');
 				}
+
+				// Keep an unrelated face pending until teardown. The paused cue
+				// must repaint in the first face without a second video sample.
+				if (url === '/pending.ttf')
+					return new Promise<Uint8Array>((_resolve, reject) =>
+						signal.addEventListener('abort', () => reject(Error('closed')), { once: true }));
 
 				return new Uint8Array(await (await fetch(url)).arrayBuffer());
 			},
@@ -168,7 +175,7 @@ async function measure(page: Page) {
 	});
 
 	if (!result.fallback || result.fallback === result.actual || result.stats.fonts !== 1 ||
-		result.calls.map((call) => call.url).join() !== '/sub.ass,/fonts.json,/face.ttf' ||
+		result.calls.map((call) => call.url).join() !== '/sub.ass,/fonts.json,/face.ttf,/pending.ttf' ||
 		errors.length)
 		throw Error('Expected fallback before manifest, followed by a real face on the same paused cue');
 }

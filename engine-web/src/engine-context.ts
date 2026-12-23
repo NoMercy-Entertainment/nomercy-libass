@@ -65,6 +65,7 @@ export class EngineContext {
 
 	constructor(options: LibassEngineOptions, crashed: () => void) {
 		this.limits = { ...ENGINE_DEFAULTS, ...options.governor };
+		this.limits.maxFontWaitMs = options.fontTiming?.maxFontWaitMs ?? this.limits.maxFontWaitMs;
 		this.fps = options.targetFps;
 
 		const assets = workerFiles(options.workerUrl);

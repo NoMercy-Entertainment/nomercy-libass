@@ -13,6 +13,11 @@ const network: RendererFetch = async (url, _kind, signal) => {
 	return new Uint8Array(await response.arrayBuffer());
 };
 
+function checkFontSize(bytes: Uint8Array, limit: number) {
+	if (bytes.length > limit)
+		throw new RendererError('libass:font/unreadable');
+}
+
 export class Assets {
 	constructor(private options: LibassEngineOptions,
 		private report: (error: RendererError) => void) {}
@@ -101,7 +106,11 @@ export class Assets {
 			return refs;
 		};
 
-		return { text, references };
+		return {
+			text,
+			references,
+			pending: Boolean(manifest || fonts?.urls?.length || this.options.fallbackFonts?.length),
+		};
 	}
 
 	async resolve(track: TrackInput, signal: AbortSignal) {
@@ -159,8 +168,7 @@ export class Assets {
 
 		try {
 			const bytes = await this.bytes(url, 'font', signal, async (data) => {
-				if (data.length > limit)
-					throw new RendererError('libass:engine/out-of-memory');
+				checkFontSize(data, limit);
 
 				const buffer = data.buffer instanceof ArrayBuffer && !data.byteOffset &&
 					data.length === data.buffer.byteLength
@@ -191,6 +199,7 @@ export class Assets {
 
 			// A validated cache hit bypasses the callback above.
 			if (!reserved) {
+				checkFontSize(bytes, limit);
 				reserve(bytes.length);
 			}
 

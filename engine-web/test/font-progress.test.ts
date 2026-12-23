@@ -1,0 +1,151 @@
+import { expect, it, vi } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { createLibassEngine, memoryStorage } from '../src/index.js';
+import { track } from './fake-worker.js';
+
+function pendingFont() {
+	let complete = (_bytes: Uint8Array) => {};
+	const bytes = new Promise<Uint8Array>((resolve) => {
+		complete = resolve;
+	});
+
+	return { bytes, complete };
+}
+
+it('announces each installed face before slower siblings and reports a late batch only once', async () => {
+	const face = new Uint8Array(await readFile('../native/fonts/default.ttf'));
+
+	// Keep the clock independent of the platform's asynchronous cache digest.
+	vi.stubGlobal('crypto', undefined);
+	const slow = pendingFont();
+	const engine = await createLibassEngine({
+		fetch: async (url) =>
+			url === 'slow.ttf'
+				? slow.bytes
+				: face,
+		fontTiming: { maxFontWaitMs: 40, maxConcurrentDownloads: 2 },
+	});
+	const ready: number[] = [];
+	const report = vi.fn();
+
+	engine.on('error', report);
+
+	engine.on('fontsReady', () =>
+		ready.push(engine.stats().fonts));
+
+	await engine.loadTrack({ ...track, fonts: { urls: ['slow.ttf', 'fast.ttf'] } });
+	await vi.advanceTimersByTimeAsync(39);
+	expect(ready).toEqual([1]);
+	expect(report).not.toHaveBeenCalled();
+	await vi.advanceTimersByTimeAsync(1);
+
+	expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+		code: 'libass:font/late',
+		severity: 'warning',
+		id: 7101,
+	}));
+
+	await vi.advanceTimersByTimeAsync(5000);
+	expect(report.mock.calls).toHaveLength(1);
+	expect(engine.state()).toBe('ready');
+	slow.complete(face);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(ready).toEqual([1, 2]);
+	await engine.close();
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['clear', 'replace', 'close'])('cancels the pending font warning on %s', async (action) => {
+	const slow = pendingFont();
+	const engine = await createLibassEngine({
+		fetch: async () => slow.bytes,
+		governor: { maxFontWaitMs: 50 },
+	});
+	const report = vi.fn();
+
+	engine.on('error', report);
+	await engine.loadTrack({ ...track, fonts: { manifestUrl: 'fonts.json' } });
+	await vi.advanceTimersByTimeAsync(49);
+	expect(vi.getTimerCount()).toBe(1);
+
+	if (action === 'clear') {
+		await engine.clearTrack();
+	} else if (action === 'replace') {
+		await engine.loadTrack(track);
+	} else {
+		await engine.close();
+	}
+
+	expect(vi.getTimerCount()).toBe(0);
+	slow.complete(new TextEncoder().encode('[]'));
+	await vi.advanceTimersByTimeAsync(100);
+	expect(report).not.toHaveBeenCalled();
+	await engine.close();
+});
+
+it.each([
+	['missing.ttf', 7100, 'missing'],
+	['broken.ttf', 7102, 'unreadable'],
+	['oversize.ttf', 7102, 'unreadable'],
+	['fonts.json', 7103, 'manifest-invalid'],
+] as const)('reports %s once without losing the fallback', async (file, id, reason) => {
+	const engine = await createLibassEngine({
+		governor: { maxFontBytes: 4 },
+		fetch: async (url) => {
+			if (url === 'missing.ttf')
+				throw Error('404');
+
+			return new TextEncoder().encode(url === 'oversize.ttf'
+				? '12345'
+				: '{}');
+		},
+	});
+	const report = vi.fn();
+
+	engine.on('error', report);
+	const fonts = file === 'fonts.json'
+		? { manifestUrl: file }
+		: { urls: [file] };
+
+	await engine.loadTrack({ ...track, fonts });
+	await vi.advanceTimersByTimeAsync(0);
+
+	expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+		code: 'libass:font/' + reason,
+		id,
+		severity: 'warning',
+	}));
+
+	expect(engine.state()).toBe('ready');
+	expect(engine.stats().fonts).toBe(0);
+	expect(vi.getTimerCount()).toBe(0);
+	await engine.close();
+});
+
+it('applies the per-file limit to a face cached by another renderer', async () => {
+	const face = new Uint8Array(await readFile('../native/fonts/default.ttf'));
+	const storage = memoryStorage(face.length);
+	const fetch = vi.fn(async () => face);
+	const input = { ...track, fonts: { urls: ['cached.ttf'] } };
+	const first = await createLibassEngine({ storage, fetch });
+	const loaded = new Promise<number>((resolve) => first.on('fontsReady', resolve));
+
+	await first.loadTrack(input);
+	await loaded;
+	expect((await storage.get('cached.ttf'))?.faces.length).toBeGreaterThan(0);
+	await first.close();
+	const second = await createLibassEngine({
+		storage,
+		fetch,
+		governor: { maxFontBytes: face.length - 1 },
+	});
+	const report = vi.fn();
+
+	second.on('error', report);
+	await second.loadTrack(input);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(fetch).toHaveBeenCalledOnce();
+	expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 7102 }));
+	expect(second.stats().fonts).toBe(0);
+	await second.close();
+});
