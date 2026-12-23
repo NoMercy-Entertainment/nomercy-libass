@@ -12,6 +12,7 @@ on:
       - 'engine-api/**'
       - 'engine-kmp/build.gradle.kts'
       - 'engine-kmp/src/commonMain/**'
+      - 'engine-kmp/src/commonTest/**'
       - 'engine-kmp/src/jvmAndroidMain/**'
       - 'engine-kmp/src/jvmMain/**'
       - 'engine-kmp/src/jvmTest/**'
@@ -39,8 +40,13 @@ jobs:
           bash native/scripts/build-apple.sh --macos-arm64-only
           mkdir -p native/build/runtime
           cp -R native/build/prefix/apple/lib/desktop native/build/runtime/
-      - name: Verify the shared rendering hashes
-        run: bash gradlew :engine-kmp:jvmTest --tests 'tv.nomercy.libass.MaskTest' --info --no-daemon
+      - name: Verify the shared rendering hashes and cue boundaries
+        env:
+          NOMERCY_REQUIRE_LIBASS: '1'
+        run: |
+          bash gradlew :engine-kmp:jvmTest --info --no-daemon \
+            --tests 'tv.nomercy.libass.MaskTest' \
+            --tests 'tv.nomercy.player.video.ass.JvmAssRenderGateTest'
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:

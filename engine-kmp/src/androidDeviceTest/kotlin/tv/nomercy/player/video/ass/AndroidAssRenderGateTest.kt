@@ -10,22 +10,12 @@ package tv.nomercy.player.video.ass
 
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Test
-import tv.nomercy.player.video.subtitles.AssFrame
 import tv.nomercy.player.video.subtitles.AssImage
 import tv.nomercy.player.video.subtitles.AssRenderer
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
-private const val FRAME_WIDTH = 1920
-private const val FRAME_HEIGHT = 1080
-
-// The libass gate on Android: does one real cue rasterize visible pixels.
-//
-// Not "libass initialized" and not "the renderer returned an object". A libass
-// binding that loads, accepts a track and draws nothing is the exact failure
-// this slice exists to rule out, and every one of those steps succeeds while it
-// happens.
+// Exercise the Android binding with the instrumented application's context.
 class AndroidAssRenderGateTest {
 	private fun renderer(): AssRenderer {
 		val context = AssPlatformContext(InstrumentationRegistry.getInstrumentation().targetContext)
@@ -36,58 +26,19 @@ class AndroidAssRenderGateTest {
 	}
 
 	@Test
-	fun oneCueRasterizesVisiblePixelsAtItsOwnTimestamp() {
-		val renderer: AssRenderer = renderer()
-		try {
-			renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
-			renderer.loadTrack(skeletonAss())
-
-			val frame: AssFrame =
-				assertNotNull(
-					renderer.render(INSIDE_CUE_MILLIS),
-					"libass drew nothing inside the cue's own time range",
-				)
-
-			assertTrue(frame.images.isNotEmpty(), "the frame carried no images")
-			assertTrue(
-				frame.images.any { image -> image.pixels.any { it.toInt() != 0 } },
-				"every image was fully transparent: the cue laid out but never rasterized",
-			)
-		} finally {
-			renderer.release()
-		}
-	}
+	fun oneCueRasterizesVisiblePixelsAtItsOwnTimestamp() = renderer().verifyVisibleCue()
 
 	@Test
-	fun nothingIsDrawnBeforeTheCueStarts() {
-		// A renderer that draws the cue permanently passes the test above and
-		// shows a subtitle over the whole film.
-		val renderer: AssRenderer = renderer()
-		try {
-			renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
-			renderer.loadTrack(skeletonAss())
-
-			val frame: AssFrame? = renderer.render(BEFORE_CUE_MILLIS)
-
-			assertEquals(emptyList(), frame?.images.orEmpty(), "a cue drew before its start time")
-		} finally {
-			renderer.release()
-		}
-	}
+	fun nothingIsDrawnBeforeTheCueStarts() = renderer().verifyBeforeCue()
 
 	@Test
-	fun aReleasedRendererDrawsNothingRatherThanCrashing() {
-		// The binding frees its native contexts in a finalizer, so a render call
-		// after release is a native crash reported against whatever app was
-		// running. Refusing the call is the only thing this layer can do about
-		// it, and it has to actually do it.
-		val renderer: AssRenderer = renderer()
-		renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
-		renderer.loadTrack(skeletonAss())
-		renderer.release()
+	fun cueClearsAtItsEndAndReturnsAfterSeekingBack() = renderer().verifyCueBoundary()
 
-		assertEquals(null, renderer.render(INSIDE_CUE_MILLIS))
-	}
+	@Test
+	fun theImagesCarryCoverageAndAPosition() = renderer().verifyImageLayout()
+
+	@Test
+	fun aReleasedRendererDrawsNothingRatherThanCrashing() = renderer().verifyReleased()
 
 	@Test
 	fun theCuesFontNameChangesWhatIsDrawn() {
@@ -124,7 +75,7 @@ class AndroidAssRenderGateTest {
 		val renderer: AssRenderer = renderer()
 		try {
 			attach?.let { renderer.addFont(font, it) }
-			renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
+			renderer.frameSize(GATE_WIDTH, GATE_HEIGHT)
 			renderer.loadTrack(skeletonAss(font))
 			return renderer.render(INSIDE_CUE_MILLIS)?.images.orEmpty()
 		} finally {

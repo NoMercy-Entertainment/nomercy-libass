@@ -41,7 +41,10 @@ internal object LibassRequirement {
 	// tells them apart.
 	fun rendererOrSkip(): AssRenderer? {
 		val reason: String? = AssRenderers.whyUnavailable()
-		if (reason == null) return AssRenderers.create(AssPlatformContext())
+		if (reason == null) {
+			return AssRenderers.create(AssPlatformContext())
+				?: fail("libass reported availability but failed to create a renderer")
+		}
 
 		if (isRequired()) {
 			fail("libass was required on this host and is not usable: $reason")
