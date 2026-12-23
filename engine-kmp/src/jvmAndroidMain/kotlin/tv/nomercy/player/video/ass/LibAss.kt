@@ -23,7 +23,7 @@ import com.sun.jna.Structure
 // Every pointer is opaque. The structs behind ASS_Library, ASS_Renderer and
 // ASS_Track are private to libass, and reaching into them is how a binding
 // breaks on a point release.
-internal interface LibAss : Library {
+internal interface LibAss : LibAssSettings {
 	companion object {
 		private val upperCase = Regex("[A-Z]")
 		private val symbols =
@@ -52,6 +52,30 @@ internal interface LibAss : Library {
 
 	fun assRendererDone(renderer: Pointer)
 
+	// Drops every font added to the library. A queue advancing to a title with
+	// its own attached fonts otherwise resolves against the previous one's, and
+	// that failure is silent: the cue renders in a face that exists rather than
+	// the one the disc carried.
+	fun assClearFonts(library: Pointer)
+
+	fun assReadMemory(
+		library: Pointer,
+		buf: ByteArray,
+		bufSize: Int,
+		codepage: String?,
+	): Pointer?
+
+	fun assFreeTrack(track: Pointer)
+
+	fun assRenderFrame(
+		renderer: Pointer,
+		track: Pointer,
+		now: Long,
+		detectChange: IntArray?,
+	): Pointer?
+}
+
+internal interface LibAssSettings : Library {
 	fun assSetExtractFonts(
 		library: Pointer,
 		enabled: Int,
@@ -87,9 +111,9 @@ internal interface LibAss : Library {
 		renderer: Pointer,
 		defaultFont: String?,
 		defaultFamily: String?,
-		defaultFontProvider: Int,
-		config: String?,
-		update: Int,
+		defaultFontProvider: Int = FONT_PROVIDER_NONE,
+		config: String? = null,
+		update: Int = 1,
 	)
 
 	// The same two limits Android's tiers set. libass defaults to 128MB of
@@ -104,28 +128,6 @@ internal interface LibAss : Library {
 		glyphMax: Int,
 		bitmapMaxMegabytes: Int,
 	)
-
-	// Drops every font added to the library. A queue advancing to a title with
-	// its own attached fonts otherwise resolves against the previous one's, and
-	// that failure is silent: the cue renders in a face that exists rather than
-	// the one the disc carried.
-	fun assClearFonts(library: Pointer)
-
-	fun assReadMemory(
-		library: Pointer,
-		buf: ByteArray,
-		bufSize: Int,
-		codepage: String?,
-	): Pointer?
-
-	fun assFreeTrack(track: Pointer)
-
-	fun assRenderFrame(
-		renderer: Pointer,
-		track: Pointer,
-		now: Long,
-		detectChange: IntArray?,
-	): Pointer?
 }
 
 // The head of a linked list of rasterized runs, in libass's own field order.
@@ -164,8 +166,7 @@ internal open class AssImageStruct(
 	}
 }
 
-// AUTODETECT, which is CoreText on macOS and fontconfig on Linux. Both find the
-// system's fonts, which is what a subtitle naming a common family needs.
+// Use only the bundled fallback and attached fonts, independent of system providers.
 internal const val FONT_PROVIDER_NONE: Int = 0
 
 // ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE: ass_set_font_scale on dialogue only.

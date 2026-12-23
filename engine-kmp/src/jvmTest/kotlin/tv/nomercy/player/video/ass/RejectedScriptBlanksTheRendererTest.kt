@@ -9,8 +9,16 @@
 package tv.nomercy.player.video.ass
 
 import com.sun.jna.Pointer
+import kotlinx.coroutines.test.runTest
+import tv.nomercy.libass.Failure
+import tv.nomercy.libass.LibassEngine
+import tv.nomercy.libass.RendererError
+import tv.nomercy.libass.TrackInput
+import tv.nomercy.libass.TrackSource
 import java.lang.reflect.Proxy
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -57,11 +65,46 @@ class RejectedScriptBlanksTheRendererTest {
 		assertTrue(parser.reads == 1, "drawing a frame parsed the script again; reads=${parser.reads}")
 	}
 
+	@Test
+	fun memoryFailureDuringNativeParseIsReportedOnceAndNeverRetriedByDrawing() =
+		runTest {
+			val parser = ScriptedParser(emptySet(), exhausted = true)
+			val renderer = NativeAssRenderer(parser.lib(), Pointer(LIBRARY), glyphMax = 1, bitmapCacheMegabytes = 1)
+			val engine = LibassEngine(renderer) { _, _ -> error("Inline track must not be fetched") }
+			try {
+				val failure =
+					assertFailsWith<RendererError> {
+						engine.loadTrack(TrackInput("large", TrackSource.Text(GOOD)))
+					}
+				assertEquals(Failure.ENGINE_OUT_OF_MEMORY, failure.failure)
+				assertFalse(renderer.hasTrack())
+				repeat(3) { assertNull(renderer.render(it.toLong())) }
+				assertEquals(1, parser.reads)
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun exhaustedNativeParserCannotRetainBytesForASecondAttempt() {
+		val parser = ScriptedParser(emptySet(), exhausted = true)
+		val renderer = NativeAssRenderer(parser.lib(), Pointer(LIBRARY), glyphMax = 1, bitmapCacheMegabytes = 1)
+		try {
+			assertFailsWith<OutOfMemoryError> { renderer.loadTrack(GOOD) }
+			assertFalse(renderer.hasTrack())
+			assertNull(renderer.render(1L))
+			assertEquals(1, parser.reads)
+		} finally {
+			renderer.release()
+		}
+	}
+
 	// The parts of libass this renderer touches, answering "no" to every script
 	// it was not told to accept. Pointers are opaque tokens here; nothing reads
 	// through them because ass_render_frame answers an empty list.
 	private class ScriptedParser(
 		private val accepts: Set<String>,
+		private val exhausted: Boolean = false,
 	) {
 		var reads: Int = 0
 			private set
@@ -75,6 +118,7 @@ class RejectedScriptBlanksTheRendererTest {
 					"assRendererInit" -> Pointer(RENDERER)
 					"assReadMemory" -> {
 						reads++
+						if (exhausted) throw OutOfMemoryError("ass_read_memory")
 						val script = String(args[1] as ByteArray, 0, args[2] as Int)
 						if (script in accepts) Pointer(TRACK) else null
 					}

@@ -9,7 +9,6 @@
 package tv.nomercy.player.video.ass
 
 import com.sun.jna.Pointer
-import tv.nomercy.player.video.ass.render.RenderGeometry
 import tv.nomercy.player.video.subtitles.AssFrame
 import tv.nomercy.player.video.subtitles.AssRenderer
 import tv.nomercy.player.video.subtitles.AssSize
@@ -48,23 +47,11 @@ internal class NativeAssRenderer(
 	override fun droppedRenders(): Long = dropped.get()
 
 	private var renderer: Pointer? = null
-	private var track: Pointer? = null
-
-	// Bytes, not a String: a 72 MB script is 144 MB as UTF-16, and this copy is
-	// kept for the whole time the track is loaded.
-	private var trackBytes: ByteArray? = null
-	private var staticSpans: StaticAssSpans? = null
+	private val source = NativeAssTrack(lib, library)
+	private val geometry = NativeAssGeometry(lib)
+	private val arrivals = NativeFontQueue()
 	private var lastTime = 0L
 	private var lastStill: AssFrame? = null
-	private var width: Int = 0
-	private var height: Int = 0
-
-	// Zero until a host or a track says otherwise, and zero means "the frame",
-	// which is libass's own default rather than a guess of ours.
-	private var storageWidth: Int = 0
-	private var storageHeight: Int = 0
-	private var hostStorage: Boolean = false
-	private var fontScale: Double = 1.0
 	private val fallback = FallbackFamily()
 	private var drawingGroups: AssDrawingGroups? = null
 	private var grouped: GroupedMasks? = null
@@ -79,26 +66,11 @@ internal class NativeAssRenderer(
 	private var fontsDirty = false
 	private var released: Boolean = false
 
-	// A loader waiting on the native image list cannot fetch the next
-	// font. Conversely a GL draw which loses tryLock to addFont can go
-	// blank. Hand off a bounded set to the next direct draw instead.
-	// Never wait on the native lock while holding this monitor.
-	private val arrivals = mutableListOf<Pair<String, ByteArray>>()
-	private var directDelivery = false
-
 	override fun addFont(
 		name: String,
 		data: ByteArray,
 	) {
-		synchronized(arrivals) {
-			if (directDelivery &&
-				arrivals.size < MAX_ARRIVALS &&
-				data.size <= MAX_ARRIVAL_BYTES - arrivals.sumOf { it.second.size }
-			) {
-				arrivals.add(name to data.copyOf())
-				return
-			}
-		}
+		if (arrivals.offer(name, data)) return
 		// Large fonts and full batches retain the synchronous path and
 		// registration order without increasing the queue's memory limit.
 		lock.withLock {
@@ -111,20 +83,8 @@ internal class NativeAssRenderer(
 	// Only the native lock owner may drain pending fonts. Detach first so
 	// font I/O can continue while libass consumes the previous batch.
 	private fun receiveFonts(direct: Boolean) {
-		val batch =
-			synchronized(arrivals) {
-				directDelivery = direct
-				if (arrivals.isEmpty()) return
-				arrivals.toList().also { arrivals.clear() }
-			}
-		for ((name, data) in batch) registerFont(name, data)
+		for ((name, data) in arrivals.take(direct)) registerFont(name, data)
 	}
-
-	private fun discardArrivals() =
-		synchronized(arrivals) {
-			directDelivery = false
-			arrivals.clear()
-		}
 
 	private fun registerFont(
 		name: String,
@@ -146,7 +106,7 @@ internal class NativeAssRenderer(
 	override fun clearFonts(): Unit =
 		lock.withLock {
 			if (released) return
-			discardArrivals()
+			arrivals.clear()
 			// ass_clear_fonts requires every track and renderer to be released first.
 			disposeRenderer()
 			fontsDirty = false
@@ -154,11 +114,7 @@ internal class NativeAssRenderer(
 			fallback.clear()
 		}
 
-	// Read off the content it was last handed, which it already keeps. An empty
-	// script is how this renderer is told to draw nothing, and without a way to
-	// ask, the layer could not tell "no cue due" from "no track at all" and kept
-	// the last rasterised frame painted over the next film.
-	override fun hasTrack(): Boolean = lock.withLock { trackBytes != null }
+	override fun hasTrack(): Boolean = lock.withLock { source.present }
 
 	override fun loadTrack(assContent: String): Unit = loadTrackBytes(assContent.encodeToByteArray())
 
@@ -167,50 +123,22 @@ internal class NativeAssRenderer(
 		lock.withLock {
 			if (released) return
 			receiveFonts(direct = false)
-			// Only the header is decoded; the guard and the PlayRes keys live there.
-			val header: String = content.assHeader()
-			// Structural gate before ass_read_memory — see AssContentGuard.
-			if (!looksLikeAssScript(header)) {
-				staticSpans = null
-				trackBytes = null
-				disposeTrack()
-				return
-			}
+			disposeTrack()
+			source.forget()
+			val header = content.assHeader()
+			if (!looksLikeAssScript(header)) return
 			fallback.select(header)
 			fontsDirty = renderer != null
-			trackBytes = content
-			// Primed from the script, because one title ships tracks authored in
-			// different spaces — No Game No Life's alternative track is 1280x720
-			// where its full one is 1920x1080 — and a storage size left on the
-			// previous track's value lays the new one out in the wrong coordinates.
-			if (!hostStorage) {
-				val primed: Pair<Int, Int>? =
-					RenderGeometry.primeStorageFromScript(
-						playRes(header, "PlayResX:"),
-						playRes(header, "PlayResY:"),
-					)
-				storageWidth = primed?.first ?: 0
-				storageHeight = primed?.second ?: 0
-			}
-			disposeTrack()
-			// Parsed now, on the caller's thread, and not on the first frame. The
-			// parse used to be lazy inside render(): a script that passed the
-			// structural gate and was then refused by libass left hasTrack() true
-			// with nothing to draw, so the layer read the null from render() as
-			// "nothing changed" and kept the previous track's last cue on screen,
-			// re-trying the parse on every frame. A refusal is a track of none.
-			staticSpans = StaticAssSpans.index(content)
-			if (activeTrack() == null) return
-			if (parallelMasks && bitmapCacheMegabytes == 8 && staticSpans != null) {
+			geometry.prime(header)
+			if (!source.load(content)) return
+			val allowGroups = parallelMasks && bitmapCacheMegabytes == TV_CACHE_MIB
+			if (allowGroups && source.spans != null) {
 				drawingGroups = AssDrawingGroups.index(content)
 			}
-			renderer?.let { applySize(it) }
+			renderer?.let(geometry::applySize)
 		}
 
-	override fun storageSize(): AssSize? =
-		lock.withLock {
-			if (storageWidth > 0 && storageHeight > 0) AssSize(storageWidth, storageHeight) else null
-		}
+	override fun storageSize(): AssSize? = lock.withLock { geometry.storage() }
 
 	override fun storageSize(
 		width: Int,
@@ -223,25 +151,9 @@ internal class NativeAssRenderer(
 			lastStill = null
 			directOwner = null
 			releaseGroups()
-			hostStorage = width > 0 && height > 0
-			storageWidth = width.coerceAtLeast(0)
-			storageHeight = height.coerceAtLeast(0)
-			renderer?.let { applySize(it) }
+			geometry.storage(width, height)
+			renderer?.let(geometry::applySize)
 		}
-
-	// The header only. The full parse walks thirteen thousand events on a track
-	// like this one, and this runs on the thread that is about to draw a frame.
-	private fun playRes(
-		header: String,
-		key: String,
-	): Int =
-		header
-			.lineSequence()
-			.take(HEADER_LINES)
-			.firstOrNull { it.trimStart().startsWith(key, ignoreCase = true) }
-			?.substringAfter(':')
-			?.trim()
-			?.toIntOrNull() ?: 0
 
 	override fun fontScale(scale: Double): Unit =
 		lock.withLock {
@@ -249,8 +161,8 @@ internal class NativeAssRenderer(
 			lastStill = null
 			directOwner = null
 			releaseGroups()
-			fontScale = scale
-			renderer?.let { applyFontScale(it) }
+			geometry.scale(scale)
+			renderer?.let(geometry::applyFontScale)
 		}
 
 	override fun frameSize(
@@ -262,9 +174,8 @@ internal class NativeAssRenderer(
 			lastStill = null
 			directOwner = null
 			releaseGroups()
-			this.width = width.coerceAtLeast(1)
-			this.height = height.coerceAtLeast(1)
-			renderer?.let { applySize(it) }
+			geometry.frame(width, height)
+			renderer?.let(geometry::applySize)
 		}
 
 	// Called every drawn frame, on the same dispatcher a subtitle switch's
@@ -287,11 +198,11 @@ internal class NativeAssRenderer(
 			receiveFonts(direct = false)
 			val fontsChanged = fontsDirty
 			val target: Pointer = activeRenderer() ?: return null
-			val loaded: Pointer = activeTrack() ?: return null
+			val loaded: Pointer = source.active() ?: return null
 
 			releaseGroups()
 			setBudget(target, bitmapCacheMegabytes)
-			val spans = staticSpans
+			val spans = source.spans
 			val previous = lastStill
 			if (previous != null && spans?.sameStill(lastTime, timeMillis) == true) return previous
 			lastStill = null
@@ -360,11 +271,11 @@ internal class NativeAssRenderer(
 		ms: Long,
 	): Boolean =
 		directOwner === id &&
-			staticSpans === index &&
+			source.spans === index &&
 			!comparisonAhead &&
 			!fontsDirty &&
 			index.sameStill(lastTime, ms) &&
-			synchronized(arrivals) { arrivals.isEmpty() }
+			arrivals.isEmpty()
 
 	internal fun cachePreview(
 		id: Any,
@@ -375,7 +286,7 @@ internal class NativeAssRenderer(
 	): (() -> Long?)? {
 		if (!lock.tryLock()) return null
 		try {
-			val index = staticSpans ?: return null
+			val index = source.spans ?: return null
 			if (!ready(id, index, ms) || queue?.hasLaterStill(ms) == true) return null
 			val clips =
 				if (cache?.adaptive == true &&
@@ -404,7 +315,7 @@ internal class NativeAssRenderer(
 				if (still != null) {
 					null
 				} else {
-					if (bitmapCacheMegabytes != 8 || width != 1920 || height != 1080) return null
+					if (bitmapCacheMegabytes != TV_CACHE_MIB || !geometry.fullHd) return null
 					cache?.samples(ms, next) ?: return null
 				}
 			val job = Preview(id, index, ms, next, cache, samples, clips, save)
@@ -430,7 +341,7 @@ internal class NativeAssRenderer(
 			}
 			try {
 				val target = checkNotNull(renderer)
-				val loaded = checkNotNull(track)
+				val loaded = checkNotNull(source.pointer)
 				comparisonAhead = true
 				val samples = job.samples
 				if (job.clips != null && job.save != null) {
@@ -438,7 +349,7 @@ internal class NativeAssRenderer(
 					for (pts in job.clips) {
 						if (job.cancelled ||
 							System.nanoTime() - began >= 300_000_000L ||
-							synchronized(arrivals) { arrivals.isNotEmpty() }
+							!arrivals.isEmpty()
 						) {
 							return null
 						}
@@ -459,7 +370,7 @@ internal class NativeAssRenderer(
 						// next one when a real draw is waiting or a font arrived.
 						if (job.cancelled ||
 							System.nanoTime() - began >= 200_000_000L ||
-							synchronized(arrivals) { arrivals.isNotEmpty() }
+							!arrivals.isEmpty()
 						) {
 							break
 						}
@@ -479,7 +390,7 @@ internal class NativeAssRenderer(
 
 	// A speculative draw borrows the native renderer for one timestamp
 	// only. Owner publication follows any geometry, track or font change.
-	internal fun acceptsMasks(id: Any): Boolean = directOwner === id && synchronized(arrivals) { arrivals.isEmpty() }
+	internal fun acceptsMasks(id: Any): Boolean = directOwner === id && arrivals.isEmpty()
 
 	private val pressure = RasterPressure()
 
@@ -494,16 +405,15 @@ internal class NativeAssRenderer(
 		ms: Long,
 	): Boolean =
 		!parallelMasks &&
-			bitmapCacheMegabytes == 8 &&
+			bitmapCacheMegabytes == TV_CACHE_MIB &&
 			acceptsMasks(id) &&
-			width == 1920 &&
-			height == 1080 &&
-			(staticSpans?.nearBurst(ms) == true || pressure.covers(id, ms))
+			geometry.fullHd &&
+			(source.spans?.nearBurst(ms) == true || pressure.covers(id, ms))
 
 	internal fun shouldStartAhead(
 		id: Any,
 		ms: Long,
-	): Boolean = canReadAhead(id, ms) && (staticSpans?.sameStill(ms, ms) == false || pressure.covers(id, ms))
+	): Boolean = canReadAhead(id, ms) && (source.spans?.sameStill(ms, ms) == false || pressure.covers(id, ms))
 
 	internal fun copyAhead(
 		id: Any,
@@ -515,7 +425,7 @@ internal class NativeAssRenderer(
 		try {
 			if (!canReadAhead(id, ms)) return -1
 			val target = renderer ?: return -1
-			val loaded = track ?: return -1
+			val loaded = source.pointer ?: return -1
 			comparisonAhead = true
 			val image = lib.assRenderFrame(target, loaded, ms, change)
 			return copy(Pointer.nativeValue(image))
@@ -540,7 +450,7 @@ internal class NativeAssRenderer(
 				if (!repaint &&
 					id === job.owner &&
 					job.spans.sameStill(job.ms, ms) &&
-					synchronized(arrivals) { arrivals.isEmpty() }
+					arrivals.isEmpty()
 				) {
 					return true
 				}
@@ -566,7 +476,7 @@ internal class NativeAssRenderer(
 			val plan = drawingGroups
 			val monitor =
 				cache?.adaptive == true &&
-					bitmapCacheMegabytes == 8 &&
+					bitmapCacheMegabytes == TV_CACHE_MIB &&
 					!parallelMasks &&
 					queue != null &&
 					sameOwner
@@ -579,13 +489,12 @@ internal class NativeAssRenderer(
 			val eligible =
 				plan != null &&
 					replaceGroups != null &&
-					limit == 15 &&
+					limit == GROUP_CACHE_MIB &&
 					cache?.adaptive == true &&
-					width == 1920 &&
-					height == 1080 &&
+					geometry.fullHd &&
 					plan.near(ms)
 			if (grouped != null && !eligible) releaseGroups()
-			val intervals = staticSpans
+			val intervals = source.spans
 			if (same && intervals?.sameStill(lastTime, ms) == true) return true
 			if (sameOwner && intervals != null && queue?.restoreStill(intervals, ms) == true) {
 				// A stored still has no native comparison baseline. Permit
@@ -599,7 +508,7 @@ internal class NativeAssRenderer(
 			lastStill = null
 			imageReader.clear()
 			val target = if (released) null else activeRenderer()
-			val loaded = if (target == null) null else activeTrack()
+			val loaded = if (target == null) null else source.active()
 			if (target == null || loaded == null) {
 				replace(0L)
 				return true
@@ -645,8 +554,8 @@ internal class NativeAssRenderer(
 				grouped =
 					GroupedMasks.create(lib, library, plan) { part ->
 						refreshFonts(part)
-						applyFontScale(part)
-						applySize(part)
+						geometry.applyFontScale(part)
+						geometry.applySize(part)
 					}
 			}
 			grouped?.let { return it.draw(ms) }
@@ -661,24 +570,11 @@ internal class NativeAssRenderer(
 
 	private val imageReader = AssImageReader()
 
-	private fun applySize(target: Pointer) {
-		if (width == 0 || height == 0) return
-		val storedWidth: Int = if (storageWidth > 0) storageWidth else width
-		val storedHeight: Int = if (storageHeight > 0) storageHeight else height
-		lib.assSetStorageSize(target, storedWidth, storedHeight)
-		lib.assSetFrameSize(target, width, height)
-	}
-
-	private fun applyFontScale(target: Pointer) {
-		lib.assSetSelectiveStyleOverrideEnabled(target, OVERRIDE_SELECTIVE_FONT_SCALE)
-		lib.assSetFontScale(target, fontScale)
-	}
-
 	// Refresh the selector once for all fonts that arrived between pictures.
 	// ass_set_fonts clears the glyph and bitmap caches while keeping the parsed
 	// track, its embedded fonts, the geometry and the viewer's scale intact.
 	private fun refreshFonts(target: Pointer) {
-		lib.assSetFonts(target, FallbackFont.path, fallback.family("sans-serif"), FONT_PROVIDER_NONE, null, 1)
+		lib.assSetFonts(target, FallbackFont.path, fallback.family("sans-serif"))
 		fontsDirty = false
 	}
 
@@ -699,32 +595,10 @@ internal class NativeAssRenderer(
 		// eviction sends FreeType back over a glyph it already had.
 		lib.assSetCacheLimits(created, glyphMax, bitmapCacheMegabytes)
 		appliedMiB = bitmapCacheMegabytes
-		applyFontScale(created)
-		applySize(created)
+		geometry.applyFontScale(created)
+		geometry.applySize(created)
 		renderer = created
 		return created
-	}
-
-	// The parsed track belongs to the library. Clearing fonts releases the track.
-	//
-	// A refusal drops the content as well, so hasTrack() says false and the
-	// layer blanks instead of freezing the last cue.
-	private fun activeTrack(): Pointer? {
-		track?.let { return it }
-
-		val content: ByteArray = trackBytes ?: return null
-		// Backstop for whatever looksLikeAssScript doesn't catch — JNA exceptions are catchable here.
-		val loaded: Pointer? =
-			runCatching {
-				lib.assReadMemory(library, content, content.size, null)
-			}.getOrNull()
-		if (loaded == null) {
-			staticSpans = null
-			trackBytes = null
-			return null
-		}
-		track = loaded
-		return loaded
 	}
 
 	private fun disposeTrack() {
@@ -734,8 +608,7 @@ internal class NativeAssRenderer(
 		lastStill = null
 		directOwner = null
 		imageReader.clear()
-		track?.let { lib.assFreeTrack(it) }
-		track = null
+		source.dispose()
 	}
 
 	private fun disposeRenderer() {
@@ -748,19 +621,14 @@ internal class NativeAssRenderer(
 		lock.withLock {
 			if (released) return
 			released = true
-			discardArrivals()
+			arrivals.clear()
 			disposeRenderer()
-			staticSpans = null
-			trackBytes = null
+			source.forget()
 			lib.assLibraryDone(library)
 		}
 
 	private companion object {
-		const val MAX_ARRIVALS = 8
-		const val MAX_ARRIVAL_BYTES = 2 * 1024 * 1024
-
-		// Every ASS header ends well inside this; [Events] on the densest track
-		// here is line 40.
-		const val HEADER_LINES = 200
+		const val TV_CACHE_MIB = 8
+		const val GROUP_CACHE_MIB = 15
 	}
 }
