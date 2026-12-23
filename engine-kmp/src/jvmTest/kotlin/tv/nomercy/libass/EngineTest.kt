@@ -9,6 +9,7 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import tv.nomercy.player.video.ass.AssPlatformContext
@@ -148,9 +149,9 @@ class EngineTest {
 		}
 
 	@Test
+	@OptIn(ExperimentalCoroutinesApi::class)
 	fun rendersWhileTheManifestIsBlockedAndRedrawsThePausedCue() =
 		runTest {
-			val started = CompletableDeferred<Unit>()
 			val release = CompletableDeferred<Unit>()
 			val face = checkNotNull(EngineTest::class.java.getResourceAsStream("/default.ttf")).use { it.readBytes() }
 			val renderer =
@@ -158,7 +159,6 @@ class EngineTest {
 					when (url) {
 						"sub.ass" -> fixture(STATIC_SCRIPT).replace(FALLBACK_FACE, "Display").encodeToByteArray()
 						"https://example.test/fonts.json" -> {
-							started.complete(Unit)
 							release.await()
 							"""["one.ttf"]""".encodeToByteArray()
 						}
@@ -174,9 +174,15 @@ class EngineTest {
 						TrackInput("id", TrackSource.Url("sub.ass"), FontSources("https://example.test/fonts.json")),
 					)
 				}
-			started.await()
+			testScheduler.runCurrent()
 			assertEquals(RendererState.Ready, renderer.state())
+			val warnings = mutableListOf<Failure>()
+			renderer.on { warnings += it.failure }
 			val fallback = assertIs<RenderedFrame.Frame>(renderer.render(time))
+			testScheduler.advanceTimeBy(Defaults.MAX_FONT_WAIT_MS.toLong())
+			testScheduler.runCurrent()
+			assertEquals(listOf(Failure.FONT_LATE), warnings)
+			assertIs<RenderedFrame.Unchanged>(renderer.render(time))
 			release.complete(Unit)
 			assertEquals(1, pending.await().fontsNow)
 			val updated = assertIs<RenderedFrame.Frame>(renderer.render(time))

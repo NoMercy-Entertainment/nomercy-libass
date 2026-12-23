@@ -43,15 +43,20 @@ public object FontManifest {
 	public fun parse(
 		manifestJson: String,
 		manifestUrl: String,
-	): Map<String, String> {
-		val root: JsonElement =
-			runCatching { lenient.parseToJsonElement(manifestJson) }.getOrNull()
-				?: return emptyMap()
+	): Map<String, String> = parseOrNull(manifestJson, manifestUrl).orEmpty()
+
+	internal fun parseOrNull(
+		manifestJson: String,
+		manifestUrl: String,
+	): Map<String, String>? {
+		val root = runCatching { lenient.parseToJsonElement(manifestJson) }.getOrNull() ?: return null
+		if (root is JsonArray && root.isEmpty()) return emptyMap()
 
 		val base: String = manifestUrl.substringBeforeLast('/', "") + "/"
 		return pathsIn(root)
 			.filter(::looksLikeAFont)
 			.associate { path -> fileNameOf(path).lowercase() to resolve(path, base) }
+			.takeIf { it.isNotEmpty() }
 	}
 
 	// Font file name, lowercased, to the family names its entry declares. Empty

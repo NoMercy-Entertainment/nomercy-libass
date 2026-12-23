@@ -9,15 +9,52 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import tv.nomercy.player.video.ass.skeletonAss
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class AssetFailureTest {
 	private val font = listOf(AssetRef("missing.ttf", AssetKind.Font))
 	private val errors = mutableListOf<RendererError>()
+
+	@Test
+	fun anUnusedManifestCannotDelayAFontlessTrack() =
+		runTest {
+			var started = false
+			var finished = false
+			val assets =
+				Assets({ _, _ ->
+					started = true
+					delay(Defaults.MAX_FONT_WAIT_MS.toLong())
+					finished = true
+					"[]".encodeToByteArray()
+				}) { errors += it }
+			val script = TrackSource.Text("[Script Info]\n[Events]")
+			val track = TrackInput("id", script, FontSources("fonts.json"))
+			assertTrue(assets.resolve(track).refs.isEmpty())
+			assertTrue(started)
+			assertFalse(finished)
+			assertTrue(errors.isEmpty())
+		}
+
+	@Test
+	fun anEmptyArrayIsValidButAnUnknownManifestReportsOneWarning() =
+		runTest {
+			var json = "[\n  ]"
+			val assets = Assets({ _, _ -> json.encodeToByteArray() }) { errors += it }
+			val track = TrackInput("id", TrackSource.Text(skeletonAss()), FontSources("fonts.json"))
+			assertTrue(assets.resolve(track).refs.isEmpty())
+			assertTrue(errors.isEmpty())
+			json = """{"unknown":true}"""
+			assertTrue(assets.resolve(track).refs.isEmpty())
+			assertEquals(Failure.FONT_MANIFEST_INVALID, errors.single().failure)
+		}
 
 	@Test
 	fun missingFontReportsOriginalCauseAndKeepsFallbackAvailable() =

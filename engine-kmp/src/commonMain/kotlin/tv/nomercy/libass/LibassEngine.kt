@@ -57,6 +57,7 @@ public class LibassEngine(
 		data: ByteArray,
 	) {
 		checkOpen()
+		if (data.size > Defaults.MAX_FONT_BYTES) return report(RendererError(Failure.FONT_UNREADABLE))
 		val name = TtfNameParser.extractFontName(data, TtfNameParser.fallbackNameFor(file))
 		prepareFonts()
 		native.addFont(name, data)
@@ -140,12 +141,15 @@ public class LibassEngine(
 		track: TrackInput,
 		current: Long,
 	): LoadResult {
-		val resolved = assets.resolve(track) { bytes -> installTrack(current, bytes) }
-		assets.load(resolved.refs, attach = { name, bytes ->
-			native.addFont(name, bytes)
-			fontCount++
-			output.invalidate()
-		}) { current == token }
+		assets.install(
+			track,
+			ready = { installTrack(current, it) },
+			attach = { name, bytes ->
+				native.addFont(name, bytes)
+				fontCount++
+				output.invalidate()
+			},
+		) { current == token }
 		currentCoroutineContext().ensureActive()
 		requireCurrent(current)
 		loadedFonts = loadedFonts + assets.files

@@ -8,12 +8,16 @@
 
 package tv.nomercy.player.video.ass
 
+import tv.nomercy.libass.Failure
+import tv.nomercy.libass.FontBatch
 import tv.nomercy.libass.FontPayloads
 import tv.nomercy.player.video.subtitles.fontPayloadLength
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class FontPayloadsTest {
 	private val face = fontWithNames("Arial Unicode MS", "Arial Unicode MS Family")
@@ -45,6 +49,18 @@ class FontPayloadsTest {
 		}
 		val collection = "ttcf".encodeToByteArray() + face + ByteArray(EXTRA_BYTES)
 		assertEquals(collection.size, collection.fontPayloadLength())
+	}
+
+	@Test
+	fun rejectingOneOversizedFileDoesNotUseTheRemainingBudget() {
+		val warnings = mutableListOf<Failure>()
+		val batch = FontBatch({ true }, { warnings += it.failure }, { _, _ -> }, null, face.size)
+		assertFalse(batch.accept("large.ttf", face.copyOf(face.size + 1)))
+		assertEquals(listOf(Failure.FONT_UNREADABLE), warnings)
+		assertTrue(batch.accept("regular.ttf", face))
+		assertFalse(batch.accept("second.ttf", fontWithNames("Second", "Second")))
+		assertEquals(Failure.ENGINE_OUT_OF_MEMORY, warnings.last())
+		assertEquals(listOf("regular.ttf"), batch.attached)
 	}
 
 	private companion object {

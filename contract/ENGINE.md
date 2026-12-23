@@ -68,10 +68,12 @@ The players prefer an embedded list of font files. Otherwise they can request a 
 parallel with the subtitle script. Web `loadTrack` returns after installing the script. Observe
 `fontsReady` to refresh a paused cue after each face is installed. It can fire multiple times
 for one token. If no faces were installed it fires once when the list is exhausted.
-A pending web font list or download triggers one `libass:font/late` warning after
-`maxFontWaitMs`. The timer never delays the fallback or cancels the download.
-Kotlin exposes `Ready` to the render
-loop before awaiting optional fonts, while the suspending load returns a final count.
+On both engines a pending font list or download triggers one `libass:font/late` warning
+after `maxFontWaitMs` from script readiness. The timer never delays the fallback or cancels
+the download. A single font larger than `maxFontBytes` raises `libass:font/unreadable`.
+The engine keeps the available faces and the remaining font budget.
+Kotlin exposes `Ready` to the render loop before awaiting optional fonts, while the
+suspending load returns a final count.
 Each installed font invalidates the previous generation, including on pause. A new track
 discards outstanding results. The web download limit uses available CPU, memory and connection
 hints. An explicit `fontTiming.maxConcurrentDownloads` overrides it. The JVM and Android

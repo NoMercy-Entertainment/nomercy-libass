@@ -16,9 +16,10 @@ internal class FontBatch(
 	private val report: (RendererError) -> Unit,
 	private val attach: (String, ByteArray) -> Unit,
 	private val remember: ((String, ByteArray) -> Unit)?,
+	private val maxBytes: Int = Defaults.MAX_FONT_BYTES,
 ) {
 	private val seen = FontPayloads()
-	private var remaining = Defaults.MAX_FONT_BYTES
+	private var remaining = maxBytes
 	val result = mutableListOf<Pair<String, ByteArray>>()
 	val attached = mutableListOf<String>()
 
@@ -31,7 +32,7 @@ internal class FontBatch(
 		bytes: ByteArray,
 	): Boolean {
 		checkActive()
-		val candidate = seen.candidate(bytes) ?: return false
+		val candidate = candidate(bytes) ?: return false
 		val name = validate(bytes) ?: return false
 		remember?.invoke(url, bytes)
 		checkActive()
@@ -46,6 +47,12 @@ internal class FontBatch(
 		result += name to bytes
 		attach(name, bytes)
 		return true
+	}
+
+	private fun candidate(bytes: ByteArray): FontPayloads.Candidate? {
+		if (bytes.size <= maxBytes) return seen.candidate(bytes)
+		report(RendererError(Failure.FONT_UNREADABLE))
+		return null
 	}
 
 	private fun validate(bytes: ByteArray): String? {

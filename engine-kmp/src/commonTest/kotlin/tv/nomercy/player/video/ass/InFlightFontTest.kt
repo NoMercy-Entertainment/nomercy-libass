@@ -9,11 +9,15 @@
 package tv.nomercy.player.video.ass
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import tv.nomercy.libass.Defaults
+import tv.nomercy.libass.Failure
 import tv.nomercy.libass.FontSources
 import tv.nomercy.libass.LibassEngine
 import tv.nomercy.libass.RendererError
+import tv.nomercy.libass.RendererState
 import tv.nomercy.libass.TrackInput
 import tv.nomercy.libass.TrackSource
 import tv.nomercy.player.video.ass.fonts.RecordingRenderer
@@ -23,6 +27,57 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class InFlightFontTest {
+	private val warnings = mutableListOf<Failure>()
+	private val local = TrackInput("id", TrackSource.Text(skeletonAss()))
+	private val slow = local.copy(fonts = FontSources(urls = listOf("slow.ttf")))
+	private val waitMs = Defaults.MAX_FONT_WAIT_MS.toLong()
+	private val face = fontWithNames("Family", "Family")
+
+	@Test
+	@OptIn(ExperimentalCoroutinesApi::class)
+	fun oneWarningWhileTheScriptStaysReadyAndTheFontCanStillArrive() =
+		runTest {
+			val font = CompletableDeferred<ByteArray>()
+			val renderer = RecordingRenderer()
+			val engine = LibassEngine(renderer) { _, _ -> font.await() }
+			engine.on { warnings += it.failure }
+			try {
+				val load = async { engine.loadTrack(slow) }
+				testScheduler.advanceTimeBy(waitMs)
+				assertEquals(RendererState.Ready, engine.state())
+				assertTrue(warnings.isEmpty())
+				testScheduler.runCurrent()
+				assertEquals(listOf(Failure.FONT_LATE), warnings)
+				testScheduler.advanceTimeBy(waitMs * 2)
+				assertEquals(RendererState.Ready, engine.state())
+				font.complete(face)
+				assertEquals(1, load.await().fontsNow)
+				assertEquals(listOf("Family"), renderer.added)
+				assertEquals(listOf(Failure.FONT_LATE), warnings)
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	@OptIn(ExperimentalCoroutinesApi::class)
+	fun aReplacementCancelsTheOldWarning() =
+		runTest {
+			val font = CompletableDeferred<ByteArray>()
+			val engine = LibassEngine(RecordingRenderer()) { _, _ -> font.await() }
+			engine.on { warnings += it.failure }
+			try {
+				val old = async { assertFailsWith<RendererError> { engine.loadTrack(slow) } }
+				testScheduler.advanceTimeBy(waitMs - 1)
+				engine.loadTrack(local)
+				assertEquals(Failure.TRACK_SUPERSEDED, old.await().failure)
+				testScheduler.advanceTimeBy(waitMs)
+				assertEquals(listOf(Failure.TRACK_SUPERSEDED), warnings)
+			} finally {
+				engine.close()
+			}
+		}
+
 	@Test
 	fun lateFontsSurviveBothFetchesAndOnlyBelongToTheirOwnTrack() =
 		runTest {

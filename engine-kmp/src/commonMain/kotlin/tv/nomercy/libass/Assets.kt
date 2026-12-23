@@ -10,8 +10,11 @@ package tv.nomercy.libass
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import tv.nomercy.player.video.ass.fonts.TwoTierFontCache
 import tv.nomercy.player.video.subtitles.AssFontNames
 import tv.nomercy.player.video.subtitles.FontManifest
@@ -70,6 +73,34 @@ internal class Assets(
 		size += data.size
 	}
 
+	// Start the warning clock only after the script can draw. Keep the
+	// same deadline across manifest lookup and all downloads for this load.
+	suspend fun install(
+		track: TrackInput,
+		ready: (ByteArray) -> Unit,
+		attach: (String, ByteArray) -> Unit,
+		active: () -> Boolean,
+	) = coroutineScope {
+		var warning: Job? = null
+		try {
+			val resolved =
+				resolve(track) { bytes ->
+					ready(bytes)
+					if (track.fonts.manifestUrl != null || track.fonts.urls.isNotEmpty()) {
+						warning = launch(start = CoroutineStart.UNDISPATCHED) { warnIfLate(active) }
+					}
+				}
+			load(resolved.refs, attach, active)
+		} finally {
+			warning?.cancel()
+		}
+	}
+
+	private suspend fun warnIfLate(active: () -> Boolean) {
+		delay(Defaults.MAX_FONT_WAIT_MS.toLong())
+		if (active()) report(RendererError(Failure.FONT_LATE))
+	}
+
 	suspend fun resolve(
 		track: TrackInput,
 		ready: (ByteArray) -> Unit = {},
@@ -88,6 +119,8 @@ internal class Assets(
 				val wanted = AssFontNames.parse(bytes.assLines()).mapTo(mutableSetOf()) { it.lowercase() }
 				if (wanted.isNotEmpty()) {
 					list.await()?.let { selectFonts(manifest, it.decodeToString(), wanted, urls) }
+				} else {
+					list.cancel()
 				}
 			}
 			ResolvedTrack(refs + urls.map { AssetRef(it, AssetKind.Font) })
@@ -111,8 +144,8 @@ internal class Assets(
 		wanted: Set<String>,
 		urls: MutableSet<String>,
 	) {
-		val paths = FontManifest.parse(json, url)
-		if (paths.isEmpty() && json.trim() != "[]") report(RendererError(Failure.FONT_MANIFEST_INVALID))
+		val paths = FontManifest.parseOrNull(json, url) ?: return report(RendererError(Failure.FONT_MANIFEST_INVALID))
+		if (paths.isEmpty()) return
 		val families = FontManifest.families(json)
 		val complete = paths.keys.all { !families[it].isNullOrEmpty() }
 		for ((file, path) in paths) {
