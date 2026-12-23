@@ -43,6 +43,9 @@ export class FrameRenderer {
 
 		const force = repaint || this.ctx.dirty || previous?.discontinuity !== time.discontinuity;
 
+		if (!force && previous?.mediaTimeMs === at)
+			return { ...base, kind: 'unchanged' };
+
 		if (!force && previous && fps && time.rate > 0 && at >= previous.mediaTimeMs &&
 			at - previous.mediaTimeMs < 1000 * time.rate / fps &&
 			nextBoundary(this.ctx.boundaries, previous.mediaTimeMs) === nextChangeAtMs)
@@ -144,6 +147,8 @@ export class FrameRenderer {
 	}
 
 	request(time: PresentationTime, repaint = false) {
+		// Freeze the worker's millisecond before queueing or testing a cue boundary.
+		const sample = { ...time, mediaTimeMs: Math.round(time.mediaTimeMs) };
 		const requested = {
 			token: this.ctx.token,
 			generation: this.ctx.generation,
@@ -152,7 +157,7 @@ export class FrameRenderer {
 		};
 		const next = () =>
 			this.ctx.token === requested.token && this.ctx.generation === requested.generation
-				? this.render(time, repaint)
+				? this.render(sample, repaint)
 				: Promise.resolve(requested);
 		const result = this.active
 			? this.active.then(next, next)

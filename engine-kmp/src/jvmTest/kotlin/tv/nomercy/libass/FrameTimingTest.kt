@@ -15,6 +15,31 @@ import kotlin.test.assertIs
 
 class FrameTimingTest {
 	@Test
+	fun sameTimeSkipsNativeWorkUntilSeekOrInvalidation() =
+		runTest {
+			val engine = renderer()
+			try {
+				val surface = Surface(screen, 1.0, screen, screen)
+				engine.setSurface(surface)
+				engine.loadTrack(TrackInput("cue", TrackSource.Text(fixture("static.ass"))))
+				val playing = PresentationTime(2000, 1.0, 0)
+				val paused = playing.copy(rate = 0.0)
+				assertIs<RenderedFrame.Frame>(engine.render(playing))
+				assertIs<RenderedFrame.Unchanged>(engine.render(playing))
+				assertIs<RenderedFrame.Unchanged>(engine.render(paused))
+				assertEquals(1L, engine.stats().frames)
+				engine.setFontScale(1.25)
+				assertIs<RenderedFrame.Frame>(engine.render(paused))
+				engine.setSurface(surface)
+				assertIs<RenderedFrame.Frame>(engine.render(paused))
+				assertIs<RenderedFrame.Frame>(engine.render(paused.copy(discontinuity = 1)))
+				assertEquals(4L, engine.stats().frames)
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
 	fun fpsLimitCannotDelayAnEndOrKeepAnEmptyFrameAfterASeek() =
 		runTest {
 			val engine: TrackRenderer = renderer()

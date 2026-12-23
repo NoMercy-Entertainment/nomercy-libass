@@ -23,8 +23,8 @@ function checkPixels(expected: 'left' | 'right' | 'empty', time: number) {
 		throw Error('Unexpected subtitle pixels at ' + time + ' ms, expected ' + expected);
 }
 
-async function checkTiming(engine: TrackRenderer, layer: MaskCompositor) {
-	const sample = async (mediaTimeMs: number, rate: number, discontinuity: number) => {
+function sampler(engine: TrackRenderer, layer: MaskCompositor) {
+	return async (mediaTimeMs: number, rate: number, discontinuity: number) => {
 		const frame = await engine.render({
 			mediaTimeMs,
 			rate,
@@ -33,6 +33,10 @@ async function checkTiming(engine: TrackRenderer, layer: MaskCompositor) {
 
 		layer.paint(frame);
 	};
+}
+
+async function checkTiming(engine: TrackRenderer, layer: MaskCompositor) {
+	const sample = sampler(engine, layer);
 
 	await sample(9999, 1, 0);
 	checkPixels('left', 9999);
@@ -46,6 +50,23 @@ async function checkTiming(engine: TrackRenderer, layer: MaskCompositor) {
 	checkPixels('right', 10000);
 	await sample(1000, 0, 2);
 	checkPixels('left', 1000);
+
+	// At 5 fps the rate limit must yield to the worker's rounded cue edge.
+	engine.setTargetFps(5);
+	await sample(9999.49, 1, 3);
+	checkPixels('left', 9999.49);
+	await sample(9999.5, 1, 3);
+	checkPixels('right', 9999.5);
+	const count = engine.stats().frames;
+
+	await sample(10000, 0, 3);
+	checkPixels('right', 10000);
+
+	if (engine.stats().frames !== count)
+		throw Error('The paused cue was rendered twice');
+
+	await sample(9999, 0, 4);
+	checkPixels('left', 9999);
 }
 
 async function draw() {

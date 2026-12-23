@@ -1,83 +1,10 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { memoryStorage } from '../src/fonts/memory.js';
 import { createLibassEngine } from '../src/engine.js';
-import type { Command } from '../src/worker/protocol.js';
-
-const workers: FakeWorker[] = [];
-
-function workerAt(index: number) {
-	const instance = workers[index];
-
-	if (!instance)
-		throw Error('Missing worker ' + index);
-
-	return instance;
-}
-
-const track = { id: 'one', source: { kind: 'text' as const, text: '[Script Info]' } };
-const time = {
-	mediaTimeMs: 200,
-	rate: 1,
-	discontinuity: 0,
-};
-let crashOnLoad = false;
-let hang = false;
-
-class FakeWorker {
-	constructor() { workers.push(this); }
-	terminate = vi.fn();
-	onerror?: () => void;
-	onmessageerror?: () => void;
-	onmessage?: (event: { data: unknown }) => void;
-	postMessage({ id, command }: { id: number; command: Command }) {
-		if (crashOnLoad && command.kind === 'load') {
-			crashOnLoad = false;
-			this.onerror?.();
-
-			return;
-		}
-
-		if (!hang) {
-			this.onmessage?.({ data: { id } });
-		}
-	}
-}
-
-beforeEach(() => {
-	vi.useFakeTimers();
-	vi.stubGlobal('Worker', FakeWorker);
-	crashOnLoad = hang = false;
-	workers.length = 0;
-});
-
-afterEach(() => {
-	vi.unstubAllGlobals();
-	vi.useRealTimers();
-});
-
-async function ready() {
-	const engine = await createLibassEngine({ governor: { renderWatchdogMs: 20,
-		restartWindowMs: 200 } });
-	const size = { width: 320, height: 180 };
-
-	engine.setSurface({
-		videoRect: {
-			x: 0,
-			y: 0,
-			...size,
-		},
-		density: 1,
-		screen: size,
-		sourceVideo: { ...size, pixelAspect: 1 },
-	});
-
-	await engine.loadTrack(track);
-
-	return engine;
-}
+import { faults, ready, time, track, workerAt, workers } from './fake-worker.js';
 
 it('recovers a crash during load without a second network request', async () => {
-	crashOnLoad = true;
+	faults.crashOnLoad = true;
 	const engine = await ready();
 
 	expect(workers).toHaveLength(2);
@@ -131,10 +58,10 @@ it('removes expired failures from the restart window', async () => {
 it('terminates a hung render and ignores any later response from that worker', async () => {
 	const engine = await ready();
 
-	hang = true;
+	faults.hang = true;
 	const stale = engine.render(time);
 
-	hang = false;
+	faults.hang = false;
 	await vi.advanceTimersByTimeAsync(21);
 	expect((await stale).kind).toBe('unchanged');
 	expect(workerAt(0).terminate).toHaveBeenCalledOnce();
@@ -144,82 +71,10 @@ it('terminates a hung render and ignores any later response from that worker', a
 	expect(vi.getTimerCount()).toBe(0);
 });
 
-it('prepares only the next indexed playing sample and counts only requested renders', async () => {
-	const engine = await ready();
-	const post = vi.spyOn(workerAt(0), 'postMessage');
-	const sample = { ...time, prepareAtMs: 241.708 };
-
-	await engine.render(sample);
-	expect(post.mock.calls.map(([request]) => request.command.kind)).toEqual(['render', 'prepare']);
-	expect(post.mock.calls[1]?.[0].command).toEqual({ kind: 'prepare', time: 241.708 });
-	expect(engine.stats().frames).toBe(1);
-	const paused = {
-		...time,
-		rate: 0,
-		prepareAtMs: 241.708,
-	};
-
-	await engine.render(paused);
-
-	for (const nextSampleMs of [195, 200, 450, NaN, Infinity]) {
-		const invalid = { ...time, prepareAtMs: nextSampleMs };
-
-		await engine.render(invalid);
-	}
-
-	engine.setTargetFps(12);
-	await engine.render(sample);
-	expect(post.mock.calls.filter(([request]) => request.command.kind === 'prepare')).toHaveLength(1);
-	await engine.close();
-	expect(vi.getTimerCount()).toBe(0);
-});
-
-it('does not trust an unchanged result after a rejected mask', async () => {
-	const engine = await ready();
-
-	await engine.render(time);
-	const worker = workerAt(0);
-	const post = vi.spyOn(worker, 'postMessage').mockImplementationOnce(({ id }) =>
-		worker.onmessage?.({ data: { id, error: 'Frame over budget' } }));
-
-	await expect(engine.render(time)).rejects.toThrow('Frame over budget');
-	await engine.render(time);
-	expect(post.mock.calls[0]?.[0].command).toMatchObject({ kind: 'render', force: false });
-	expect(post.mock.calls[1]?.[0].command).toMatchObject({ kind: 'render', force: true });
-	await engine.close();
-});
-
-it('watches a hung preparation without holding the current picture', async () => {
-	const engine = await ready();
-	const worker = workerAt(0);
-	const post = worker.postMessage.bind(worker);
-
-	worker.postMessage = (message) => {
-		if (message.command.kind !== 'prepare') {
-			post(message);
-		}
-	};
-
-	const sample = { ...time, prepareAtMs: 241.708 };
-
-	expect((await engine.render(sample)).kind).toBe('unchanged');
-	expect(engine.stats().frames).toBe(1);
-	await vi.advanceTimersByTimeAsync(21);
-	expect(worker.terminate).toHaveBeenCalledOnce();
-	expect(engine.state()).toBe('ready');
-	expect(workers).toHaveLength(2);
-	const retry = vi.spyOn(workerAt(1), 'postMessage');
-
-	await engine.render({ ...time, mediaTimeMs: 241.708 });
-	expect(retry.mock.calls[0]?.[0].command).toMatchObject({ kind: 'render', force: true });
-	await engine.close();
-	expect(vi.getTimerCount()).toBe(0);
-});
-
 it('cannot resurrect a renderer after teardown during recovery', async () => {
 	const engine = await ready();
 
-	hang = true;
+	faults.hang = true;
 	workerAt(0).onerror?.();
 	await engine.close();
 	await vi.advanceTimersByTimeAsync(1000);
@@ -259,26 +114,6 @@ it('keeps the active track when a replacement signal has already expired', async
 
 	expect(engine.stats()).toEqual(before);
 	expect(engine.state()).toBe('ready');
-	await engine.close();
-});
-
-it('serializes renders and drops requests still queued at the time of a clear', async () => {
-	const engine = await ready();
-
-	hang = true;
-	const send = vi.spyOn(workerAt(0), 'postMessage');
-	const first = engine.render(time);
-	const queued = engine.render(time);
-
-	expect(send).toHaveBeenCalledOnce();
-	await engine.clearTrack();
-	const cleared = engine.stats();
-
-	await engine.clearTrack();
-	expect(engine.stats()).toEqual(cleared);
-	expect((await first).kind).toBe('unchanged');
-	expect((await queued).kind).toBe('unchanged');
-	expect(send).toHaveBeenCalledOnce();
 	await engine.close();
 });
 

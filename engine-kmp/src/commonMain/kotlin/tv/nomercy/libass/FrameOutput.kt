@@ -98,10 +98,11 @@ internal class FrameOutput(
 		current: Boundaries,
 		next: Long?,
 	): Boolean {
+		if (time.mediaTimeMs == last.mediaTimeMs) return true
 		val cap = targetFps ?: return false
-		if (time.rate <= 0 || time.mediaTimeMs < last.mediaTimeMs) return false
+		val elapsed = time.mediaTimeMs - last.mediaTimeMs
 		val interval = MILLIS_PER_SECOND * time.rate / cap
-		return time.mediaTimeMs - last.mediaTimeMs < interval && current.nextBoundaryAfter(last.mediaTimeMs) == next
+		return time.rate > 0 && elapsed >= 0 && elapsed < interval && current.nextBoundaryAfter(last.mediaTimeMs) == next
 	}
 
 	private fun draw(
@@ -118,7 +119,11 @@ internal class FrameOutput(
 			frame.images.isEmpty() -> RenderedFrame.Empty(token, generation, next)
 			else -> {
 				val bytes = frame.images.sumOf { it.pixels.size.toLong() }
-				if (bytes > Defaults.MAX_FRAME_MASK_BYTES) throw RendererError(Failure.ENGINE_OUT_OF_MEMORY)
+				if (bytes > Defaults.MAX_FRAME_MASK_BYTES) {
+					// A rejected mask was never painted. Force a retry at the same timestamp.
+					previous = null
+					throw RendererError(Failure.ENGINE_OUT_OF_MEMORY)
+				}
 				val images = frame.images.map { it.copy(pixels = it.pixels.copyOf()) }
 				RenderedFrame.Frame(token, generation, next, images, 0)
 			}

@@ -46,6 +46,8 @@ jobs:
         run: |
           bash gradlew :engine-kmp:jvmTest --info --no-daemon \
             --tests 'tv.nomercy.libass.MaskTest' \
+            --tests 'tv.nomercy.libass.FrameTimingTest' \
+            --tests 'tv.nomercy.libass.CappedCueChangeTest' \
             --tests 'tv.nomercy.player.video.ass.JvmAssRenderGateTest'
       - name: Confirm every native cue test ran
         working-directory: engine-kmp/build/test-results/jvmTest
@@ -53,8 +55,16 @@ jobs:
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
 
-          suite = ET.parse("TEST-tv.nomercy.player.video.ass.JvmAssRenderGateTest.xml")
+          suites = (
+              "tv.nomercy.player.video.ass.JvmAssRenderGateTest",
+              "tv.nomercy.libass.FrameTimingTest",
+              "tv.nomercy.libass.CappedCueChangeTest",
+          )
           required = {
+              "boundaryIndexReadsReorderedTimesWithoutSplittingTheDrawing",
+              "rateLimitCannotKeepAnOldCueOrMissItsErase",
+              "sameTimeSkipsNativeWorkUntilSeekOrInvalidation",
+              "fpsLimitCannotDelayAnEndOrKeepAnEmptyFrameAfterASeek",
               "oneCueRasterizesVisiblePixelsAtItsOwnTimestamp",
               "nothingIsDrawnBeforeTheCueStarts",
               "cueClearsAtItsEndAndReturnsAfterSeekingBack",
@@ -62,12 +72,14 @@ jobs:
               "aReleasedRendererDrawsNothingRatherThanCrashing",
               "theCuesFontNameChangesWhatIsDrawn",
           }
-          for case in suite.findall("testcase"):
-              name = case.attrib["name"].split("[")[0].removesuffix("()")
-              if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
-                  raise SystemExit(f"Unsuccessful cue test: {name}")
-              print(f"PASS {name}")
-              required.discard(name)
+          for suite in suites:
+              report = ET.parse(f"TEST-{suite}.xml")
+              for case in report.findall("testcase"):
+                  name = case.attrib["name"].split("[")[0].removesuffix("()")
+                  if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
+                      raise SystemExit(f"Unsuccessful cue test: {name}")
+                  print(f"PASS {name}")
+                  required.discard(name)
           if required:
               raise SystemExit(f"Missing cue tests: {sorted(required)}")
           PY
