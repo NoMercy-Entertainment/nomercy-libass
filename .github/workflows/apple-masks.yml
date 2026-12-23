@@ -49,6 +49,10 @@ jobs:
             --tests 'tv.nomercy.libass.MaskTest' \
             --tests 'tv.nomercy.libass.CueBoundaryReplayTest' \
             --tests 'tv.nomercy.libass.TrackLifecycleTest' \
+            --tests 'tv.nomercy.libass.EngineTest' \
+            --tests 'tv.nomercy.player.video.ass.InFlightFontTest' \
+            --tests 'tv.nomercy.player.video.ass.FontPayloadsTest' \
+            --tests 'tv.nomercy.libass.AssetFailureTest' \
             --tests 'tv.nomercy.libass.FallbackSizeTest' \
             --tests 'tv.nomercy.libass.FrameTimingTest' \
             --tests 'tv.nomercy.libass.CappedCueChangeTest' \
@@ -62,12 +66,22 @@ jobs:
           suites = (
               "tv.nomercy.player.video.ass.JvmAssRenderGateTest",
               "tv.nomercy.libass.TrackLifecycleTest",
+              "tv.nomercy.libass.EngineTest",
+              "tv.nomercy.player.video.ass.InFlightFontTest",
+              "tv.nomercy.player.video.ass.FontPayloadsTest",
+              "tv.nomercy.libass.AssetFailureTest",
               "tv.nomercy.libass.FallbackSizeTest",
               "tv.nomercy.libass.FrameTimingTest",
               "tv.nomercy.libass.CueBoundaryReplayTest",
               "tv.nomercy.libass.CappedCueChangeTest",
           )
           required = {
+              "oneWarningWhileTheScriptStaysReadyAndTheFontCanStillArrive",
+              "aReplacementCancelsTheOldWarning",
+              "rejectingOneOversizedFileDoesNotUseTheRemainingBudget",
+              "rendersWhileTheManifestIsBlockedAndRedrawsThePausedCue",
+              "anUnusedManifestCannotDelayAFontlessTrack",
+              "anEmptyArrayIsValidButAnUnknownManifestReportsOneWarning",
               "aPausedCueUsesTheSelectedSizeBeforeAndAfterFontArrival",
               "changingOnlyTheAssStyleResizesThePausedCueWithEitherFace",
               "switchingTracksDuringFontDownloadReplacesThePausedMask",
