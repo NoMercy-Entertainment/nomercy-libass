@@ -100,7 +100,9 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 	try {
 		const reply = execute(engine, command, id);
 
-		const transfer = reply.images?.map((image) => image.pixels.buffer) ?? [];
+		const transfer = reply.images
+			? reply.images.map((image) => image.pixels.buffer)
+			: [];
 
 		if (reply.canvas) {
 			transfer.push(reply.canvas.bytes.buffer);

@@ -54,8 +54,11 @@ export function gpu(gl: WebGL2RenderingContext) {
 
 	gl.linkProgram(program);
 
-	if (!gl.getProgramParameter(program, gl.LINK_STATUS))
-		throw Error(gl.getProgramInfoLog(program) ?? 'WebGL program failed');
+	if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+		const log = gl.getProgramInfoLog(program);
+
+		throw Error(log || 'WebGL program failed');
+	}
 
 	gl.useProgram(program);
 	const texture = gl.createTexture();

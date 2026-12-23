@@ -35,7 +35,7 @@ function entries(value: ManifestValue): Candidate[] {
 }
 
 export function manifestUrls(value: ManifestValue, url: string, script: string,
-	direct: readonly string[] = []): string[] {
+	direct?: readonly string[]): string[] {
 	return parseManifest(value, url)(script, direct);
 }
 
@@ -53,7 +53,7 @@ export function parseManifest(value: ManifestValue, url: string) {
 			: base + path.replace(/^\//u, '');
 	const listed = new Set(fonts.map(({ path }) => resolve(path)));
 
-	return (script: string, direct: readonly string[]) => {
+	return (script: string, direct: readonly string[] = []) => {
 		const required = new Set(named
 			? assFontNames(script).map((name) => name.toLowerCase())
 			: []);

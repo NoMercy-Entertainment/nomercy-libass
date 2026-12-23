@@ -4,6 +4,8 @@ import { FontBatch, inspectFont } from './font-batch.js';
 import { parseManifest, type ManifestValue } from './manifest.js';
 import type { Font } from '../worker/protocol.js';
 
+const noFaces: StoredEntry = { faces: [] };
+
 const network: RendererFetch = async (url, _kind, signal) => {
 	const response = await fetch(url, { signal });
 
@@ -43,7 +45,7 @@ export class Assets {
 		if (signal.aborted)
 			throw new RendererError('libass:track/aborted');
 
-		await cache?.put(url, bytes, metadata ?? { faces: [] });
+		await cache?.put(url, bytes, metadata ?? noFaces);
 
 		return bytes;
 	}
@@ -85,14 +87,12 @@ export class Assets {
 			if (signal.aborted)
 				throw new RendererError('libass:track/aborted');
 
-			const direct = fonts?.urls ?? [];
-			const urls = new Set(select
+			const direct = fonts?.urls;
+			const urls = new Set<string>(select
 				? select(text, direct)
 				: direct);
 
-			for (const font of this.options.fallbackFonts ?? []) {
-				urls.add(font.url);
-			}
+			this.options.fallbackFonts?.forEach((font) => urls.add(font.url));
 
 			for (const url of urls) {
 				refs.push({ url, kind: 'font' });

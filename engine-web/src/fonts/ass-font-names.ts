@@ -30,9 +30,9 @@ function sectionOf(line: string): Section | null {
 
 // Arial is libass's own fallback, so fetching it can only return what would be used anyway.
 function keep(candidate: string | undefined): string | null {
-	const name = candidate?.trim() ?? '';
+	const name = candidate?.trim();
 
-	return name.length === 0 || name === 'Arial'
+	return !name || name === 'Arial'
 		? null
 		: name;
 }

@@ -48,12 +48,17 @@ export function scaleAssFontSize(content: string, scale: number): string {
 
 		const prefixLength = line.indexOf(':') + 1;
 		const fields = line.slice(prefixLength).split(',');
-		const size = Number.parseFloat(fields[sizeColumn] ?? '');
+		const field = fields[sizeColumn];
+
+		if (!field)
+			return line;
+
+		const size = Number.parseFloat(field);
 
 		if (Number.isNaN(size))
 			return line;
 
-		const indent = /^\s*/u.exec(fields[sizeColumn] ?? '')?.[0] ?? '';
+		const indent = field.slice(0, field.length - field.trimStart().length);
 
 		fields[sizeColumn] = `${indent}${Math.round(size * scale * 100) / 100}`;
 

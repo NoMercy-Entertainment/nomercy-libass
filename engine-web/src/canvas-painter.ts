@@ -183,9 +183,11 @@ export function canvasPainter(canvas: HTMLCanvasElement) {
 					patchData = new ImageData(rgba.subarray(offset, end), width, height);
 					offset = end;
 				} else {
-					if (!data || data.width < width || data.height < height) {
-						data = mask.createImageData(Math.max(data?.width ?? 0,
-							width), Math.max(data?.height ?? 0, height));
+					if (!data) {
+						data = mask.createImageData(width, height);
+					} else if (data.width < width || data.height < height) {
+						data = mask.createImageData(Math.max(data.width, width),
+							Math.max(data.height, height));
 					} else {
 						data.data.fill(0, 0, height * data.width * 4);
 					}

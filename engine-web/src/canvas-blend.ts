@@ -85,7 +85,9 @@ export function roundsUp(mask: CanvasRenderingContext2D) {
 	mask.putImageData(probe, 0, 0);
 
 	try {
-		return (mask.getImageData(0, 0, 1, 1).data[0] ?? 0) > 192;
+		const [red] = mask.getImageData(0, 0, 1, 1).data;
+
+		return red !== undefined && red > 192;
 	} catch {
 		// A browser can disallow canvas reads while still accepting writes.
 		return false;
@@ -102,13 +104,17 @@ export function straighten(data: BufferView, width: number, height: number, trun
 		let i = row * data.width * 4;
 
 		for (let col = 0; col < width; col++, i += 4) {
-			const alpha = (bytes[i + 3] ?? 0);
+			const alpha = bytes[i + 3];
 
 			if (!alpha || alpha === 255) continue;
 
-			bytes[i] = Math.floor((bytes[i] ?? 0) * 255 / alpha + bias);
-			bytes[i + 1] = Math.floor((bytes[i + 1] ?? 0) * 255 / alpha + bias);
-			bytes[i + 2] = Math.floor((bytes[i + 2] ?? 0) * 255 / alpha + bias);
+			const red = bytes[i], green = bytes[i + 1], blue = bytes[i + 2];
+
+			if (red === undefined || green === undefined || blue === undefined) continue;
+
+			bytes[i] = Math.floor(red * 255 / alpha + bias);
+			bytes[i + 1] = Math.floor(green * 255 / alpha + bias);
+			bytes[i + 2] = Math.floor(blue * 255 / alpha + bias);
 		}
 	}
 }

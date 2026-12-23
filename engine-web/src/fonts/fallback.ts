@@ -16,12 +16,14 @@ export function fallbackFamily(header: string, available: readonly string[]): st
 	let desired = '';
 
 	for (const [, style, family] of styles) {
+		if (!family) continue;
+
 		if (!desired) {
-			desired = family ?? '';
+			desired = family;
 		}
 
 		if (style?.trim().toLowerCase() === 'default') {
-			desired = family ?? '';
+			desired = family;
 			break;
 		}
 	}

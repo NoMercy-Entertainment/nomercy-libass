@@ -18,7 +18,7 @@ function milliseconds(field: string): number {
 	if (hours === undefined || minutes === undefined || seconds === undefined)
 		return NaN;
 
-	return Math.round(((hours ?? 0) * 3600 + (minutes ?? 0) * 60 + (seconds ?? 0)) * 1000);
+	return Math.round((hours * 3600 + minutes * 60 + seconds) * 1000);
 }
 
 export function timeline(text: string): number[] {
@@ -42,10 +42,12 @@ export function timeline(text: string): number[] {
 			end = values.indexOf('end');
 		}
 
-		if (format || !values[start] || !values[end]) continue;
+		const from = values[start], to = values[end];
 
-		const begin = milliseconds(values[start] ?? '');
-		const finish = milliseconds(values[end] ?? '');
+		if (format || !from || !to) continue;
+
+		const begin = milliseconds(from);
+		const finish = milliseconds(to);
 
 		if (Number.isFinite(begin) && finish >= begin) {
 			times.push(begin, finish);
@@ -62,12 +64,18 @@ export function nextBoundary(times: readonly number[], at: number): number | nul
 	while (low < high) {
 		const middle = (low + high) >>> 1;
 
-		if ((times[middle] ?? Infinity) <= at) {
+		const boundary = times[middle];
+
+		if (boundary !== undefined && boundary <= at) {
 			low = middle + 1;
 		} else {
 			high = middle;
 		}
 	}
 
-	return times[low] ?? null;
+	const next = times[low];
+
+	return next === undefined
+		? null
+		: next;
 }

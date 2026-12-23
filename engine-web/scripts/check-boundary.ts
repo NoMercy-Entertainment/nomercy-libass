@@ -1,5 +1,33 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import ts from 'typescript';
+
+function checkApi(path: string, code: string) {
+	const file = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
+
+	function visit(node: ts.Node) {
+		const cast = ts.isAsExpression(node) && node.type.getText(file) !== 'const';
+
+		if (cast || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) ||
+			node.kind === ts.SyntaxKind.AnyKeyword)
+			throw Error('Unchecked TypeScript in ' + path + ': ' + node.getText(file));
+
+		if (ts.isBinaryExpression(node) &&
+			node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+			const value = node.right;
+
+			if (ts.isLiteralExpression(value) || ts.isArrayLiteralExpression(value) ||
+				ts.isObjectLiteralExpression(value) || value.kind === ts.SyntaxKind.NullKeyword ||
+				value.kind === ts.SyntaxKind.TrueKeyword ||
+				value.kind === ts.SyntaxKind.FalseKeyword)
+				throw Error('Inline default in ' + path + ': ' + node.getText(file));
+		}
+
+		ts.forEachChild(node, visit);
+	}
+
+	visit(file);
+}
 
 const playerFile = /^(?:avc-playback|decoded-frame-monitor|media-source|mp4-.+|overlay-counter|presenter|seek-recovery)\./u;
 const videoElement = /(?:createElement\(\s*['"`]video['"`]|<video\b)/iu;
@@ -11,6 +39,11 @@ for (const root of ['src', 'dist']) {
 
 		const path = join(entry.parentPath, entry.name);
 		const code = readFileSync(path, 'utf8');
+
+		if (root === 'src') {
+			checkApi(path, code);
+		}
+
 		const match = playerCode.exec(code) ?? videoElement.exec(code);
 
 		if (playerFile.test(entry.name) || match) {
