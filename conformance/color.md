@@ -1,7 +1,9 @@
 # E10 subtitle colour comparison
 
-Run the release workflow's checks job on Ubuntu 24.04. It stages the pinned libass and
-fonts, runs `:engine-kmp:jvmTest` and builds [libmpv](../native/scripts/build-libmpv.sh).
+Run the release workflow's checks job on Ubuntu 24.04. It runs `:engine-kmp:jvmTest`
+with the packaged libass and links [libmpv](../native/scripts/build-libmpv.sh) against a
+[clean upstream build](../native/scripts/build-upstream.sh) from the pinned source archive.
+For a local comparison, follow the [build steps](../README.md#compare-frames).
 With the same dependencies and environment, use the following command for E10 alone.
 
 ```sh

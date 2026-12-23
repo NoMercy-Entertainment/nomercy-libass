@@ -12,10 +12,25 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def chunk_names(lines: list[str]) -> list[str]:
+    rates: dict[str, set[str]] = {}
+    for line in lines:
+        name, fps = line.split()
+        group = rates.setdefault(name, set())
+        if fps in group:
+            raise ValueError(f"Duplicate chunk {line}")
+        group.add(fps)
+    static = sum(group == {"1"} for group in rates.values())
+    moving = sum(group == {"24", "30", "60"} for group in rates.values())
+    if static < 6 or moving < 6 or static + moving != len(rates):
+        raise ValueError("Incomplete static or moving chunk set")
+    return list(rates)
+
+
 def comparison_cases(root: Path) -> dict[str, str]:
     folder = root / "conformance/cases"
     chunks = (folder / "chunks.txt").read_text().splitlines()
-    names = list(dict.fromkeys(line.split()[0] for line in chunks)) + ["fallback-size"]
+    names = chunk_names(chunks) + ["fallback-size"]
     sizes = dict(row.split() for row in (folder / "surfaces.txt").read_text().splitlines())
     if set(sizes) != {"640x360", "1280x720", "1920x1080"}:
         raise ValueError("Missing or unexpected comparison size")

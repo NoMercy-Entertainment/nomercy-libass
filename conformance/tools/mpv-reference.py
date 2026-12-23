@@ -131,6 +131,7 @@ def compare(name, rate, matrix):
     if len(frames) != frame_bytes * count:
         raise ValueError(f"{name}: wrong frame count")
     failed = maximum = 0
+    moving = False
     with ExitStack() as stack:
         capture = Capture(bind, check, width, height)
         refs = []
@@ -143,6 +144,12 @@ def compare(name, rate, matrix):
             at = index / fps
             black, white = [pixels(r.frame(at) if index else r.initial, width, height)[:, :, :3] for r in refs]
             alpha = 255 - np.median(white - black, axis=2)
+            # Ignore the unused RGB0 padding and the final clear at ten seconds.
+            if "x" not in rate and index < count - 1 and not moving:
+                if index == 0:
+                    first_rgb, first_alpha = black, alpha
+                else:
+                    moving = not (np.array_equal(first_rgb, black) and np.array_equal(first_alpha, alpha))
             start = index * frame_bytes
             engine = pixels(frames[start:start + frame_bytes], width, height)
             diff_rgb = np.abs(black - engine[:, :, 1:]).max()
@@ -153,24 +160,31 @@ def compare(name, rate, matrix):
                     print(f"first diff at {at}s: RGB {diff_rgb}, alpha {diff_a}", flush=True)
                 failed += 1
             maximum = max(maximum, peak)
+    if "x" not in rate and moving != (fps > 1):
+        raise ValueError(f"{name} {rate}: unexpected motion in reference (moving={moving})")
     print(f"{name} {rate}: {count} frames, {failed} failed, maximum delta {maximum}", flush=True)
     return failed
 
 
 if __name__ == "__main__":
-    expected = ROOT / "native/build/runtime/desktop/linux-x86-64/libnomercy_ass.so"
-    expected = Path(os.environ.get("LIBASS_REFERENCE", expected)).resolve()
-    mapped = Path("/proc/self/maps").read_text().splitlines()
-    if any("/libass.so." in line and str(expected) not in line for line in mapped):
-        raise RuntimeError("mpv loaded a second copy of libass")
-    if not any(str(expected) in line for line in mapped):
-        raise RuntimeError(f"Run LD_PRELOAD={expected} python3 {__file__}")
+    upstream = ROOT / "native/build/upstream/libass.so.9"
+    expected = Path(os.environ.get("LIBASS_REFERENCE", upstream)).resolve(strict=True)
+    mapped = {Path(line.split(maxsplit=5)[5]) for line in Path("/proc/self/maps").read_text().splitlines()
+              if "/" in line}
+    libraries = {path for path in mapped if path.name.startswith(("libass.so", "libnomercy_ass.so"))}
+    if expected not in mapped or libraries - {expected}:
+        raise RuntimeError(f"Expected libass at {expected}, found {libraries}")
+    print(f"libmpv reference uses {expected}", flush=True)
     chunks = comparison_cases(ROOT)
+    selected = set(sys.argv[1:])
+    unknown = selected - {"color"} - {chunk.split()[0] for chunk in chunks}
+    if unknown:
+        sys.exit(f"Unknown comparison cases: {sorted(unknown)}")
     failures = 0
-    if len(sys.argv) == 1 or "color" in sys.argv[1:]:
+    if not selected or "color" in selected:
         failures += check_colors(ROOT, Reference, bind, check, WIDTH, HEIGHT)
     for chunk, matrix in chunks.items():
         name, rate = chunk.split()
-        if len(sys.argv) == 1 or name in sys.argv[1:]:
+        if not selected or name in selected:
             failures += compare(name, rate, matrix)
     sys.exit(1 if failures else 0)

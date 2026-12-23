@@ -109,6 +109,9 @@ npx playwright install chromium
 GPU=1 node --experimental-strip-types test/conformance.ts
 CANVAS=1 node --experimental-strip-types test/conformance.ts
 cd ..
+bash native/scripts/fetch.sh
+bash native/scripts/build-target.sh linux-x86-64
+bash native/scripts/build-upstream.sh
 bash native/scripts/build-libmpv.sh
 LIBMPV_REFERENCE="$PWD/native/build/reference/out/libmpv.so.2" LD_LIBRARY_PATH="$PWD/native/build/reference/lib" python3 conformance/tools/mpv-reference.py
 ```
@@ -117,10 +120,14 @@ Set `CHROME_CHANNEL=chrome` to use an installed Chrome. With `GPU=1` the browser
 `CANVAS=1` forces the Canvas 2D fallback for the same frames and compares all four premultiplied
 channels with the JVM reference. Install Playwright Firefox and add `FIREFOX=1` for Firefox.
 Add `HEADED=1` to run the test in a browser window.
-The last two commands require Linux, NumPy, Ninja, Meson and the development packages for
-libplacebo and FFmpeg listed in the release workflow. The reference build verifies the pinned mpv
-source, enables FFmpeg libavdevice for the synthetic source and links the staged libass. It checks which
-libass is mapped, renders on black and white, reconstructs opacity and compares premultiplied RGB and alpha.
+The [chunk list](conformance/cases/CHUNKS.md) records the timestamps and rates. The reference
+requires Linux x86-64, NumPy, NASM, Ninja, Meson and the libplacebo and FFmpeg development
+packages listed in the release workflow. The Linux build provides pinned FreeType, FriBidi and
+HarfBuzz. Skip the fetch and Linux build commands if those dependencies and the source archive
+are already present. The reference build checks the libass archive digest again and compiles
+a fresh extraction for libmpv. The JVM uses the packaged engine. The comparison checks the
+loaded library path, renders on black and white, reconstructs opacity and compares
+premultiplied RGB and alpha.
 A channel error above one fails the check. For a different libass build, set `LIBASS_REFERENCE` to its absolute shared library path for both commands. Supply case names as arguments to run a subset.
 
 ## Packaging
