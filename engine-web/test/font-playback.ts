@@ -1,3 +1,4 @@
+import { checkCueBoundaries } from './cue-boundaries.ts';
 import { checkCanvasTiles } from './canvas-tiles.ts';
 import { checkFallbackSize } from './fallback-size.ts';
 import { checkOverlayTransitions } from './overlay-transitions.ts';
@@ -194,6 +195,7 @@ try {
 		await checkFallbackSize(page);
 		await checkCanvasTiles(page);
 		await checkOverlayTransitions(page);
+		await checkCueBoundaries(page);
 	} finally {
 		clearTimeout(timer);
 	}

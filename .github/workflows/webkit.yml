@@ -6,6 +6,7 @@ on:
     branches: [master, feat/unified-libass]
     paths:
       - '.github/workflows/webkit.yml'
+      - 'contract/cases/timing/**'
       - 'engine-web/src/**'
       - 'engine-web/package*.json'
       - 'engine-web/test/**'

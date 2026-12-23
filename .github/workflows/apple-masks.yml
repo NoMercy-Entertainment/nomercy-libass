@@ -9,6 +9,7 @@ on:
       - 'native/scripts/build-apple.sh'
       - 'native/scripts/build-target.sh'
       - 'native/versions.env'
+      - 'contract/cases/timing/**'
       - 'engine-api/**'
       - 'engine-kmp/build.gradle.kts'
       - 'engine-kmp/src/commonMain/**'
@@ -46,6 +47,7 @@ jobs:
         run: |
           bash gradlew :engine-kmp:jvmTest --info --no-daemon \
             --tests 'tv.nomercy.libass.MaskTest' \
+            --tests 'tv.nomercy.libass.CueBoundaryReplayTest' \
             --tests 'tv.nomercy.libass.FrameTimingTest' \
             --tests 'tv.nomercy.libass.CappedCueChangeTest' \
             --tests 'tv.nomercy.player.video.ass.JvmAssRenderGateTest'
@@ -58,9 +60,11 @@ jobs:
           suites = (
               "tv.nomercy.player.video.ass.JvmAssRenderGateTest",
               "tv.nomercy.libass.FrameTimingTest",
+              "tv.nomercy.libass.CueBoundaryReplayTest",
               "tv.nomercy.libass.CappedCueChangeTest",
           )
           required = {
+              "allShortCuesStartAndClearAtEverySpeedAndAfterSeeks",
               "boundaryIndexReadsReorderedTimesWithoutSplittingTheDrawing",
               "rateLimitCannotKeepAnOldCueOrMissItsErase",
               "sameTimeSkipsNativeWorkUntilSeekOrInvalidation",
