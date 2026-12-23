@@ -14,13 +14,16 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.assertNotNull
 
+internal const val TEST_GLYPHS = 1000
+internal const val TEST_CACHE_MIB = 8
+
 internal fun directTestRenderer(
-	glyphs: Int = 1000,
+	glyphs: Int = TEST_GLYPHS,
 	parallelMasks: Boolean = false,
 ): NativeAssRenderer {
 	val lib =
 		LibAss.load("ass")
-	return NativeAssRenderer(lib, assertNotNull(lib.assLibraryInit()), glyphs, 8, parallelMasks)
+	return NativeAssRenderer(lib, assertNotNull(lib.assLibraryInit()), glyphs, TEST_CACHE_MIB, parallelMasks)
 }
 
 internal fun DirectAssSurface.readRows(
@@ -35,18 +38,22 @@ internal fun DirectAssSurface.readRows(
 	return uploaded
 }
 
-internal fun ByteBuffer.copyPacked1080(
-	out: IntArray,
-	x: Int,
-	y: Int,
-	columns: Int,
-	rows: Int,
+internal class PackedRegion(
+	private val x: Int,
+	private val y: Int,
+	private val columns: Int,
+	private val rows: Int,
 ) {
-	require(columns in 1..1920 && rows in 1..1080)
-	require(x in 0..1920 - columns && y in 0..1080 - rows)
-	require(remaining() == rows * columns * 4)
-	val pixels = order(ByteOrder.nativeOrder()).asIntBuffer()
-	repeat(rows) { row -> pixels.get(out, (y + row) * 1920 + x, columns) }
+	fun copyInto(
+		pixels: IntArray,
+		buffer: ByteBuffer,
+	) {
+		require(columns in 1..SURFACE_WIDTH && rows in 1..SURFACE_HEIGHT)
+		require(x in 0..SURFACE_WIDTH - columns && y in 0..SURFACE_HEIGHT - rows)
+		require(buffer.remaining() == rows * columns * PIXEL_BYTES)
+		val source = buffer.order(ByteOrder.nativeOrder()).asIntBuffer()
+		repeat(rows) { row -> source.get(pixels, (y + row) * SURFACE_WIDTH + x, columns) }
+	}
 }
 
 // Convert the reference compositor's ARGB channels to native-order RGBA texture pixels.

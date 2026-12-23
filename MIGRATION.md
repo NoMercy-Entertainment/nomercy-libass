@@ -23,8 +23,8 @@ The web timing measurements below describe the revisions on which they were coll
 | Web font parsers and style scaling | [engine-web](engine-web/src/fonts). The old helper paths have been removed. |
 | Web player and apps | The player calls `AssSubtitlesPlugin` with the presented media time. Vite bundles all five engine assets with content hashes. |
 | KMP player and Android app | New optional `ass-subtitles` module and plugin. Track changes in both players now follow the core subtitle event. Kotlin caches the published track list to resolve the index. Neither plugin selects a track on item or media readiness. Removed unused third-party bindings. The UI still drives the native renderer with its existing frame clock. |
-| Swift renderer | Retained for the interim player. Its former build script now consumes a SwiftPM zip. The new merged Apple archive still requires a Mac build. |
-| Older plugins and remote repositories | Both players use `AssSubtitlesPlugin` with id `ass-subtitles`. The former plugin aliases were removed. The web wrapper dependency has been removed. Remote retirement is pending. |
+| Swift renderer | Retained for the interim player. Its former build script now consumes a SwiftPM zip. The simulator builds and remaining device checks are listed below. |
+| Player plugin names | Both players use `AssSubtitlesPlugin` with id `ass-subtitles`. The KMP artifact is `tv.nomercy:nomercy-video-player-ass-subtitles`. [Issue 12](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/12#issuecomment-7724785020) removes the old aliases and keeps the library and npm package names. |
 
 ## Local evidence
 
@@ -93,8 +93,8 @@ commits pinned by the app under test. Record those commits and the app revision 
 [issue 11](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11) results.
 Source revisions before the migration were
 `78ad5d3` (libass), `8b9c8c5` (web player), `f76c0d4` (KMP player), `59c7862` (web app)
-and `1e027e9` (KMP app, based on `feat/sdui-kit`). The web app had no corresponding SDUI branch.
-Keep web app changes isolated until the coordinated integration window.
+and `1e027e9` (KMP app). Follow the [branch correction in issue 10](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/10#issuecomment-7705639329).
+The app changes are based on their respective master branches. The SDUI rewrite is independent.
 
 1. Follow [the build instructions](README.md) to stage native archives and build both engines.
 2. In the web player, run `corepack yarn install --immutable --mode=skip-build`. Run `corepack yarn build`
@@ -103,13 +103,13 @@ Keep web app changes isolated until the coordinated integration window.
    player packages and the sibling engine directly. Rebuild the relevant package after changing its source.
    Remove local resolutions when exact published packages become available. Web CI builds the same workspaces
    with the pinned release 2 bootstrap worker. Use candidate native builds for device comparisons.
-4. The KMP player includes the sibling engine build for development. For Android integration set
-   `-PsubtitleRepository=<absolute path to nomercy-libass/build/maven>` on both player and app.
-   Publish the Android and KotlinMultiplatform publications to StagingRepository for core, core:testing, video-player, video-player:ass-subtitles,
-   music-player and both ui-compose modules. This is a local Maven directory.
-5. The app also needs the SDUI dependencies. Use its `scripts/sdui-publish` init script for Rune and the Compose kit.
-   Local runs used `-Dmaven.repo.local=<same absolute path>` for isolation. Rune master `5c0cf5e` supplies the realtime API missing from the kit's pinned submodule. The kit uses the metadata exclusion in
-   the app's own publish script because its common metadata cannot resolve `captureToImage`.
+4. For Android, use the [app candidate build](https://github.com/NoMercy-Entertainment/nomercy-app-kmp/blob/e4a8b82/scripts/build-subtitle-candidate.py)
+   from the app checkout with the Android SDK, JDK, NDK, Git and authenticated GitHub CLI.
+   Run `python3 scripts/build-subtitle-candidate.py` for the performance APK. Record the engine and
+   player revisions pinned in that script. A run covers those revisions, even if a newer engine exists locally.
+5. To stage the same dependencies for separate app builds, run
+   `python3 scripts/build-subtitle-candidate.py --stage <new-absolute-directory>` instead.
+   Pass `-PsubtitleRepository=<same-absolute-directory> -PsubtitleCandidate=true` to the app's Gradle tasks.
 6. For an Android emulator with no other devices attached run `./gradlew :engine-kmp:connectedAndroidDeviceTest`.
    On macOS stage the candidate archives, produce the Swift package, then run `bash apple/Scripts/install-libass.sh` in the app before Tuist.
 
@@ -122,5 +122,5 @@ used generated media. The candidate has not been published.
 - Verify static linking in the consuming app, macOS JNA, Kotlin native API dumps and playback on iOS and tvOS. The [SwiftPM package builds](https://github.com/NoMercy-Entertainment/nomercy-libass/actions/runs/49479677286/job/152319840594) passed for both generic simulator destinations.
 - Complete the contract differences listed in [ENGINE.md](contract/ENGINE.md). Test low-memory devices, delayed fonts, colour handling, GPU recovery, timing and long playback.
 - Verify identical title playback at identical sizes on web, Cast, Android phone, Android TV, Windows, Linux, macOS, iOS and Apple TV. Include actual hardware and video timing measurements.
-- Reduce duplicate blocks, run remaining quality checks and inventory compatibility aliases before retiring repositories.
-- Rehearse the full tag build, verify npm trusted publishing and the signed Maven mirror, remove local dependency overrides and coordinate the SDUI and core releases.
+- Complete the [acceptance checks](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/10#issuecomment-7666714222), including duplication and the removal audit. Repository retirement remains pending.
+- Follow [Stoney's release instructions](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/11#issuecomment-7966913439). Record the evidence on issue 11. Wait for approval before tagging or publishing.

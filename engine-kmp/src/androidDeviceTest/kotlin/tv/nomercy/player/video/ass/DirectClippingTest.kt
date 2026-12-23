@@ -38,7 +38,7 @@ class DirectClippingTest : DirectSurfaceFixture() {
 				assertTrue(surface.replayed == (i > 0), "Expected replay after the first frame at $ms")
 				surface.preparePackedUpload()
 				surface.uploadPacked { x, y, columns, rows, buffer ->
-					buffer.copyPacked1080(image, x, y, columns, rows)
+					PackedRegion(x, y, columns, rows).copyInto(image, buffer)
 				}
 				checkEdges(i, ms, image, surface)
 				surface.cachePreview(ms)?.invoke()

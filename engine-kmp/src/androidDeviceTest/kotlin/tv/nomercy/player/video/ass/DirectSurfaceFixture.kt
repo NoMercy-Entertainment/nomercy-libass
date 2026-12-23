@@ -35,7 +35,7 @@ internal const val FRAME_INTERVAL_DENOMINATOR = 24
 internal const val MICROS_PER_MILLI = 1000L
 internal const val TEST_SERIF = "DejaVu Serif"
 
-abstract class DirectSurfaceFixture {
+sealed class DirectSurfaceFixture {
 	@Before
 	fun requireSurface() {
 		assumeTrue(DirectAssSurface.available)

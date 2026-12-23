@@ -14,8 +14,23 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-private const val WIDTH = 1920
-private const val HEIGHT = 1080
+private const val PRESSURE_CACHE_MIB = 24
+private const val EXPENSIVE_DRAW_NS = 25_000_000L
+private const val LAST_INPUT_FRAME = 20L
+private const val WARMUP_END_FRAME = 3L
+private const val FIRST_REPLAY_FRAME = 4L
+private const val WARMUP_END_MS = 125L
+private const val AFTER_QUEUE_MS = 875L
+private const val AFTER_TRACK_MS = 917L
+private const val SMALL_STYLE_MS = 583L
+private const val LARGE_STYLE_MS = 250L
+private const val MIN_HEIGHT_RATIO = 1.7
+private const val INLINE_SIZE_MS = 750L
+private const val GAP_MS = 500L
+private const val MOTION_MS = 83L
+private const val AFTER_SEEK_MS = 1_100L
+private const val REPLACEMENT_MS = 166L
+private const val NEXT_MOTION_MS = 208L
 
 // An unavailable family forces fallback. Compare a style with an inline
 // size override and keep partial uploads on the previous texture.
@@ -45,8 +60,8 @@ class RasterPressurePixelsTest {
 		// Simulate expensive draws without sleeping. All masks come from native libass.
 		var clock = 0L
 		val direct =
-			NativeAssRenderer(lib, assertNotNull(lib.assLibraryInit()), 1000, 8) {
-				clock += 25_000_000L
+			NativeAssRenderer(lib, assertNotNull(lib.assLibraryInit()), TEST_GLYPHS, TEST_CACHE_MIB) {
+				clock += EXPENSIVE_DRAW_NS
 				clock
 			}
 		try {
@@ -67,15 +82,16 @@ class RasterPressurePixelsTest {
 		val direct: NativeAssRenderer,
 		val reference: NativeAssRenderer,
 	) {
-		private val surface = DirectAssSurface(WIDTH, HEIGHT, spareTexture = false, allowMotionCache = true)
+		private val surface =
+			DirectAssSurface(SURFACE_WIDTH, SURFACE_HEIGHT, spareTexture = false, allowMotionCache = true)
 		private val times = AssInputTimes()
-		private val texture = IntArray(WIDTH * HEIGHT) { -1 }
+		private val texture = IntArray(SURFACE_WIDTH * SURFACE_HEIGHT) { -1 }
 		private val referencePixels = AssFrameCompositor()
 
 		init {
 			surface.enableReadAhead(times)
-			direct.frameSize(WIDTH, HEIGHT)
-			reference.frameSize(WIDTH, HEIGHT)
+			direct.frameSize(SURFACE_WIDTH, SURFACE_HEIGHT)
+			reference.frameSize(SURFACE_WIDTH, SURFACE_HEIGHT)
 			load(sampleTrack)
 		}
 
@@ -93,60 +109,62 @@ class RasterPressurePixelsTest {
 			assertTrue(surface.prepare(direct, ms))
 			assertEquals(replay, surface.replayed, "Unexpected replay at $ms")
 			surface.preparePackedUpload()
-			surface.uploadPacked { x, y, w, h, bytes -> bytes.copyPacked1080(texture, x, y, w, h) }
-			val expected = referencePixels.referencePixels(reference, ms, WIDTH, HEIGHT)
+			surface.uploadPacked { x, y, w, h, bytes -> PackedRegion(x, y, w, h).copyInto(texture, bytes) }
+			val expected = referencePixels.referencePixels(reference, ms, SURFACE_WIDTH, SURFACE_HEIGHT)
 			assertTrue(expected.contentEquals(texture), "Different pixels at $ms")
 			val top = texture.indexOfFirst { it != 0 }
 			if (top < 0) return 0
-			return texture.indexOfLast { it != 0 } / WIDTH - top / WIDTH + 1
+			return texture.indexOfLast { it != 0 } / SURFACE_WIDTH - top / SURFACE_WIDTH + 1
 		}
 
 		private fun prime() {
-			for (i in 0L..20L) times.offer(i * 1_001_000 / 24)
-			for (i in 0L..3L) compare(i * 1001 / 24)
-			assertEquals(24, direct.appliedMiB)
-			assertNotNull(surface.cachePreview(125L)).invoke()
+			for (i in 0L..LAST_INPUT_FRAME) {
+				times.offer(i * FRAME_INTERVAL_NUMERATOR * MICROS_PER_MILLI / FRAME_INTERVAL_DENOMINATOR)
+			}
+			for (i in 0L..WARMUP_END_FRAME) compare(i * FRAME_INTERVAL_NUMERATOR / FRAME_INTERVAL_DENOMINATOR)
+			assertEquals(PRESSURE_CACHE_MIB, direct.appliedMiB)
+			assertNotNull(surface.cachePreview(WARMUP_END_MS)).invoke()
 			assertTrue(surface.hasPreparedMasks())
 		}
 
 		fun checkMotionAndFallback() {
 			prime()
 			val heights =
-				(4L..20L).associate { i ->
-					val ms = i * 1001 / 24
+				(FIRST_REPLAY_FRAME..LAST_INPUT_FRAME).associate { i ->
+					val ms = i * FRAME_INTERVAL_NUMERATOR / FRAME_INTERVAL_DENOMINATOR
 					ms to compare(ms, replay = true)
 				}
 			assertTrue(!surface.hasPreparedMasks())
-			compare(875L)
-			assertEquals(24, direct.appliedMiB)
-			assertEquals(0, compare(917L))
-			val small = heights.getValue(583L)
-			assertTrue(small > 0 && heights.getValue(250L) > small * 1.7)
-			assertEquals(small, heights.getValue(750L))
+			compare(AFTER_QUEUE_MS)
+			assertEquals(PRESSURE_CACHE_MIB, direct.appliedMiB)
+			assertEquals(0, compare(AFTER_TRACK_MS))
+			val small = heights.getValue(SMALL_STYLE_MS)
+			assertTrue(small > 0 && heights.getValue(LARGE_STYLE_MS) > small * MIN_HEIGHT_RATIO)
+			assertEquals(small, heights.getValue(INLINE_SIZE_MS))
 			surface.cancelReadAhead()
 			times.reset()
-			compare(250L)
-			assertEquals(8, direct.appliedMiB)
-			assertEquals(0, compare(500L))
-			compare(83L)
-			assertEquals(0, compare(1_100L))
+			compare(LARGE_STYLE_MS)
+			assertEquals(TEST_CACHE_MIB, direct.appliedMiB)
+			assertEquals(0, compare(GAP_MS))
+			compare(MOTION_MS)
+			assertEquals(0, compare(AFTER_SEEK_MS))
 		}
 
 		fun checkTrackChange() {
 			prime()
 			// Discard the pending upload and replace the track at that exact timestamp.
-			assertTrue(surface.prepare(direct, 166L) && surface.replayed)
+			assertTrue(surface.prepare(direct, REPLACEMENT_MS) && surface.replayed)
 			surface.preparePackedUpload()
 			load(sampleTrack.replace("Moving", "Another").replace("Sample", "Replacement"))
-			compare(166L)
-			assertEquals(8, direct.appliedMiB)
-			compare(208L)
-			compare(250L)
+			compare(REPLACEMENT_MS)
+			assertEquals(TEST_CACHE_MIB, direct.appliedMiB)
+			compare(NEXT_MOTION_MS)
+			compare(LARGE_STYLE_MS)
 			load(sampleTrack.replace("Sample", ""))
-			assertEquals(0, compare(250L))
+			assertEquals(0, compare(LARGE_STYLE_MS))
 			load(sampleTrack)
-			assertTrue(compare(250L) > 0)
-			assertEquals(0, compare(500L))
+			assertTrue(compare(LARGE_STYLE_MS) > 0)
+			assertEquals(0, compare(GAP_MS))
 		}
 	}
 }

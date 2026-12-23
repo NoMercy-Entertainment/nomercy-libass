@@ -76,7 +76,7 @@ class DirectRegionTest : DirectSurfaceFixture() {
 	private fun DirectAssSurface.readSeparated(image: IntArray) {
 		uploadPacked { x, y, columns, rows, buffer ->
 			assertTrue(x + columns <= LEFT_BOUND || x >= RIGHT_BOUND)
-			buffer.copyPacked1080(image, x, y, columns, rows)
+			PackedRegion(x, y, columns, rows).copyInto(image, buffer)
 		}
 	}
 
@@ -133,7 +133,7 @@ class DirectRegionTest : DirectSurfaceFixture() {
 	) {
 		uploadPacked { x, y, columns, rows, buffer ->
 			if (ms == RECOLOURED_MS || ms == BARS_GONE_MS) assertTrue(x + columns <= LEFT_PATCH_BOUND || x >= RIGHT_PATCH_BOUND)
-			buffer.copyPacked1080(image, x, y, columns, rows)
+			PackedRegion(x, y, columns, rows).copyInto(image, buffer)
 		}
 	}
 }

@@ -91,7 +91,7 @@ class DirectQueuedMaskTest : DirectSurfaceFixture() {
 			surface.preparePackedUpload()
 			surface.uploadPacked { x, y, columns, count, buffer ->
 				narrower = narrower || columns < SURFACE_WIDTH
-				buffer.copyPacked1080(actual, x, y, columns, count)
+				PackedRegion(x, y, columns, count).copyInto(actual, buffer)
 			}
 			reference.drawRows(control, ms, expected, SURFACE_WIDTH)
 			assertTrue(surface.replayed == hit, "Unexpected read-ahead result at $ms")

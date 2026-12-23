@@ -82,7 +82,7 @@ class DirectPreviewTest : DirectSurfaceFixture() {
 		preparePackedUpload()
 		var packed = 0
 		uploadPacked { x, y, columns, rows, buffer ->
-			buffer.copyPacked1080(image, x, y, columns, rows)
+			PackedRegion(x, y, columns, rows).copyInto(image, buffer)
 			if (columns != SURFACE_WIDTH && rows > 1) packed += columns * rows
 			if (consumeBuffer) buffer.position(buffer.limit())
 		}
@@ -136,7 +136,7 @@ Dialogue: 1,0:00:01.00,0:00:02.30,Skeleton,,0,0,0,,{\an7\pos(980,710)\bord0\shad
 		var calls = 0
 		var pixels = 0
 		uploadPacked { x, y, columns, rows, buffer ->
-			buffer.copyPacked1080(image, x, y, columns, rows)
+			PackedRegion(x, y, columns, rows).copyInto(image, buffer)
 			pixels += columns * rows
 			calls++
 		}

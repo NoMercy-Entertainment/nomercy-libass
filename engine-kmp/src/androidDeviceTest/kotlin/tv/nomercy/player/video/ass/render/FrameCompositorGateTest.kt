@@ -55,14 +55,15 @@ class FrameCompositorGateTest {
 		// Positions are frame coordinates. Drawing every run at the origin gives
 		// a frame that is never blank and never right, and the unit tests cannot
 		// tell the difference.
+		val run = solidRun(colour = OPAQUE_RED, x = 100, y = 60)
 		val frame: Bitmap =
 			AndroidFrameCompositor().composite(
-				listOf(solidRun(colour = OPAQUE_RED, x = 100, y = 60)),
+				listOf(run),
 				FRAME,
 				FRAME,
 			)
 
-		assertEquals(Color.RED, frame.getPixel(100 + RUN_EDGE / 2, 60 + RUN_EDGE / 2))
+		assertEquals(Color.RED, frame.getPixel(run.x + RUN_EDGE / 2, run.y + RUN_EDGE / 2))
 		assertEquals(0, Color.alpha(frame.getPixel(RUN_EDGE / 2, RUN_EDGE / 2)))
 	}
 
