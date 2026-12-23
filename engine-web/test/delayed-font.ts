@@ -1,6 +1,8 @@
 import type { RendererFetch, TrackRenderer } from '../src/contract.js';
 import { testSurface } from './surface.js';
 
+const manifestUrl = '/fonts.json?group=season/1';
+
 function fontManifest(ordered: boolean) {
 	const manifest = ordered
 		? [
@@ -26,7 +28,7 @@ function downloads(script: string, ordered: boolean) {
 		if (url === '/sub.ass')
 			return new TextEncoder().encode(script);
 
-		if (url === '/fonts.json') {
+		if (url === manifestUrl) {
 			await blocked;
 
 			return fontManifest(ordered);
@@ -73,7 +75,7 @@ async function measure(engine: TrackRenderer, start: number, release: () => void
 	const loaded = await engine.loadTrack({
 		id: 'one',
 		source: { kind: 'url', url: '/sub.ass' },
-		fonts: { manifestUrl: '/fonts.json' },
+		fonts: { manifestUrl },
 	});
 	const fallback = await capture(engine);
 	const firstMs = performance.now() - start;

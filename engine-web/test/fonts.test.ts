@@ -22,6 +22,10 @@ test.each(faces)('name tables $names', ({ bytes, names }) => {
 	expect(readFontFamilyNames(view.buffer)).toEqual(names);
 });
 
+test.each(sources.locations)('resolve $file from $manifest', ({ manifest, file, expected }) => {
+	expect(manifestUrls([file], manifest, sources.script)).toEqual([expected]);
+});
+
 test.each(sources.cases)('shared selection $description', async ({ manifest, expected }) => {
 	const base = 'https://example.org/files/';
 	const engine = await createLibassEngine({

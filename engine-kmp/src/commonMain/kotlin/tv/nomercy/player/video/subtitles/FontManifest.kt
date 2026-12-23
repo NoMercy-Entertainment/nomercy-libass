@@ -54,7 +54,8 @@ public object FontManifest {
 		val root = runCatching { lenient.parseToJsonElement(manifestJson) }.getOrNull() ?: return null
 		if (root is JsonArray && root.isEmpty()) return emptyMap()
 
-		return collectFiles(root, manifestUrl.substringBeforeLast('/', "") + "/").ifEmpty { null }
+		val path = pathOf(manifestUrl)
+		return collectFiles(root, path.take(path.lastIndexOf('/') + 1)).ifEmpty { null }
 	}
 
 	private fun collectFiles(
@@ -117,7 +118,9 @@ public object FontManifest {
 		return FONT_EXTENSIONS.any { name.endsWith(it) }
 	}
 
-	private fun fileNameOf(path: String): String = path.substringBefore('?').substringBefore('#').substringAfterLast('/')
+	private fun pathOf(url: String): String = url.substringBefore('?').substringBefore('#')
+
+	private fun fileNameOf(path: String): String = pathOf(path).substringAfterLast('/')
 
 	// A manifest may list absolute URLs or paths relative to itself. Resolving
 	// against the manifest's own location is what makes both work without the
@@ -125,5 +128,8 @@ public object FontManifest {
 	private fun resolve(
 		path: String,
 		base: String,
-	): String = if (path.startsWith("http://") || path.startsWith("https://")) path else base + path.removePrefix("/")
+	): String {
+		if (path.startsWith("http://", ignoreCase = true) || path.startsWith("https://", ignoreCase = true)) return path
+		return base + path.removePrefix("/")
+	}
 }

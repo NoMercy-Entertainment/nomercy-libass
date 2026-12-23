@@ -30,6 +30,7 @@ internal fun renderer(): LibassEngine = LibassEngine(nativeRenderer()) { _, _ ->
 
 private const val STATIC_SCRIPT = "static.ass"
 private const val FALLBACK_FACE = "Roboto"
+private const val PAUSED_MANIFEST = "https://example.test/fonts.json?group=season/1"
 private const val FONT_PATH = "/face.ttf"
 private const val REGULAR_FACE = "Marker SD"
 private const val REGULAR_FONT = "regular.ttf"
@@ -165,7 +166,7 @@ class EngineTest {
 		return LibassEngine(nativeRenderer()) { url, _ ->
 			when (url) {
 				"sub.ass" -> fixture(STATIC_SCRIPT).replace(FALLBACK_FACE, "Display").encodeToByteArray()
-				"https://example.test/fonts.json" -> {
+				PAUSED_MANIFEST -> {
 					release.await()
 					manifest.encodeToByteArray()
 				}
@@ -185,7 +186,7 @@ class EngineTest {
 			val pending =
 				async {
 					renderer.loadTrack(
-						TrackInput("id", TrackSource.Url("sub.ass"), FontSources("https://example.test/fonts.json")),
+						TrackInput("id", TrackSource.Url("sub.ass"), FontSources(PAUSED_MANIFEST)),
 					)
 				}
 			testScheduler.runCurrent()

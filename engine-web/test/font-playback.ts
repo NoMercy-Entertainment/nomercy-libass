@@ -44,7 +44,7 @@ async function measure(page: Page, fixture: string, errors: string[], named = fa
 	});
 
 	if (!result.fallback || result.fallback === result.actual || result.stats.fonts !== 1 ||
-		result.calls.map((call) => call.url).join() !== '/sub.ass,/fonts.json,/face.ttf,/pending.ttf' ||
+		result.calls.map((call) => call.url).join() !== '/sub.ass,/fonts.json?group=season/1,/face.ttf,/pending.ttf' ||
 		errors.length)
 		throw Error('Expected fallback before manifest, followed by a real face on the same paused cue');
 }

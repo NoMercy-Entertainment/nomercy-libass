@@ -109,6 +109,39 @@
       "expected": [
         "one.ttf"
       ]
+    },
+    {
+      "description": "ignore non-font paths with a font extension only in the query or fragment",
+      "manifest": [
+        "poster.png?file=display.ttf",
+        "notes.txt#example.woff2",
+        "real.otf?group=a/b"
+      ],
+      "expected": [
+        "real.otf?group=a/b"
+      ]
+    }
+  ],
+  "locations": [
+    {
+      "manifest": "https://media.example/episode/fonts.json?dir=a/b",
+      "file": "sub/face.ttf?v=1/2",
+      "expected": "https://media.example/episode/sub/face.ttf?v=1/2"
+    },
+    {
+      "manifest": "/episode/fonts.json#folder/section",
+      "file": "face.otf#v2",
+      "expected": "/episode/face.otf#v2"
+    },
+    {
+      "manifest": "fonts.json",
+      "file": "face.ttf",
+      "expected": "face.ttf"
+    },
+    {
+      "manifest": "/episode/fonts.json",
+      "file": "HTTPS://cdn.example/face.ttf",
+      "expected": "HTTPS://cdn.example/face.ttf"
     }
   ]
 }

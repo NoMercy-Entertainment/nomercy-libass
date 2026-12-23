@@ -102,6 +102,9 @@ in a temporary app, rebuilds and checks which URL Chromium fetched.
 `node --experimental-strip-types contract/generate.ts`. Shared manifest, override, TTF and TTC cases live in [cases](cases).
 The players prefer an embedded list of font files. KMP skips the manifest when this list
 is present. For manifests, match full URLs including directories and query parameters.
+Resolve relative files against the directory of the manifest path. Ignore the manifest query
+and fragment when finding that directory. Check extensions on the file path alone and keep
+the file's own query and fragment in the resolved URL.
 Merge family aliases for repeated URLs. If any font lacks family metadata, retain all
 files. The shared [manifest cases](cases/font-sources.json) exercise both engines.
 

@@ -23,6 +23,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+private const val MANIFEST_FIELD = "manifest"
+
 internal fun fixture(name: String): String = requireNotNull(ContractTest::class.java.getResource("/$name")).readText()
 
 class ContractTest {
@@ -49,8 +51,19 @@ class ContractTest {
 
 			fun values(key: String) = row.getValue(key).jsonArray.map { it.jsonPrimitive.content }
 			assertEquals(values("names"), AssFontNames.parse(row.getValue("script").jsonPrimitive.content))
-			val paths = FontManifest.parse(row.getValue("manifest").toString(), "https://example.org/fonts.json")
+			val paths = FontManifest.parse(row.getValue(MANIFEST_FIELD).toString(), "https://example.org/fonts.json")
 			assertEquals(values("paths").map { "https://example.org/$it" }, paths.values.toList())
+		}
+	}
+
+	@Test
+	fun sharedFontLocations() {
+		val input = Json.parseToJsonElement(fixture("font-sources.json")).jsonObject
+		for (case in input.getValue("locations").jsonArray) {
+			val row = case.jsonObject
+			val manifest = row.getValue(MANIFEST_FIELD).jsonPrimitive.content
+			val files = FontManifest.parse("[${row.getValue("file")}]", manifest)
+			assertEquals(row.getValue("expected").jsonPrimitive.content, files.values.single(), manifest)
 		}
 	}
 
@@ -70,7 +83,7 @@ class ContractTest {
 				val assets =
 					Assets({ url, _ ->
 						assertEquals(manifest, url)
-						row.getValue("manifest").toString().encodeToByteArray()
+						row.getValue(MANIFEST_FIELD).toString().encodeToByteArray()
 					}) { throw it }
 				val actual = assets.resolve(TrackInput("id", source, fonts)).refs.map { it.url }
 				if (actual != expected) mismatches += row.getValue("description").jsonPrimitive.content

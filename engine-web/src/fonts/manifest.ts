@@ -2,7 +2,11 @@ import type { FontOrder } from './font-order.js';
 import { assFontNames, collectFonts } from './ass-font-names.js';
 
 const keys = ['url', 'file', 'file_name', 'path', 'href'];
-const extension = /\.(?:ttf|otf|woff2?|ttc|eot)(?:[?#]|$)/iu;
+const extension = /\.(?:ttf|otf|woff2?|ttc|eot)$/iu;
+
+function pathOf(url: string) {
+	return url.replace(/[?#].*$/u, '');
+}
 
 export type ManifestValue = string | number | null | boolean | ManifestValue[] |
 	{ [key: string]: ManifestValue };
@@ -45,13 +49,14 @@ export function manifestUrls(value: ManifestValue, url: string, script: string,
 }
 
 export function parseManifest(value: ManifestValue, url: string) {
-	const fonts = entries(value).filter((font) => extension.test(font.path));
+	const fonts = entries(value).filter((font) => extension.test(pathOf(font.path)));
 
 	if (!fonts.length && !(Array.isArray(value) && !value.length))
 		throw Error('Invalid font manifest');
 
 	const named = Array.isArray(value) && fonts.every((font) => font.family.length > 0);
-	const base = url.slice(0, url.lastIndexOf('/') + 1);
+	const location = pathOf(url);
+	const base = location.slice(0, location.lastIndexOf('/') + 1);
 	const resolve = (path: string) =>
 		/^https?:\/\//iu.test(path)
 			? path
