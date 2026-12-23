@@ -3,12 +3,18 @@ name: Apple subtitle masks
 on:
   workflow_dispatch:
   push:
-    branches: [master, fix/issue-11-web-timing]
+    branches: [master]
     paths:
       - '.github/workflows/apple-masks.yml'
       - 'native/scripts/build-apple.sh'
       - 'native/scripts/build-target.sh'
       - 'native/versions.env'
+      - 'engine-api/**'
+      - 'engine-kmp/build.gradle.kts'
+      - 'engine-kmp/src/commonMain/**'
+      - 'engine-kmp/src/jvmAndroidMain/**'
+      - 'engine-kmp/src/jvmMain/**'
+      - 'engine-kmp/src/jvmTest/**'
       - 'engine-kmp/src/maskTest/**'
 
 permissions:
@@ -34,7 +40,7 @@ jobs:
           mkdir -p native/build/runtime
           cp -R native/build/prefix/apple/lib/desktop native/build/runtime/
       - name: Verify the shared rendering hashes
-        run: bash gradlew :engine-kmp:jvmTest --tests 'tv.nomercy.libass.MaskTest' --info
+        run: bash gradlew :engine-kmp:jvmTest --tests 'tv.nomercy.libass.MaskTest' --info --no-daemon
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:

@@ -183,13 +183,13 @@ public class LibassEngine(
 		throw error
 	}
 
-	override fun setSurface(surface: Surface) = output.setSurface(surface)
+	override fun setSurface(surface: Surface): Unit = output.setSurface(surface)
 
-	override fun setFontScale(scale: Double) = output.setFontScale(scale)
+	override fun setFontScale(scale: Double): Unit = output.setFontScale(scale)
 
-	override fun setPlan(ranges: List<PlannedRange>) = output.setPlan(ranges)
+	override fun setPlan(ranges: List<PlannedRange>): Unit = output.setPlan(ranges)
 
-	override fun setTargetFps(fps: Double?) = output.setTargetFps(fps)
+	override fun setTargetFps(fps: Double?): Unit = output.setTargetFps(fps)
 
 	override suspend fun render(time: PresentationTime): RenderedFrame = output.render(token, model, time)
 }
