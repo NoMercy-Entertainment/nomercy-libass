@@ -130,3 +130,27 @@ it('serializes renders and drops requests still queued at the time of a clear', 
 	expect(send).toHaveBeenCalledOnce();
 	await engine.close();
 });
+
+it('keeps a forced resume when the paused request is replaced before the worker replies', async () => {
+	const engine = await ready();
+	const post = vi.spyOn(workerAt(0), 'postMessage');
+
+	try {
+		engine.setTargetFps(1);
+		const first = engine.render(time);
+		const paused = engine.render({ ...time, rate: 0 });
+		const resumed = engine.render(time);
+		const latest = engine.render({ ...time, mediaTimeMs: 201 });
+
+		await Promise.all([first, paused, resumed, latest]);
+		expect(post).toHaveBeenCalledTimes(2);
+
+		expect(post.mock.calls[1]?.[0].command).toMatchObject({
+			kind: 'render',
+			time: 201,
+			force: true,
+		});
+	} finally {
+		await engine.close();
+	}
+});

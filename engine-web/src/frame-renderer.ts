@@ -12,14 +12,8 @@ type FrameId = Pick<RenderedFrame, 'token' | 'generation' | 'nextChangeAtMs'>;
 export class FrameRenderer {
 	private readonly budget = new MaskBudget();
 	private hiddenToken: number | undefined;
-	private busy = false;
-	private waiting: {
-		run: () => void;
-		skip: () => void;
-		repaint: boolean;
-	} | undefined;
 
-	constructor(private readonly ctx: EngineContext) {}
+	constructor(private readonly ctx: EngineContext, private readonly canPrepare: () => boolean) {}
 
 	private hidden(base: FrameId) {
 		if (this.ctx.surface && this.hiddenToken !== base.token) {
@@ -104,7 +98,7 @@ export class FrameRenderer {
 		this.ctx.frames++;
 		const next = time.prepareAtMs;
 
-		if (!this.waiting && !this.ctx.fps && time.rate === 1 && next !== undefined &&
+		if (this.canPrepare() && !this.ctx.fps && time.rate === 1 && next !== undefined &&
 			next > time.mediaTimeMs && next - time.mediaTimeMs < 250) {
 			this.prepare(next, base, rasterSize ?? size, command.convert);
 		}
@@ -179,59 +173,5 @@ export class FrameRenderer {
 			...(rasterSize && { rasterSize }),
 			waitingLines: 0,
 		};
-	}
-
-	private finish = () => {
-		const next = this.waiting;
-
-		this.busy = false;
-		this.waiting = undefined;
-		next?.run();
-	};
-
-	private start(time: PresentationTime, repaint: boolean) {
-		this.busy = true;
-		const result = this.render(time, repaint);
-
-		void result.then(this.finish, this.finish);
-
-		return result;
-	}
-
-	request(time: PresentationTime, repaint = false) {
-		const sample = { ...time, mediaTimeMs: Math.round(time.mediaTimeMs) };
-
-		this.ctx.fontTimeMs = sample.mediaTimeMs;
-
-		if (!this.busy)
-			return this.start(sample, repaint);
-
-		// Keep one waiting sample. Replacing it must not lose a pending full repaint.
-		const { token, generation, boundaries } = this.ctx;
-		const force = repaint || this.waiting?.repaint === true;
-
-		this.waiting?.skip();
-
-		return new Promise<RenderedFrame>((resolve) => {
-			const skip = () => resolve({
-				token,
-				generation,
-				nextChangeAtMs: nextBoundary(boundaries, sample.mediaTimeMs),
-				kind: 'unchanged',
-			});
-
-			const run = () => {
-				if (this.ctx.token !== token || this.ctx.generation !== generation)
-					return skip();
-
-				resolve(this.start(sample, force));
-			};
-
-			this.waiting = {
-				run,
-				skip,
-				repaint: force,
-			};
-		});
 	}
 }

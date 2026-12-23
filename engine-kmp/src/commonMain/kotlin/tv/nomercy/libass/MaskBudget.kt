@@ -61,3 +61,13 @@ internal class MaskBudget(
 		return raster ?: full
 	}
 }
+
+internal fun Surface.maskSize(): Size? {
+	val width = videoRect.width * density
+	val height = videoRect.height * density
+	if (width <= 0 || height <= 0) return null
+	val ratio = minOf(1.0, screen.width / width, screen.height / height)
+	val w = (width * ratio).roundToInt()
+	val h = (height * ratio).roundToInt()
+	return if (minOf(w, h) < Defaults.MIN_SURFACE_PX) null else Size(w, h)
+}

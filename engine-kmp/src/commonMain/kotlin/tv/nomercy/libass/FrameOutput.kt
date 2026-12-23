@@ -11,7 +11,6 @@ package tv.nomercy.libass
 import tv.nomercy.player.video.ass.busyFrame
 import tv.nomercy.player.video.subtitles.AssFrame
 import tv.nomercy.player.video.subtitles.AssRenderer
-import kotlin.math.roundToInt
 
 private const val MILLIS_PER_SECOND = 1000
 
@@ -31,6 +30,7 @@ internal class FrameOutput(
 	private var convertColor = false
 	private var configureSurface = true
 	private var previous: PresentationTime? = null
+	private var paused = false
 	private var previousBoundary: Long? = null
 	private var targetFps: Double? = null
 	val fontPosition = FontPosition()
@@ -94,16 +94,6 @@ internal class FrameOutput(
 		native.frameSize(size.width, size.height)
 	}
 
-	private fun Surface.maskSize(): Size? {
-		val width = videoRect.width * density
-		val height = videoRect.height * density
-		if (width <= 0 || height <= 0) return null
-		val ratio = minOf(1.0, screen.width / width, screen.height / height)
-		val w = (width * ratio).roundToInt()
-		val h = (height * ratio).roundToInt()
-		return if (minOf(w, h) < Defaults.MIN_SURFACE_PX) null else Size(w, h)
-	}
-
 	fun render(
 		token: Long,
 		model: Boundaries?,
@@ -113,7 +103,10 @@ internal class FrameOutput(
 		val current = model ?: return RenderedFrame.Empty(token, generation, null)
 		val next = current.nextBoundaryAfter(time.mediaTimeMs)
 		val last = previous
-		val force = last == null || last.discontinuity != time.discontinuity
+		// A paused sample at the same timestamp leaves the last draw unchanged.
+		val resumed = paused && time.rate > 0
+		paused = time.rate == 0.0
+		val force = last == null || last.discontinuity != time.discontinuity || resumed
 		return when {
 			configureSurface && !configure(token, current.tv601) ->
 				RenderedFrame.Held(token, generation, next, HoldReason.SurfaceTooSmall)

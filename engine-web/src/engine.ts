@@ -1,6 +1,6 @@
 import type { LibassEngineOptions, TrackRenderer } from './contract.js';
 import { EngineContext, subscribe } from './engine-context.js';
-import { FrameRenderer } from './frame-renderer.js';
+import { FrameRequests } from './frame-requests.js';
 import { TrackLoader } from './track-loader.js';
 import { WorkerRecovery } from './worker-recovery.js';
 import { RendererError } from './options.js';
@@ -116,7 +116,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 	const ctx = new EngineContext(options, () =>
 		worker.crashed());
 	const worker = new WorkerRecovery(ctx);
-	const output = new FrameRenderer(ctx);
+	const output = new FrameRequests(ctx);
 	const loader = new TrackLoader(ctx, worker);
 
 	const renderer = {

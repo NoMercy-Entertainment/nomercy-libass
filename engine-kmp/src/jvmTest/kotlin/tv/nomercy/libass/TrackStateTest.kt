@@ -10,6 +10,7 @@ package tv.nomercy.libass
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
@@ -49,6 +50,7 @@ class TrackStateTest {
 			onDiagnostic = { notices++ }
 			put("uncappedDraws", invalidRates())
 			put("invalidRateNotices", notices)
+			checkResume(this)
 			val invalid = cue.copy(source = TrackSource.Text("plain text"))
 			val error = assertFailsWith<RendererError> { loadTrack(invalid) }
 			put("replacementError", error.failure.id)
@@ -72,8 +74,22 @@ class TrackStateTest {
 		return stats().frames - before
 	}
 
-	private suspend fun LibassEngine.kind(): String =
-		when (val frame = render(time)) {
+	private suspend fun LibassEngine.checkResume(result: JsonObjectBuilder) {
+		val paused = time.copy(rate = 0.0)
+		val before = stats().frames
+		setTargetFps(1.0)
+		render(time)
+		result.put("pausedRepeat", kind(paused))
+		result.put("resumeSameTime", kind())
+		render(paused)
+		result.put("resumeWithinCap", kind(time.copy(mediaTimeMs = 31)))
+		result.put("afterResume", kind(time.copy(mediaTimeMs = 32)))
+		result.put("resumeDraws", stats().frames - before)
+		setTargetFps()
+	}
+
+	private suspend fun LibassEngine.kind(sample: PresentationTime = time): String =
+		when (val frame = render(sample)) {
 			is RenderedFrame.Empty -> "empty"
 			is RenderedFrame.Frame -> if (frame.images.any { it.pixels.any { byte -> byte.toInt() != 0 } }) "frame" else "blank"
 			is RenderedFrame.Held -> if (frame.reason == HoldReason.SurfaceTooSmall) "surface-too-small" else "restarting"

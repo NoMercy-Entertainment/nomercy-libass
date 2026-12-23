@@ -18,10 +18,12 @@ export async function checkTrackState(page: Page) {
 	try {
 		const initial = await session.evaluate(observe, { text, surface: testSurface(320, 180) });
 		const rates = await session.evaluate(checkRates);
+		const resumed = await session.evaluate(checkResume);
 		const recovery = await session.evaluate(replace, text);
 		const observed = {
 			...initial,
 			...rates,
+			...resumed,
 			...recovery,
 		};
 
@@ -58,8 +60,8 @@ async function open({ entry, time }: Start) {
 		throw Error('Expected the subtitle load to fail');
 	};
 
-	const kind = async () => {
-		const frame = await engine.render(time);
+	const kind = async (sample = time) => {
+		const frame = await engine.render(sample);
 
 		if (frame.kind === 'held')
 			return frame.reason;
@@ -119,6 +121,30 @@ async function checkRates({ engine, time }: Session) {
 	}
 
 	return { uncappedDraws: engine.stats().frames - before, invalidRateNotices: notices };
+}
+
+async function checkResume({ engine, time, kind }: Session) {
+	const paused = { ...time, rate: 0 };
+	const before = engine.stats().frames;
+
+	engine.setTargetFps(1);
+	await engine.render(time);
+	const pausedRepeat = await kind(paused);
+	const resumeSameTime = await kind();
+
+	await engine.render(paused);
+	const resumeWithinCap = await kind({ ...time, mediaTimeMs: 31 });
+	const afterResume = await kind({ ...time, mediaTimeMs: 32 });
+
+	engine.setTargetFps();
+
+	return {
+		pausedRepeat,
+		resumeSameTime,
+		resumeWithinCap,
+		afterResume,
+		resumeDraws: engine.stats().frames - before,
+	};
 }
 
 async function replace({ engine, failure, load, kind }: Session, text: string) {
