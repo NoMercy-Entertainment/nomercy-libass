@@ -8,12 +8,38 @@
 
 package tv.nomercy.player.video.ass
 
+import tv.nomercy.libass.Failure
+import tv.nomercy.libass.RendererError
 import tv.nomercy.player.video.subtitles.AssFrame
 import tv.nomercy.player.video.subtitles.AssRenderer
 
 // Identity distinguishes a skipped call from an empty result returned by libass.
 // Existing AssRenderer callers still see an unchanged frame.
 internal val busyFrame = AssFrame(images = emptyList(), changed = false)
+
+// The factory returns null on failure. Keep the reason until a successful
+// initialisation, including on platforms where libass is statically linked.
+internal class NativeAvailability {
+	@kotlin.concurrent.Volatile
+	var error: RendererError? = null
+		private set
+
+	fun unavailable(cause: Throwable) {
+		error = RendererError(Failure.NATIVE_UNAVAILABLE, cause)
+	}
+
+	fun <T : Any> initialized(handle: T?): T? {
+		if (handle == null) {
+			unavailable(IllegalStateException("ass_library_init failed"))
+		} else {
+			error = null
+		}
+		return handle
+	}
+
+	fun reason(): String? =
+		error?.let { "${it.failure.code} (${it.failure.id}): ${it.cause?.message ?: "libass could not be loaded"}" }
+}
 
 // Whether this platform can draw styled subtitles yet, and why not when it
 // cannot.

@@ -57,7 +57,9 @@ kotlin {
 			}
 		}
 	}
+}
 
+kotlin {
 	val appleTargets =
 		if (HostManager.hostIsMac) {
 			listOf(iosArm64(), iosSimulatorArm64(), iosX64(), tvosArm64(), tvosSimulatorArm64())
@@ -105,14 +107,14 @@ kotlin {
 			)
 		}
 	}
+}
 
+kotlin {
 	sourceSets {
-
 		val jvmAndroidMain by creating {
 			dependsOn(commonMain.get())
 			resources.srcDir(rootProject.file("native/fonts"))
 			dependencies {
-
 				compileOnly(libs.jna)
 			}
 		}
@@ -147,7 +149,6 @@ kotlin {
 			implementation(libs.kotlinx.coroutines.core)
 		}
 		commonTest.dependencies {
-
 			implementation(libs.okio.fakefilesystem)
 			implementation(kotlin("test"))
 			implementation(libs.kotlinx.coroutines.test)

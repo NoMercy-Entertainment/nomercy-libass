@@ -15,21 +15,13 @@ public actual class AssPlatformContext
 public actual object AssRenderers {
 	private const val GLYPH_LIMIT = 6000
 	private const val BITMAP_CACHE_MIB = 32
-	private val binding: Result<LibAss> by lazy {
-		runCatching { LibAss.load("nomercy_ass") }
-	}
-	private var failure: String? = null
+	private val binding by lazy { AssBinding("nomercy_ass") }
 
 	public actual fun create(context: AssPlatformContext): AssRenderer? {
-		val lib = binding.getOrNull() ?: return null
-		val handle =
-			lib.assLibraryInit() ?: run {
-				failure = "ass_library_init failed"
-				return null
-			}
-		failure = null
+		val lib = binding.library ?: return null
+		val handle = binding.availability.initialized(lib.assLibraryInit()) ?: return null
 		return NativeAssRenderer(lib, handle, GLYPH_LIMIT, BITMAP_CACHE_MIB)
 	}
 
-	public actual fun whyUnavailable(): String? = binding.exceptionOrNull()?.message ?: failure
+	public actual fun whyUnavailable(): String? = binding.availability.reason()
 }

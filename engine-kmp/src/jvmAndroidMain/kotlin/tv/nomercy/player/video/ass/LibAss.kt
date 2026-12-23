@@ -14,6 +14,8 @@ import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
+import java.lang.reflect.Modifier
+import java.lang.reflect.Proxy
 
 // ass_read_memory takes size_t, including on 64-bit Windows where C long is 32 bits.
 // JNA also constructs an empty instance to discover the native argument type.
@@ -23,6 +25,18 @@ internal class SizeT(
 	override fun toByte(): Byte = toInt().toByte()
 
 	override fun toShort(): Short = toInt().toShort()
+}
+
+internal class AssBinding(
+	name: String,
+) {
+	val availability = NativeAvailability()
+	val library: LibAss? =
+		runCatching { LibAss.load(name) }.getOrElse { cause ->
+			if (cause !is LinkageError && cause !is RuntimeException) throw cause
+			availability.unavailable(cause)
+			null
+		}
 }
 
 // libass's C API, only the calls this renderer makes.
@@ -42,8 +56,21 @@ internal interface LibAss : LibAssSettings {
 				method.name.replace(upperCase) { "_" + it.value.lowercase() }
 			}
 
-		fun load(name: String): LibAss =
-			Native.load(name, LibAss::class.java, mapOf(Library.OPTION_FUNCTION_MAPPER to symbols))
+		// JNA resolves symbols lazily. Check the same handle and mapping once,
+		// before handing a partially usable renderer to the player.
+		fun load(name: String): LibAss {
+			val type = LibAss::class.java
+			val binding = Native.load(name, type, mapOf(Library.OPTION_FUNCTION_MAPPER to symbols))
+			val handler = Proxy.getInvocationHandler(binding)
+			check(handler is Library.Handler)
+			val library = handler.nativeLibrary
+			for (method in type.methods) {
+				if (Modifier.isAbstract(method.modifiers)) {
+					library.getFunction(symbols.getFunctionName(library, method))
+				}
+			}
+			return binding
+		}
 	}
 
 	fun assLibraryInit(): Pointer?

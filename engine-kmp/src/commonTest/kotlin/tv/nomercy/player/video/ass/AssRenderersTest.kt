@@ -8,8 +8,11 @@
 
 package tv.nomercy.player.video.ass
 
+import tv.nomercy.libass.Failure
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 // What a caller learns before it tries to draw anything.
@@ -19,6 +22,19 @@ import kotlin.test.assertTrue
 // developer who reads the answer is the one wondering why the subtitles are
 // blank.
 class AssRenderersTest {
+	@Test
+	fun refusedInitializationReportsTheReasonUntilRecovery() {
+		val availability = NativeAvailability()
+		assertNull(availability.initialized<String>(null))
+		assertEquals(Failure.NATIVE_UNAVAILABLE, availability.error?.failure)
+		val reason = assertNotNull(availability.reason())
+		assertTrue(reason.contains("libass:native/unavailable (7110)"))
+		assertTrue(reason.contains("ass_library_init"))
+		assertEquals("handle", availability.initialized("handle"))
+		assertNull(availability.error)
+		assertNull(availability.reason())
+	}
+
 	@Test
 	fun anUnavailableRendererExplainsItselfRatherThanReturningNothing() {
 		val reason: String? = AssRenderers.whyUnavailable()

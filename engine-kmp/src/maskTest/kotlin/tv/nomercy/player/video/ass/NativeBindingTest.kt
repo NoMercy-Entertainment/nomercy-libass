@@ -10,14 +10,37 @@ package tv.nomercy.player.video.ass
 
 import com.sun.jna.Native
 import com.sun.jna.Platform
+import tv.nomercy.libass.Failure
 import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class NativeBindingTest {
+	// JNA can map libc to the entire process, including previously loaded libass symbols.
+	private val unrelatedLibrary = if (Platform.isWindows()) "kernel32" else "z"
+
+	@Test
+	fun missingSymbolsFailBeforeAnyNativeCall() {
+		// A loadable library without the ASS API must never reach the renderer.
+		val failure = assertFailsWith<UnsatisfiedLinkError> { LibAss.load(unrelatedLibrary) }
+		assertTrue(failure.message.orEmpty().contains("ass_"))
+	}
+
+	@Test
+	fun incompleteBindingReportsNativeUnavailable() {
+		val binding = AssBinding(unrelatedLibrary)
+		assertNull(binding.library)
+		val failure = assertNotNull(binding.availability.error)
+		assertEquals(Failure.NATIVE_UNAVAILABLE, failure.failure)
+		assertTrue(failure.cause is UnsatisfiedLinkError)
+		assertTrue(assertNotNull(binding.availability.reason()).contains("libass:native/unavailable (7110)"))
+	}
+
 	@Test
 	fun scriptLengthMatchesNativeSizeT() {
 		val read = LibAss::class.java.methods.single { it.name == "assReadMemory" }

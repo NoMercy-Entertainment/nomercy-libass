@@ -48,6 +48,7 @@ jobs:
           NOMERCY_REQUIRE_LIBASS: '1'
         run: |
           bash gradlew :engine-kmp:jvmTest --info --no-daemon \
+            --tests 'tv.nomercy.player.video.ass.AssRenderersTest' \
             --tests 'tv.nomercy.player.video.ass.NativeBindingTest' \
             --tests 'tv.nomercy.libass.MaskTest' \
             --tests 'tv.nomercy.libass.CueBoundaryReplayTest' \
@@ -70,6 +71,7 @@ jobs:
           import xml.etree.ElementTree as ET
 
           suites = (
+              "tv.nomercy.player.video.ass.AssRenderersTest",
               "tv.nomercy.player.video.ass.NativeBindingTest",
               "tv.nomercy.player.video.ass.JvmAssRenderGateTest",
               "tv.nomercy.libass.TrackLifecycleTest",
@@ -90,6 +92,9 @@ jobs:
               "priorityUsesBothWindowsAndReconsidersASeekIntoTheSkip",
               "skipDefersOnlyTheOpeningAndKeepsFirstUseOrder",
               "seekDuringDownloadsPrioritizesTheActiveCueWithoutRefetching",
+              "missingSymbolsFailBeforeAnyNativeCall",
+              "incompleteBindingReportsNativeUnavailable",
+              "refusedInitializationReportsTheReasonUntilRecovery",
               "scriptLengthMatchesNativeSizeT",
               "everyBoundFunctionRunsAgainstThePackagedLibrary",
               "oneWarningWhileTheScriptStaysReadyAndTheFontCanStillArrive",
