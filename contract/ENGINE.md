@@ -23,6 +23,18 @@ contribution floor(destination × (255 − source alpha) / 255). Draw in list or
 The browser GPU implementation copies only the affected destination rectangle before applying each mask.
 The next event boundary can wake an idle renderer. Animated cues still need intermediate samples.
 
+## Mask size and memory limits
+
+If the masks exceed the frame budget, the engine emits `memory/frame-over-cap` and retries
+the same timestamp at 75% and then 50% of each dimension by default. Storage geometry and
+the ASS font scale stay fixed. A reduced frame reports `rasterSize` in mask pixels.
+Draw its masks at that size and scale the whole layer to the original display rectangle.
+Use the full surface when the field is absent. The web `MaskCompositor` handles both cases.
+
+After five seconds at a reduced size the engine can try one step up at a cue boundary or
+forced redraw. If even the smallest frame exceeds the limit, the engine reports
+`libass:engine/out-of-memory` (7109) and the caller must clear the layer.
+
 ## Subtitle colour
 
 Supply the source matrix and range with the surface when known. On web use
@@ -104,7 +116,15 @@ Libass resolves exact faces first. Its single fallback family follows the Defaul
 style or the first style in the header. If a serif or monospace face of that class is
 already available it can serve as the fallback. Otherwise the bundled sans-serif face
 is available immediately. Mixed missing styles share this fallback until their files arrive.
+The ASS styles and inline overrides still determine the font size. The web engine charges
+a repeated font URL once per track load.
+
+During packaging, [verify-artifact.sh](../native/scripts/verify-artifact.sh) checks library
+dependencies and imported symbols for Fontconfig, CoreText and DirectWrite. It checks each
+Apple architecture and both Android libraries. The WebAssembly build also checks all four
+input libraries before the linker shortens import names. These checks complement the
+provider settings verified by [check-build.py](../native/scripts/check-build.py).
 
 The Kotlin API currently exposes fewer diagnostics than TypeScript.
-Playback ranges invalidate cached frames. Range-based prefetch, full shared storage leases, waiting-line handling,
+Playback ranges invalidate cached frames. Range-based prefetch, full shared storage leases,
 adaptive memory budgets and speculative rendering still need implementation and device tests.

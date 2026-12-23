@@ -59,6 +59,19 @@ class WebStage(unittest.TestCase):
         checked = self.stage("--verify-checksums")
         self.assertEqual(checked.returncode, 0, checked.stderr)
 
+    def test_artifact_verifier_rejects_system_font_imports(self):
+        verifier = Path(__file__).resolve().parents[1] / "scripts/verify-artifact.sh"
+        for namespace, field in ((b"env", b"FcInit"), (b"CoreText", b"f"), (b"env", b"DWriteCreateFactory")):
+            with self.subTest(namespace=namespace, field=field):
+                # A valid module with one imported () -> () function.
+                entry = bytes([1, len(namespace)]) + namespace + bytes([len(field)]) + field + b"\0\0"
+                self.build(module=b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x02" + bytes([len(entry)]) + entry)
+                run = subprocess.run(["bash", verifier.as_posix(), "wasm", self.archive.as_posix()],
+                                     capture_output=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn(b"native/no-system-provider-built-in", run.stderr)
+                self.assertFalse(self.archive.with_name(self.archive.name + ".sha256").exists())
+
     def test_release_checks_bytes_and_filename_before_staging(self):
         self.build()
         checksum = self.archive.with_name(self.archive.name + ".sha256")

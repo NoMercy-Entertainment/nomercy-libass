@@ -2,6 +2,7 @@
 # Verify the bytes selected for distribution, independently of the build prefix.
 set -euo pipefail
 export LC_ALL=C
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 platform="${1:?usage: verify-artifact.sh <platform> <archive>}"
 archive="${2:?missing archive}"
 # GNU tar interprets the colon in a Windows drive letter as a remote host.
@@ -19,7 +20,7 @@ read_member() {
 }
 
 check_format() {
-    local format
+    local format imports
     read_member "$1"
     format=$(file -b "$binary")
     if [[ ! "$format" =~ $2 ]]; then
@@ -27,12 +28,30 @@ check_format() {
         exit 1
     fi
     echo "$platform/$1: $format"
+    case "$platform" in
+        windows-x64)
+            imports=$(objdump -p "$binary" | awk '/The Export Tables/ { done = 1 } !done')
+            ;;
+        *)
+            # readelf understands both Android ARM variants on the x86 runner.
+            imports=$(readelf --wide --dynamic --dyn-syms "$binary" | awk '/NEEDED| UND /')
+            ;;
+    esac
+    bash "$scripts/check-imports.sh" "$platform/$1" <<< "$imports"
 }
 
 apple_slice() {
-    read_member "$1"
+    local member="$1" arch imports
+    read_member "$member"
     shift
     xcrun lipo "$binary" -verify_arch "$@"
+    for arch in "$@"; do
+        imports=$(xcrun nm -arch "$arch" -u -j "$binary")
+        if [[ "$member" == *.dylib ]]; then
+            imports+=$'\n'$(xcrun otool -arch "$arch" -L "$binary")
+        fi
+        bash "$scripts/check-imports.sh" "$platform/$member/$arch" <<< "$imports"
+    done
 }
 
 x64='^ELF 64-bit LSB shared object, x86-64,'
@@ -58,7 +77,11 @@ case "$platform" in
         read_member nomercy-libass-worker.js
         read_member nomercy-libass-worker.data
         read_member nomercy-libass-worker.wasm
-        node -e 'new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]))' "$binary"
+        imports=$(node -e '
+            const wasm = new WebAssembly.Module(require("node:fs").readFileSync(process.argv[1]))
+            for (const entry of WebAssembly.Module.imports(wasm)) console.log(entry.module, entry.name)
+        ' "$binary")
+        bash "$scripts/check-imports.sh" "$platform/nomercy-libass-worker.wasm" <<< "$imports"
         ;;
     apple)
         apple_slice desktop/darwin-aarch64/libnomercy_ass.dylib arm64

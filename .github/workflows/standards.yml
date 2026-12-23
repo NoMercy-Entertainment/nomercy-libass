@@ -28,6 +28,8 @@ jobs:
         run: |
           git ls-files -z '*.sh' | xargs -0 shellcheck -x -P SCRIPTDIR
           actionlint
+      - name: Test native archive verification
+        run: bash native/tests/verify-artifact.sh
 
   kotlin:
     runs-on: ubuntu-24.04
