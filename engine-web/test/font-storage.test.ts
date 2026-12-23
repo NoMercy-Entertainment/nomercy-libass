@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { expect, it, vi } from 'vitest';
+import { createLibassEngine } from '../src/engine.js';
 import { Assets } from '../src/fonts/assets.js';
 import { memoryStorage } from '../src/fonts/memory.js';
+import { track } from './fake-worker.js';
 
 async function fontBytes() {
 	return new Uint8Array(await readFile('../native/fonts/default.ttf'));
@@ -128,4 +130,62 @@ it('keeps a second owner active when releasing all leases of the first', async (
 	await storage.release('second');
 	await insert('b');
 	expect(await storage.get('a')).toBeNull();
+});
+
+it.each(['clear', 'close'])('does not pin cancelled files on %s from the loading event', async (action) => {
+	const { storage, insert } = await filledStore();
+	const lease = vi.spyOn(storage, 'lease');
+	const get = vi.spyOn(storage, 'get');
+	const engine = await createLibassEngine({ storage });
+
+	engine.on('stateChanged', (state) => {
+		if (state !== 'loading') return;
+
+		if (action === 'clear') {
+			void engine.clearTrack();
+		} else {
+			void engine.close();
+		}
+	});
+
+	try {
+		const request = engine.loadTrack({
+			id: 'cancelled',
+			source: { kind: 'url', url: 'a' },
+			fonts: { manifestUrl: 'fonts.json' },
+		});
+
+		await expect(request).rejects.toMatchObject({ code: 'libass:track/superseded' });
+		await insert('b');
+		expect.soft(lease).not.toHaveBeenCalled();
+		expect.soft(get).not.toHaveBeenCalled();
+		expect.soft(await storage.get('a')).toBeNull();
+		expect(await storage.get('b')).toBeTruthy();
+	} finally {
+		await engine.close();
+	}
+});
+
+it.each(['loading', 'ready'])('lets a replacement from the %s event supersede the first load', async (phase) => {
+	const { storage, insert } = await filledStore();
+	const engine = await createLibassEngine({ storage });
+	let replacement: Promise<unknown> | undefined;
+	const unsubscribe = engine.on('stateChanged', (state) => {
+		if (state === phase) {
+			unsubscribe();
+			replacement = engine.loadTrack(track);
+		}
+	});
+
+	try {
+		const request = engine.loadTrack({ id: 'old', source: { kind: 'url', url: 'a' } });
+
+		await expect(request).rejects.toMatchObject({ code: 'libass:track/superseded' });
+		await expect(replacement).resolves.toMatchObject({ token: engine.stats().token });
+		expect(engine.state()).toBe('ready');
+		await insert('b');
+		expect(await storage.get('a')).toBeNull();
+	} finally {
+		await engine.close();
+	}
 });

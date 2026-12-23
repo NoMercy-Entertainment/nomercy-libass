@@ -37,7 +37,7 @@ export class EngineContext {
 	readonly bridge: Bridge;
 	readonly assets: Assets;
 	private readonly storage;
-	private readonly owner = 'libass-' + ++rendererSequence;
+	private readonly owner = 'lease:libass-' + ++rendererSequence;
 	private readonly leases = new Map<string, Lease>();
 	installed: Extract<Command, { kind: 'load' }> | undefined;
 	recovering = false;
@@ -107,6 +107,10 @@ export class EngineContext {
 		}
 
 		this.leases.clear();
+	}
+
+	releaseOwner() {
+		return this.storage.release(this.owner);
 	}
 
 	transition(next: RendererState) {

@@ -8,6 +8,11 @@ import { RendererError } from './options.js';
 
 type References = (order?: FontOrder) => Promise<AssetRef[]>;
 
+function checkActive(signal: AbortSignal) {
+	if (signal.aborted)
+		throw new RendererError('libass:track/aborted');
+}
+
 export class TrackLoader {
 	constructor(private readonly ctx: EngineContext, private readonly worker: WorkerRecovery) {}
 
@@ -120,6 +125,9 @@ export class TrackLoader {
 		this.ctx.transition('loading');
 
 		try {
+			// State listeners can synchronously clear, close or replace this load.
+			checkActive(local.signal);
+
 			return await this.open(track, current, local);
 		} catch (cause) {
 			const error = cause instanceof RendererError
@@ -174,8 +182,7 @@ export class TrackLoader {
 		this.holdAssets(track);
 		const { text, references, pending } = await this.ctx.assets.start(track, local.signal);
 
-		if (local.signal.aborted)
-			throw new RendererError('libass:track/aborted');
+		checkActive(local.signal);
 
 		this.ctx.installed = {
 			kind: 'load',
@@ -187,8 +194,7 @@ export class TrackLoader {
 
 		await this.worker.install(current, local.signal);
 
-		if (local.signal.aborted)
-			throw new RendererError('libass:track/aborted');
+		checkActive(local.signal);
 
 		this.ctx.tv601 = usesTv601(text);
 		this.ctx.setTimeline(text);
@@ -199,6 +205,7 @@ export class TrackLoader {
 		};
 
 		this.ctx.transition('ready');
+		checkActive(local.signal);
 
 		void this.watchFonts(current, local.signal, references, pending).catch((error) => {
 			if (current === this.ctx.token && !local.signal.aborted) {

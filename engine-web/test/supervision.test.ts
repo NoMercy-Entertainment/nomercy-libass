@@ -85,6 +85,8 @@ it('cannot resurrect a renderer after teardown during recovery', async () => {
 
 it('pins only active track bytes, including when a later load fails', async () => {
 	const storage = memoryStorage(4);
+	const lease = vi.spyOn(storage, 'lease');
+	const release = vi.spyOn(storage, 'release');
 	const bytes = new Uint8Array(4);
 	const engine = await createLibassEngine({ storage, fetch: async (path) => {
 		if (path === 'invalid')
@@ -103,6 +105,11 @@ it('pins only active track bytes, including when a later load fails', async () =
 	await storage.put('new.ass', bytes, { faces: [] });
 	expect(await storage.get('one.ass')).toBeNull();
 	await engine.close();
+	await engine.close();
+	const owner = lease.mock.calls[0]?.[1];
+
+	expect.soft(owner).toMatch(/^lease:.+/u);
+	expect(release).toHaveBeenCalledExactlyOnceWith(owner);
 });
 
 it('keeps the active track when a replacement signal has already expired', async () => {

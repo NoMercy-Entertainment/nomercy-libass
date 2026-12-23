@@ -19,6 +19,15 @@ export async function checkTrackState(page: Page) {
 		const initial = await session.evaluate(observe, { text, surface: testSurface(320, 180) });
 		const rates = await session.evaluate(checkRates);
 		const resumed = await session.evaluate(checkResume);
+		const switched = await session.evaluate(switchOnReady, text);
+
+		deepStrictEqual(switched, {
+			superseded: 7105,
+			oldCue: 'empty',
+			nextCue: 'frame',
+		});
+
+		console.log('Track switch on ready passed', switched);
 		const recovery = await session.evaluate(replace, text);
 		const observed = {
 			...initial,
@@ -144,6 +153,33 @@ async function checkResume({ engine, time, kind }: Session) {
 		resumeWithinCap,
 		afterResume,
 		resumeDraws: engine.stats().frames - before,
+	};
+}
+
+async function switchOnReady({ engine, failure, load, kind, time }: Session, text: string) {
+	// Only the original script has a cue at 30 ms. Both have a cue at 140 ms.
+	const next = text.replace(/^Dialogue:.*$/mu, '');
+	let replacement: ReturnType<Session['load']> | undefined;
+	const unsubscribe = engine.on('stateChanged', (state) => {
+		if (state === 'ready') {
+			unsubscribe();
+			replacement = load(next);
+		}
+	});
+
+	const superseded = await failure(text);
+
+	if (!replacement)
+		throw Error('Missing replacement load');
+
+	await replacement;
+	const oldCue = await kind();
+	const nextCue = await kind({ ...time, mediaTimeMs: 140 });
+
+	return {
+		superseded,
+		oldCue,
+		nextCue,
 	};
 }
 

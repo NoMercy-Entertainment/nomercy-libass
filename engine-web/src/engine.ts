@@ -93,7 +93,7 @@ function shutdown(ctx: EngineContext, inspections: Set<AbortController>) {
 		if (closing)
 			return closing;
 
-		closing = Promise.resolve();
+		closing = Promise.resolve().then(() => ctx.releaseOwner());
 
 		for (const inspection of inspections) {
 			inspection.abort();
