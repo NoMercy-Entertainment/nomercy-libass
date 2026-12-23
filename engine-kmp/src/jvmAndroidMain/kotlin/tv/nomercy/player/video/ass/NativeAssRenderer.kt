@@ -622,7 +622,7 @@ internal class NativeAssRenderer(
 			val start = if (monitor) nanoTime() else 0L
 			val head = lib.assRenderFrame(target, loaded, ms, changed)
 			val elapsed = if (monitor) nanoTime() - start else 0L
-			val expand = pressure.observe(id, ms, elapsed, changed[0] != 0, monitor)
+			val expand = pressure.observe(if (monitor) id else null, ms, elapsed, changed[0] != 0)
 			if (!same || comparisonAhead || restoredStill || changed[0] != 0) replace(Pointer.nativeValue(head))
 			// The replacement must finish reading the native image before a cache change.
 			if (expand) setBudget(target, checkNotNull(cache).peakMiB)

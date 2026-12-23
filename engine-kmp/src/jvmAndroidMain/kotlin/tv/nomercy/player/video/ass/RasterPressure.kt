@@ -27,7 +27,7 @@ internal class RasterPressure {
 		id: Any,
 		ms: Long,
 		eligible: Boolean,
-	): Boolean = eligible && owner === id && ms in last..through && ms - last <= 100L
+	): Boolean = eligible && owner === id && ms in last..through && ms - last <= MAX_STEP_MS
 
 	// Future masks never advance this clock. Exact replays of a known
 	// animation can maintain an existing peak, never initiate one.
@@ -36,45 +36,70 @@ internal class RasterPressure {
 		ms: Long,
 		animated: Boolean = false,
 	) {
-		observe(id, ms, 0L, changed = animated, eligible = true)
+		observe(id, ms, 0L, changed = animated)
 	}
 
+	private fun restart(id: Any?) {
+		history = 0
+		motion = 0
+		through = -1L
+		owner = id
+		last = -1L
+	}
+
+	// A null owner disables monitoring and drops the previous cache window.
 	@Synchronized
 	fun observe(
-		id: Any,
+		id: Any?,
 		ms: Long,
 		elapsedNs: Long,
 		changed: Boolean,
-		eligible: Boolean,
 	): Boolean {
-		if (!eligible || ms < 0L || owner !== id || ms < last || ms - last > 100L) {
-			history = 0
-			motion = 0
-			through = -1L
-			owner = if (eligible && ms >= 0L) id else null
-			last = -1L
+		if (id == null || ms < 0L) {
+			restart(null)
+			return false
 		}
-		if (owner == null) return false
+		if (owner !== id || !continuous(ms)) restart(id)
 		if (ms == last) return false
 		last = ms
-		val slow = changed && elapsedNs >= 20_000_000L
-		history = ((history shl 1) and 15) or (if (slow) 1 else 0)
-		motion = ((motion shl 1) and 15) or (if (changed) 1 else 0)
-		// A warm cache makes the same animation cheap. Expiring solely
-		// on cost evicts its working set every two seconds (8010 E10).
-		if (ms <= through && changed && Integer.bitCount(motion) >= 3) {
-			through = ms + 2_000L
-		}
-		if (slow && Integer.bitCount(history) >= 3) {
-			through = ms + 2_000L
-			return true
-		}
-		return false
+		return updateWindow(ms, elapsedNs, changed)
 	}
+
+	private fun continuous(ms: Long): Boolean = ms >= last && ms - last <= MAX_STEP_MS
+
+	private fun updateWindow(
+		ms: Long,
+		elapsedNs: Long,
+		changed: Boolean,
+	): Boolean {
+		val slow = changed && elapsedNs >= SLOW_RASTER_NS
+		history = append(history, slow)
+		motion = append(motion, changed)
+		// Warm replays can maintain a peak but cannot start one.
+		val expand = slow && frequent(history)
+		val retain = changed && ms <= through && frequent(motion)
+		if (expand || retain) through = minOf(ms, Long.MAX_VALUE - WARM_MS) + WARM_MS
+		return expand
+	}
+
+	private fun frequent(bits: Int): Boolean = Integer.bitCount(bits) >= REQUIRED_SAMPLES
+
+	private fun append(
+		bits: Int,
+		sample: Boolean,
+	): Int = ((bits shl 1) and WINDOW_MASK) or (if (sample) 1 else 0)
 
 	@Synchronized
 	fun covers(
 		id: Any,
 		ms: Long,
 	): Boolean = owner === id && ms >= last && ms <= through
+
+	private companion object {
+		const val MAX_STEP_MS = 100L
+		const val SLOW_RASTER_NS = 20_000_000L
+		const val WARM_MS = 2_000L
+		const val WINDOW_MASK = 0b1111
+		const val REQUIRED_SAMPLES = 3
+	}
 }

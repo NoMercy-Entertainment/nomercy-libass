@@ -22,7 +22,7 @@ internal class PackedColumns(
 	private var covered = 0L
 
 	// At most 30 disjoint runs among the 60 columns.
-	private val rectangles = IntArray(30 * 4)
+	private val rectangles = LongArray(MAX_RUNS)
 	private var length = 0
 
 	fun row(
@@ -50,8 +50,8 @@ internal class PackedColumns(
 	}
 
 	private fun columns(span: Int): Long {
-		val first = (span ushr 16) / 32
-		val end = ((span and 65535) + 31) / 32
+		val first = (span ushr EDGE_BITS) / TILE_WIDTH
+		val end = ((span and EDGE_MASK) + TILE_WIDTH - 1) / TILE_WIDTH
 		return (1L shl end) - (1L shl first)
 	}
 
@@ -63,18 +63,12 @@ internal class PackedColumns(
 
 	// The full-width path already writes straight from the surface. For
 	// packed rows never increase the number of GL calls to save pixels.
-	fun split(
-		left: Int,
-		top: Int,
-		right: Int,
-		bottom: Int,
-	): Boolean {
-		// An isolated unchanged tile inside one occupied run rarely pays
-		// for an extra GL call. Never bridge gaps in the original coverage.
+	fun split(area: UploadRect): Boolean {
+		// Never bridge gaps in the original coverage.
 		var bits = active or ((active shl 1) and (active ushr 1) and covered)
-		val original = (right - left) * (bottom - top)
-		if (bits == 0L || original <= BLOCK_PIXELS) return false
-		val limit = batches(right - left, bottom - top)
+		length = 0
+		if (bits == 0L || area.pixels <= BLOCK_PIXELS) return false
+		val limit = batches(area)
 		var calls = 0
 		var pixels = 0
 		while (bits != 0L) {
@@ -82,86 +76,85 @@ internal class PackedColumns(
 			val end = first + (bits ushr first).inv().countTrailingZeroBits()
 			val group = (1L shl end) - (1L shl first)
 			bits = bits and group.inv()
-			val x = maxOf(left, first * 32)
-			val stop = minOf(right, end * 32)
-			var y = top
-			var last = bottom
-			while (y < last && pending[y] and group == 0L) y++
-			while (last > y && pending[last - 1] and group == 0L) last--
-			if (x >= stop || y >= last) return false
-			calls += batches(stop - x, last - y)
-			if (calls > limit) return false
-			pixels += (stop - x) * (last - y)
-			rectangles[length++] = x
-			rectangles[length++] = y
-			rectangles[length++] = stop
-			rectangles[length++] = last
+			val part = trim(area, group, first, end)
+			val count = batches(part)
+			if (count == 0 || count > limit - calls) return false
+			calls += count
+			pixels += part.pixels
+			rectangles[length++] = part.bits
 		}
-		return pixels < original
+		return pixels < area.pixels
 	}
 
-	inline fun forEach(write: (Int, Int, Int, Int) -> Unit) {
-		var i = 0
-		while (i < length) {
-			write(rectangles[i], rectangles[i + 1], rectangles[i + 2], rectangles[i + 3])
-			i += 4
-		}
+	private fun trim(
+		area: UploadRect,
+		group: Long,
+		first: Int,
+		end: Int,
+	): UploadRect {
+		val x = maxOf(area.left, first * TILE_WIDTH)
+		val stop = minOf(area.right, end * TILE_WIDTH)
+		var y = area.top
+		var last = area.bottom
+		while (y < last && pending[y] and group == 0L) y++
+		while (last > y && pending[last - 1] and group == 0L) last--
+		return UploadRect(x, y, stop, last)
 	}
 
-	// A tall rectangle already needs several contiguous transfers. Balance
-	// their heights and tighten each one to the tiles it actually touches.
-	// The pending bits include the previous texture, so erases count too.
+	inline fun forEach(write: (UploadRect) -> Unit) {
+		for (i in 0 until length) write(UploadRect(rectangles[i]))
+	}
+
+	// Tighten each band to the tiles it actually touches, including erases.
 	inline fun plan(
-		left: Int,
-		top: Int,
-		right: Int,
-		bottom: Int,
+		area: UploadRect,
 		capacity: Int,
 		write: (Int, Int, Int, Int) -> Unit,
 	) {
-		if (split(left, top, right, bottom)) {
-			forEach { x, y, end, stop -> bands(x, y, end, stop, capacity, write) }
+		if (split(area)) {
+			forEach { bands(it, capacity, write) }
 		} else {
-			bands(left, top, right, bottom, capacity, write)
+			bands(area, capacity, write)
 		}
 	}
 
 	private inline fun bands(
-		left: Int,
-		top: Int,
-		right: Int,
-		bottom: Int,
+		area: UploadRect,
 		capacity: Int,
 		write: (Int, Int, Int, Int) -> Unit,
 	) {
-		val maxRows = capacity / (right - left)
-		if (bottom - top <= maxRows) {
-			write(left, top, right, bottom)
+		val maxRows = capacity / area.width
+		if (area.height <= maxRows) {
+			write(area.left, area.top, area.right, area.bottom)
 			return
 		}
-		val count = 1 + (bottom - top - 1) / maxRows
-		val mask = columns((left shl 16) or right)
-		var y = top
+		val count = 1 + (area.height - 1) / maxRows
+		val mask = columns((area.left shl EDGE_BITS) or area.right)
+		var y = area.top
 		for (i in 1..count) {
-			val end = top + (bottom - top) * i / count
+			val end = area.top + area.height * i / count
 			var touched = 0L
 			for (row in y until end) touched = touched or pending[row]
 			touched = touched and mask
 			if (touched != 0L) {
-				val x0 = maxOf(left, touched.countTrailingZeroBits() * 32)
-				val x1 = minOf(right, (64 - touched.countLeadingZeroBits()) * 32)
+				val x0 = maxOf(area.left, touched.countTrailingZeroBits() * TILE_WIDTH)
+				val x1 = minOf(area.right, (Long.SIZE_BITS - touched.countLeadingZeroBits()) * TILE_WIDTH)
 				write(x0, y, x1, end)
 			}
 			y = end
 		}
 	}
 
-	private fun batches(
-		width: Int,
-		rows: Int,
-	): Int = 1 + (rows - 1) / (BLOCK_PIXELS / width)
+	private fun batches(area: UploadRect): Int {
+		if (area.width <= 0 || area.height <= 0) return 0
+		return 1 + (area.height - 1) / (BLOCK_PIXELS / area.width)
+	}
 
 	companion object {
 		const val BLOCK_PIXELS = 256 * 1024 / 4
+		private const val TILE_WIDTH = 32
+		private const val MAX_RUNS = 30
+		private const val EDGE_BITS = 16
+		private const val EDGE_MASK = 0xffff
 	}
 }

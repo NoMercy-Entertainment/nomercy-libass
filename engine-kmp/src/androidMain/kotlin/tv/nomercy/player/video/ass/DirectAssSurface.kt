@@ -12,6 +12,19 @@ import tv.nomercy.player.video.subtitles.AssRenderer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+private const val MAX_WIDTH = 1920
+private const val MAX_HEIGHT = 1080
+private const val RGBA_BYTES = 4
+private const val ROW_BYTES = 1 + Int.SIZE_BYTES
+private const val TILED_ROW_BYTES = ROW_BYTES + Long.SIZE_BYTES
+private const val HISTORY_ROW_BYTES = 2 * Int.SIZE_BYTES + Long.SIZE_BYTES
+private const val MIB = 1024 * 1024
+private const val EDGE_BITS = 16
+private const val EDGE_MASK = 0xffff
+private const val US_PER_MS = 1000L
+private const val MIN_FILM_FPS = 23.975f
+private const val MAX_FILM_FPS = 23.977f
+
 /**
  * One reusable, premultiplied RGBA buffer for an SDR texture. Only the
  * serialized TV path may use this. No mask pointer escapes the renderer lock.
@@ -26,7 +39,7 @@ public class DirectAssSurface(
 
 	init {
 		check(available)
-		require(width in 1..1920 && height in 1..1080)
+		require(width in 1..MAX_WIDTH && height in 1..MAX_HEIGHT)
 	}
 
 	private val cache = DirectMaskBudget(width, height, spareTexture, allowMotionCache)
@@ -69,11 +82,11 @@ public class DirectAssSurface(
 
 	private var id = Any()
 	private var owner: AssRenderer? = null
-	private val rgba = ByteBuffer.allocateDirect(width * height * 4)
+	private val rgba = ByteBuffer.allocateDirect(width * height * RGBA_BYTES)
 	private val columns = if (allowMotionCache) PackedColumns(height) else null
 	private val rows =
 		ByteBuffer
-			.allocateDirect(height * (if (columns == null) 5 else 13))
+			.allocateDirect(height * (if (columns == null) ROW_BYTES else TILED_ROW_BYTES))
 			.order(ByteOrder.nativeOrder())
 
 	// Each entry is [left, right) packed into one Int. Zero means no coverage.
@@ -164,7 +177,7 @@ public class DirectAssSurface(
 	}
 
 	/**
-	 * Fill from the current paused frame if Media3 knows the stream clock.
+	 * Fill from the current paused frame when the player supplies presentation times.
 	 * Capture under the owner lock and invoke on the preparation worker.
 	 * A stale job cannot move the queue past a different displayed frame.
 	 */
@@ -175,7 +188,7 @@ public class DirectAssSurface(
 		val queue = ahead ?: return null
 		val renderer = owner as? NativeAssRenderer ?: return null
 		val token = id
-		if (frameRate !in 23.975f..23.977f || !renderer.shouldStartAhead(token, timeUs / 1000L)) return null
+		if (frameRate !in MIN_FILM_FPS..MAX_FILM_FPS || !renderer.shouldStartAhead(token, timeUs / US_PER_MS)) return null
 		return queue.prime(timeUs) { pts, data, offset, length ->
 			renderer.copyAhead(token, pts, queue.change) { address -> packMasks(address, data, offset, length) }
 		}
@@ -219,10 +232,10 @@ public class DirectAssSurface(
 		// The first height bytes hold one occupancy flag per row. Scan
 		// eight at once without touching the column metadata that follows.
 		var first = 0
-		while (first <= height - 8 && rows.getLong(first) == 0L) first += 8
+		while (first <= height - Long.SIZE_BYTES && rows.getLong(first) == 0L) first += Long.SIZE_BYTES
 		while (first < height && rows.get(first).toInt() == 0) first++
 		var end = height
-		while (end - first >= 8 && rows.getLong(end - 8) == 0L) end -= 8
+		while (end - first >= Long.SIZE_BYTES && rows.getLong(end - Long.SIZE_BYTES) == 0L) end -= Long.SIZE_BYTES
 		while (end > first && rows.get(end - 1).toInt() == 0) end--
 		top = first
 		endRow = if (first < height) end else 0
@@ -291,20 +304,20 @@ public class DirectAssSurface(
 		var largest = 0
 		transfer(true, compare = true, preview = true) { x, y, w, h, _ ->
 			if (w != width && h > 1) {
-				val batch = w * minOf(h, stagingBuffer().capacity() / (w * 4))
+				val batch = w * minOf(h, stagingBuffer().capacity() / (w * RGBA_BYTES))
 				if (batch > stagedPixels) {
 					largest = length
 					stagedPixels = batch
 				}
 			}
-			rects[length++] = (x shl 16) or y
-			rects[length++] = (w shl 16) or h
+			rects[length++] = (x shl EDGE_BITS) or y
+			rects[length++] = (w shl EDGE_BITS) or h
 		}
 		if (stagedPixels > 0) {
 			// Keep all prepacked rectangles in a prefix. They are disjoint,
 			// so submit them before reusing the block for any other copies.
 			val block = stagingBuffer()
-			val capacity = block.capacity() / 4
+			val capacity = block.capacity() / RGBA_BYTES
 
 			fun stage(
 				index: Int,
@@ -314,13 +327,13 @@ public class DirectAssSurface(
 			) {
 				val start = rects[index]
 				val size = rects[index + 1]
-				val w = size ushr 16
-				val offset = ((start and 65535) * width + (start ushr 16)) * 4
+				val w = size ushr EDGE_BITS
+				val offset = ((start and EDGE_MASK) * width + (start ushr EDGE_BITS)) * RGBA_BYTES
 				block.clear()
-				block.position(packed * 4)
+				block.position(packed * RGBA_BYTES)
 				// JNI addresses the start of the view, ignoring its position.
 				val target = if (packed == 0) block else block.slice()
-				check(copyUpload(rgba, target, offset, width * 4, w * 4, pixels / w))
+				check(copyUpload(rgba, target, offset, width * RGBA_BYTES, w * RGBA_BYTES, pixels / w))
 				rects[index] = rects[prefix]
 				rects[index + 1] = rects[prefix + 1]
 				rects[prefix] = start
@@ -330,10 +343,10 @@ public class DirectAssSurface(
 			stage(largest, 0, 0, stagedPixels)
 			var prefix = 2
 			// A partial first rectangle will reuse the block immediately.
-			if (stagedPixels == (rects[1] ushr 16) * (rects[1] and 65535)) {
+			if (stagedPixels == (rects[1] ushr EDGE_BITS) * (rects[1] and EDGE_MASK)) {
 				for (i in 2 until length step 2) {
-					val w = rects[i + 1] ushr 16
-					val h = rects[i + 1] and 65535
+					val w = rects[i + 1] ushr EDGE_BITS
+					val h = rects[i + 1] and EDGE_MASK
 					if (w != width && h > 1 && w * h <= capacity - stagedPixels) {
 						stage(i, prefix, stagedPixels, w * h)
 						stagedPixels += w * h
@@ -350,13 +363,13 @@ public class DirectAssSurface(
 		// Motion frames on a guarded 1080p surface can otherwise require
 		// over a dozen GL calls. Keep the existing split decisions so the
 		// larger batch never uploads more empty space. Allocate once.
-		val small = PackedColumns.BLOCK_PIXELS * 4
+		val small = PackedColumns.BLOCK_PIXELS * RGBA_BYTES
 		val block =
 			if (ahead == null) {
 				ByteBuffer.allocateDirect(small)
 			} else {
 				try {
-					ByteBuffer.allocateDirect(1024 * 1024)
+					ByteBuffer.allocateDirect(MIB)
 				} catch (_: OutOfMemoryError) {
 					ByteBuffer.allocateDirect(small)
 				}
@@ -391,12 +404,12 @@ public class DirectAssSurface(
 			val view = rgba.duplicate()
 			var packed = 0
 			for (i in 0 until length step 2) {
-				val x = rects[i] ushr 16
-				val y = rects[i] and 65535
-				val w = rects[i + 1] ushr 16
-				val h = rects[i + 1] and 65535
+				val x = rects[i] ushr EDGE_BITS
+				val y = rects[i] and EDGE_MASK
+				val w = rects[i + 1] ushr EDGE_BITS
+				val h = rects[i + 1] and EDGE_MASK
 				view.select(x, y, x + w, y + h)
-				val offset = if (packed < stagedPixels) packed * 4 else -1
+				val offset = if (packed < stagedPixels) packed * RGBA_BYTES else -1
 				submit(x, y, w, h, view, offset, write)
 				packed += w * h
 			}
@@ -421,15 +434,15 @@ public class DirectAssSurface(
 			return
 		}
 		val block = stagingBuffer()
-		val bytes = columns * 4
+		val bytes = columns * RGBA_BYTES
 		val capacity = block.capacity() / bytes
 		var done = 0
 		while (done < count) {
 			val batch = minOf(capacity, count - done)
 			val prepared = stagedOffset >= 0 && done == 0
 			if (!prepared) {
-				val offset = source.position() + done * width * 4
-				check(copyUpload(source, block, offset, width * 4, bytes, batch))
+				val offset = source.position() + done * width * RGBA_BYTES
+				check(copyUpload(source, block, offset, width * RGBA_BYTES, bytes, batch))
 				drawCopyPixels += columns * batch
 			}
 			block.clear()
@@ -443,7 +456,7 @@ public class DirectAssSurface(
 	private fun rowSpan(y: Int): Int =
 		when (rows.get(y).toInt()) {
 			0 -> 0
-			2 -> rows.getInt(height + 4 * y)
+			2 -> rows.getInt(height + Int.SIZE_BYTES * y)
 			else -> width // Legacy JNI only signals occupancy.
 		}
 
@@ -454,8 +467,8 @@ public class DirectAssSurface(
 		bottom: Int,
 	) {
 		clear()
-		position((y * width + x) * 4)
-		limit(((bottom - 1) * width + end) * 4)
+		position((y * width + x) * RGBA_BYTES)
+		limit(((bottom - 1) * width + end) * RGBA_BYTES)
 	}
 
 	private inline fun transfer(
@@ -474,7 +487,8 @@ public class DirectAssSurface(
 			if (compare) {
 				// Bounds, previous spans and a 64-bit change mask per row.
 				// Charge the extra bits to the existing 1 MiB history budget.
-				val size = minOf(width * height * 4, 1024 * 1024 - height * 8) + height * 16
+				val pixels = minOf(width * height * RGBA_BYTES, MIB - height * Long.SIZE_BYTES)
+				val size = pixels + height * HISTORY_ROW_BYTES
 				val snapshot =
 					history ?: ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder()).also { history = it }
 				check(updateRows(rgba, rows, width, height, snapshot, valid))
@@ -495,18 +509,18 @@ public class DirectAssSurface(
 			for (y in minOf(top, uploadedTop)..bottom) {
 				val span = if (y < bottom) rowSpan(y) else 0
 				if (y < bottom) pending[y] = span
-				val delta = if (changes != null && y < bottom) changes.getInt(y * 4) else -1
+				val delta = if (changes != null && y < bottom) changes.getInt(y * Int.SIZE_BYTES) else -1
 				if (groups != null && changes != null && y < bottom) {
-					val mask = if (span == 0) 0L else rows.getLong(height * 5 + y * 8)
-					groups.row(y, mask, span, delta, changes.getLong((height + y) * 8))
+					val mask = if (span == 0) 0L else rows.getLong(height * ROW_BYTES + y * Long.SIZE_BYTES)
+					groups.row(y, mask, span, delta, changes.getLong((height + y) * Long.SIZE_BYTES))
 				}
 				val current = if (delta == -1) span else delta
 				val previous = if (delta == -1 && y >= uploadedTop && y < uploadedEnd) uploaded[y] else 0
 				if (current != 0 || previous != 0) {
 					if (start == -1) start = y
-					if (current != 0) left = minOf(left, current ushr 16)
-					if (previous != 0) left = minOf(left, previous ushr 16)
-					right = maxOf(right, current and 65535, previous and 65535)
+					if (current != 0) left = minOf(left, current ushr EDGE_BITS)
+					if (previous != 0) left = minOf(left, previous ushr EDGE_BITS)
+					right = maxOf(right, current and EDGE_MASK, previous and EDGE_MASK)
 				} else if (start != -1) {
 					val x = if (regions) left else 0
 					val end = if (regions) right else width
@@ -515,7 +529,8 @@ public class DirectAssSurface(
 						end - x < width &&
 						(end - x) * (y - start) > PackedColumns.BLOCK_PIXELS
 					) {
-						groups.plan(x, start, end, y, stagingBuffer().capacity() / 4) { x0, y0, x1, y1 ->
+						val capacity = stagingBuffer().capacity() / RGBA_BYTES
+						groups.plan(UploadRect(x, start, end, y), capacity) { x0, y0, x1, y1 ->
 							view.select(x0, y0, x1, y1)
 							write(x0, y0, x1 - x0, y1 - y0, view)
 						}

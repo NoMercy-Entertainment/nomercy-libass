@@ -22,10 +22,10 @@ import java.util.concurrent.TimeUnit
 internal class GroupedMasks private constructor(
 	private val lib: LibAss,
 ) {
-	private val tracks = ArrayList<Pointer>(3)
-	private val renderers = ArrayList<Pointer>(3)
+	private val tracks = ArrayList<Pointer>(PARTS)
+	private val renderers = ArrayList<Pointer>(PARTS)
 	private val workers =
-		ThreadPoolExecutor(2, 2, 2L, TimeUnit.SECONDS, ArrayBlockingQueue(2)).apply {
+		ThreadPoolExecutor(WORKERS, WORKERS, 2L, TimeUnit.SECONDS, ArrayBlockingQueue(WORKERS)).apply {
 			allowCoreThreadTimeOut(true)
 		}
 
@@ -37,10 +37,9 @@ internal class GroupedMasks private constructor(
 	// Future.get() can throw on interruption before the worker has finished.
 	// Always drain both tasks before releasing the native lock or disposing.
 	fun draw(ms: Long): LongArray {
-		val tasks = List(2) { i -> FutureTask { render(i + 1, ms) } }
+		val tasks = List(WORKERS) { i -> FutureTask { render(i + 1, ms) } }
 		var started = 0
-		var interrupted = false
-		val heads = LongArray(3)
+		val heads = LongArray(PARTS)
 		try {
 			for (task in tasks) {
 				workers.execute(task)
@@ -48,25 +47,40 @@ internal class GroupedMasks private constructor(
 			}
 			heads[0] = render(0, ms)
 		} finally {
-			try {
-				for (i in 0 until started) {
-					while (!tasks[i].isDone) {
-						try {
-							tasks[i].get()
-						} catch (_: InterruptedException) {
-							interrupted = true
-						} catch (_: java.util.concurrent.ExecutionException) {
-							// Propagate only after joining the other worker.
-						}
-					}
-				}
-			} finally {
-				if (interrupted) Thread.currentThread().interrupt()
-			}
+			drain(tasks, started)
 		}
 		heads[1] = tasks[0].get()
 		heads[2] = tasks[1].get()
 		return heads
+	}
+
+	private fun drain(
+		tasks: List<FutureTask<Long>>,
+		started: Int,
+	) {
+		var interrupted = false
+		try {
+			for (i in 0 until started) {
+				interrupted = awaitDone(tasks[i]) || interrupted
+			}
+		} finally {
+			if (interrupted) Thread.currentThread().interrupt()
+		}
+	}
+
+	private fun awaitDone(task: FutureTask<Long>): Boolean {
+		var interrupted = false
+		while (!task.isDone) {
+			try {
+				task.get()
+			} catch (_: InterruptedException) {
+				interrupted = true
+			} catch (_: java.util.concurrent.ExecutionException) {
+				// draw() reads the failure after joining the other worker.
+				break
+			}
+		}
+		return interrupted
 	}
 
 	fun close() {
@@ -76,6 +90,11 @@ internal class GroupedMasks private constructor(
 	}
 
 	companion object {
+		private const val PARTS = 3
+		private const val WORKERS = PARTS - 1
+		private const val GLYPHS_PER_PART = 500
+		private const val BITMAP_MIB_PER_PART = 4
+
 		fun create(
 			lib: LibAss,
 			library: Pointer,
@@ -93,7 +112,7 @@ internal class GroupedMasks private constructor(
 					configure(target)
 					// Keep the combined bitmap limit below 32 MiB with the
 					// normal 15 MiB direct cache. Never retain these at peak.
-					lib.assSetCacheLimits(target, 500, 4)
+					lib.assSetCacheLimits(target, GLYPHS_PER_PART, BITMAP_MIB_PER_PART)
 				}
 				complete = true
 				return masks
