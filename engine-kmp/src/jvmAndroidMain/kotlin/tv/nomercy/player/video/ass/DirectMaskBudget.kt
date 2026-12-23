@@ -19,17 +19,17 @@ internal class DirectMaskBudget(
 	spareTexture: Boolean,
 	allowMotionCache: Boolean,
 ) {
-	private val pixels = width * height
-	private val base = 8 + if (spareTexture) pixels * 4 / (1024 * 1024) else 0
+	private val pixels = width.toLong() * height
+	private val base = DEFAULT_MIB + if (spareTexture) (pixels * RGBA_BYTES / MIB).toInt() else 0
 
 	// Retaining the extra RGBA texture costs just under 8 MiB at 1080p.
-	val peakMiB = if (spareTexture) 32 else 24
-	internal val adaptive = allowMotionCache && width == 1920 && height == 1080
+	val peakMiB = if (spareTexture) SPARE_PEAK_MIB else PEAK_MIB
+	internal val adaptive = allowMotionCache && width == FULL_HD_WIDTH && height == FULL_HD_HEIGHT
 	private var large = false
 	private var retainUntil = -1L
 	var last = -1L
 		private set
-	private val recent = LongArray(13)
+	private val recent = LongArray(HISTORY)
 	private var count = 0
 
 	fun observe(
@@ -38,11 +38,12 @@ internal class DirectMaskBudget(
 	) {
 		if (!adaptive) return
 		if (same && last == ms) return
-		if (ms > retainUntil) retainUntil = -1
-		if (!same || ms - last !in 1L..100L || count == Int.MAX_VALUE) {
+		expireRetention(ms, same)
+		val gap = ms - last !in 1L..MAX_INTERVAL_MS
+		val reset = gap || count == Int.MAX_VALUE
+		if (!same || reset) {
 			// The GL thread can reuse a still while the worker is in libass.
 			// A gap here may simply mean we did not see those redundant draws.
-			if (!same || ms < last || ms > retainUntil) retainUntil = -1
 			large = false
 			count = 0
 		}
@@ -51,9 +52,17 @@ internal class DirectMaskBudget(
 		count++
 	}
 
+	private fun expireRetention(
+		ms: Long,
+		same: Boolean,
+	) {
+		val expired = ms > retainUntil || ms < last
+		if (!same || expired) retainUntil = -1
+	}
+
 	fun composed(maskPixels: Int) {
 		// Count each layer separately. Even overlapping masks cost cache space.
-		large = maskPixels * 3 >= pixels * 2
+		large = maskPixels.toLong() * AREA_DENOMINATOR >= pixels * AREA_NUMERATOR
 	}
 
 	fun limit(
@@ -61,7 +70,7 @@ internal class DirectMaskBudget(
 		ms: Long,
 	): Int =
 		when {
-			original != 8 -> original
+			original != DEFAULT_MIB -> original
 			adaptive && (large || ms in 0..retainUntil) -> peakMiB
 			else -> base
 		}
@@ -76,26 +85,46 @@ internal class DirectMaskBudget(
 		ms: Long,
 		next: Long,
 	): LongArray? {
-		if (!adaptive || last != ms || count < recent.size || next - ms !in 500L..3000L) return null
+		if (!adaptive || last != ms) return null
+		if (count < recent.size || next - ms !in PREVIEW_DELAY_MS) return null
 		val first = count % recent.size
 		val origin = recent[first]
 		val intervals = recent.size - 1
 		val span = ms - origin
-		if (span !in 12L * intervals..100L * intervals) return null
-		for (i in 1 until intervals) {
-			val actual = recent[(first + i) % recent.size] - origin
-			if (kotlin.math.abs(actual * intervals - i * span) > intervals) return null
+		return if (steady(first, span, intervals)) {
+			regularSamples(first, next - origin) ?: measuredSamples(ms, next, span, intervals)
+		} else {
+			null
 		}
-		// The GL path truncates media PTS to whole milliseconds. Over just
-		// twelve intervals both 24 and 24000/1001 fps can span exactly 500 ms.
-		// Match every time bin before extrapolating beyond that window.
-		val predicted = regularSamples(first, next - origin)
-		if (predicted != null) return predicted
-		// An unusual or ambiguous rate keeps the original measured interval.
-		val step = ((next - ms) * intervals + span - 1) / span
-		return LongArray(4) { ms + ((step + it) * span + intervals / 2) / intervals }
 	}
 
+	private fun steady(
+		first: Int,
+		span: Long,
+		intervals: Int,
+	): Boolean {
+		if (span !in MIN_INTERVAL_MS * intervals..MAX_INTERVAL_MS * intervals) return false
+		for (i in 1 until intervals) {
+			val actual = recent[(first + i) % recent.size] - recent[first]
+			if (kotlin.math.abs(actual * intervals - i * span) > intervals) return false
+		}
+		return true
+	}
+
+	private fun measuredSamples(
+		ms: Long,
+		next: Long,
+		span: Long,
+		intervals: Int,
+	): LongArray {
+		// An unusual or ambiguous rate keeps the original measured interval.
+		val step = ((next - ms) * intervals + span - 1) / span
+		return LongArray(PREVIEW_COUNT) { ms + ((step + it) * span + intervals / 2) / intervals }
+	}
+
+	// The GL path truncates media PTS to whole milliseconds. Over twelve
+	// intervals both 24 and 24000/1001 fps can span exactly 500 ms.
+	// Match every time bin before extrapolating beyond that window.
 	private fun regularSamples(
 		first: Int,
 		delay: Long,
@@ -105,28 +134,51 @@ internal class DirectMaskBudget(
 		for (rate in RATES) {
 			// A negative entry represents the NTSC fractional frame rate.
 			val fps = kotlin.math.abs(rate)
-			val period = if (rate < 0) 1001L else 1000L
-			// Phase is relative to the first timestamp in units of 1/fps ms.
-			// Every truncated timestamp gives a half-open interval for it.
-			var low = 0L
-			var high = fps.toLong()
-			for (i in 1 until recent.size) {
-				val elapsed = recent[(first + i) % recent.size] - origin
-				val phase = elapsed * fps - i * period
-				low = maxOf(low, phase)
-				high = minOf(high, phase + fps)
-				if (low >= high) break
-			}
-			if (low >= high) continue
+			val period = if (rate < 0) NTSC_PERIOD else WHOLE_PERIOD
+			val phase = phaseFor(first, fps, period) ?: continue
 			if (result != null) return null
-			val phase = (low + high) / 2
 			val step = (delay * fps - phase + period - 1) / period
-			result = LongArray(4) { origin + (phase + (step + it) * period) / fps }
+			result = LongArray(PREVIEW_COUNT) { origin + (phase + (step + it) * period) / fps }
 		}
 		return result
 	}
 
-	companion object {
-		private val RATES = intArrayOf(24, -24, 25, 30, -30, 48, -48, 50, 60, -60, 72)
+	// Phase is relative to the first timestamp in units of 1/fps ms.
+	// Every truncated timestamp gives a half-open interval for it.
+	private fun phaseFor(
+		first: Int,
+		fps: Int,
+		period: Long,
+	): Long? {
+		var low = 0L
+		var high = fps.toLong()
+		for (i in 1 until recent.size) {
+			val elapsed = recent[(first + i) % recent.size] - recent[first]
+			val phase = elapsed * fps - i * period
+			low = maxOf(low, phase)
+			high = minOf(high, phase + fps)
+			if (low >= high) return null
+		}
+		return (low + high) / 2
+	}
+
+	private companion object {
+		const val DEFAULT_MIB = 8
+		const val PEAK_MIB = 24
+		const val SPARE_PEAK_MIB = 32
+		const val MIB = 1024 * 1024
+		const val RGBA_BYTES = 4
+		const val FULL_HD_WIDTH = 1920
+		const val FULL_HD_HEIGHT = 1080
+		const val AREA_NUMERATOR = 2L
+		const val AREA_DENOMINATOR = 3L
+		const val HISTORY = 13
+		const val MIN_INTERVAL_MS = 12L
+		const val MAX_INTERVAL_MS = 100L
+		const val PREVIEW_COUNT = 4
+		const val NTSC_PERIOD = 1001L
+		const val WHOLE_PERIOD = 1000L
+		val PREVIEW_DELAY_MS = 500L..3000L
+		val RATES = intArrayOf(24, -24, 25, 30, -30, 48, -48, 50, 60, -60, 72)
 	}
 }

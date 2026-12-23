@@ -8,12 +8,10 @@
 
 package tv.nomercy.player.video.ass
 
-import java.util.TreeMap
-
 // A static vector clip may be rasterized and blurred again on every call to
 // libass. Only reuse the last output within a single proven static interval.
 // The native parser remains authoritative for all text, shaping and painting.
-internal class StaticAssSpans private constructor(
+internal class StaticAssSpans(
 	private val boundaries: LongArray,
 	private val animated: BooleanArray,
 	private val clipStarts: BooleanArray,
@@ -25,9 +23,9 @@ internal class StaticAssSpans private constructor(
 	// These times control scheduling only, never which frame is displayed.
 	fun nearBurst(ms: Long): Boolean {
 		if (bursts.isEmpty()) return false
-		val i = java.util.Arrays.binarySearch(bursts, ms - 2000L)
+		val i = java.util.Arrays.binarySearch(bursts, ms - BURST_TRAIL_MS)
 		val next = if (i < 0) -i - 1 else i
-		return next < bursts.size && bursts[next] <= ms + 2500L
+		return next < bursts.size && bursts[next] <= ms + BURST_LEAD_MS
 	}
 
 	private fun indexAt(previous: Long): Int {
@@ -40,10 +38,8 @@ internal class StaticAssSpans private constructor(
 	// Only spend idle time on a new clipped still. Leave a quarter second
 	// of slack for the preview worker to return to its regular queue.
 	fun upcomingStill(ms: Long): Long? {
-		val i = indexAt(ms)
-		if (i < 0 || i + 2 >= boundaries.size || animated[i] || animated[i + 1] || !clipStarts[i + 1]) return null
-		val next = boundaries[i + 1]
-		return if (next - ms in 250L..500L) next else null
+		val i = previewStart(ms, STILL_WINDOW) ?: return null
+		return if (clipStarts[i] && !animated[i]) boundaries[i] else null
 	}
 
 	// Several brief clip changes can precede a large blurred drawing.
@@ -51,24 +47,43 @@ internal class StaticAssSpans private constructor(
 	// animation or advance the displayed frame across a boundary.
 	fun upcomingBlurredClip(ms: Long): LongArray? {
 		if (blurredClips.isEmpty()) return null
-		val i = indexAt(ms)
-		if (i < 0 || animated[i] || i + 2 >= boundaries.size || boundaries[i + 1] - ms !in 400L..750L) return null
-		for (j in i + 1 until minOf(i + 17, boundaries.lastIndex)) {
+		val start = previewStart(ms, BLUR_WINDOW) ?: return null
+		return blurEnd(start, ms)?.let { boundaries.copyOfRange(start, it) }
+	}
+
+	// Limit speculation to a short, uninterrupted series of static clips.
+	private fun blurEnd(
+		start: Int,
+		ms: Long,
+	): Int? {
+		val limit = minOf(start + MAX_CLIPS, boundaries.lastIndex)
+		for (j in start until limit) {
 			val next = boundaries[j]
-			if (next - ms > 2000L || animated[j] || !clipStarts[j]) return null
-			if (next in blurredClips) {
-				// Include one nearby static update to the same artwork.
-				val following = j + 1
-				val include =
-					following < boundaries.lastIndex &&
-						boundaries[following] - next <= 500L &&
-						!animated[following] &&
-						boundaries[following] - ms <= 2000L
-				return boundaries.copyOfRange(i + 1, if (include) following + 1 else following)
-			}
-			if (boundaries[j + 1] - next > 400L) return null
+			if (!canWarmClip(j, ms)) break
+			if (next in blurredClips) return afterBlur(j, ms)
+			if (boundaries[j + 1] - next > MAX_CLIP_MS) return null
 		}
 		return null
+	}
+
+	private fun canWarmClip(
+		index: Int,
+		ms: Long,
+	): Boolean {
+		if (animated[index] || !clipStarts[index]) return false
+		return boundaries[index] - ms <= BLUR_HORIZON_MS
+	}
+
+	// Include one nearby static update to the same artwork.
+	private fun afterBlur(
+		index: Int,
+		ms: Long,
+	): Int {
+		val following = index + 1
+		if (following == boundaries.lastIndex || animated[following]) return following
+		val update = boundaries[following]
+		val close = update - boundaries[index] <= MAX_UPDATE_MS && update - ms <= BLUR_HORIZON_MS
+		return if (close) following + 1 else following
 	}
 
 	// A dense group can be followed immediately by a more expensive one.
@@ -76,14 +91,27 @@ internal class StaticAssSpans private constructor(
 	// different scene across an intervening silence or ordinary dialogue.
 	fun upcomingMotion(ms: Long): Long? {
 		if (movingDrawings.isEmpty()) return null
-		val i = indexAt(ms)
-		if (i < 0 || animated[i] || i + 1 >= boundaries.size) return null
-		val next = boundaries[i + 1]
-		if (next - ms !in 500L..750L) return null
+		val i = previewStart(ms, MOTION_WINDOW) ?: return null
+		return motionTarget(i, ms)
+	}
+
+	private fun motionTarget(
+		i: Int,
+		ms: Long,
+	): Long? {
+		val next = boundaries[i]
 		val score = movingDrawings[next] ?: return null
-		if (i + 2 >= boundaries.size) return next
-		val second = boundaries[i + 2]
-		return if (second - ms <= 3000L && (movingDrawings[second] ?: 0) > score) second else next
+		val second = boundaries[i + 1]
+		return if (second - ms <= MOTION_HORIZON_MS && (movingDrawings[second] ?: 0) > score) second else next
+	}
+
+	private fun previewStart(
+		ms: Long,
+		window: LongRange,
+	): Int? {
+		val i = indexAt(ms)
+		if (i < 0 || i + 1 >= boundaries.lastIndex) return null
+		return if (!animated[i] && boundaries[i + 1] - ms in window) i + 1 else null
 	}
 
 	fun sameStill(
@@ -99,106 +127,38 @@ internal class StaticAssSpans private constructor(
 	}
 
 	companion object {
-		// Keep large scripts (including per-frame measurement tracks) on the
-		// existing byte-only path. Never make a second whole-script string.
-		private const val MAX_BYTES = 4 * 1024 * 1024
-		private const val MAX_BOUNDARIES = 32768
-		private const val MAX_LINE_BYTES = 65536
-		private const val FORMAT = "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+		private const val BURST_TRAIL_MS = 2000L
+		private const val BURST_LEAD_MS = 2500L
+		private const val MAX_CLIPS = 16
+		private const val MAX_CLIP_MS = 400L
+		private const val MAX_UPDATE_MS = 500L
+		private const val BLUR_HORIZON_MS = 2000L
+		private const val MOTION_HORIZON_MS = 3000L
+		private val STILL_WINDOW = 250L..500L
+		private val BLUR_WINDOW = 400L..750L
+		private val MOTION_WINDOW = 500L..750L
 		private val time = Regex("""[0-9]:[0-5][0-9]:[0-5][0-9]\.[0-9]{2}""")
-		private val timedTag = Regex("""\\(?:k|t|move|fad)""", RegexOption.IGNORE_CASE)
+		private const val HOUR_MS = 3_600_000L
+		private const val MINUTE_MS = 60_000L
+		private const val SECOND_MS = 1000L
+		private const val CENTISECOND_MS = 10L
 
-		private val drawing = Regex("""\\p[1-9]""")
-		private val heavyBlur = Regex("""\\blur(?:[89]|[1-9][0-9])""")
+		private const val MINUTES = 2
+		private const val SECONDS = 5
+		private const val CENTISECONDS = 8
+		private const val RADIX = 10
+
+		private fun pair(
+			s: String,
+			offset: Int,
+		): Int = s[offset].digitToInt() * RADIX + s[offset + 1].digitToInt()
 
 		internal fun millis(s: String): Long? {
 			if (!time.matches(s)) return null
-			return s[0].digitToInt() * 3600000L + s.substring(2, 4).toInt() * 60000L +
-				s.substring(5, 7).toInt() * 1000L + s.substring(8).toInt() * 10L
+			return s[0].digitToInt() * HOUR_MS + pair(s, MINUTES) * MINUTE_MS +
+				pair(s, SECONDS) * SECOND_MS + pair(s, CENTISECONDS) * CENTISECOND_MS
 		}
 
-		fun index(content: ByteArray): StaticAssSpans? {
-			if (content.size > MAX_BYTES) return null
-			// Bound readLine even on a malformed script without newlines.
-			var length = 0
-			for (byte in content) {
-				if (byte == 10.toByte() || byte == 13.toByte()) {
-					length = 0
-				} else if (++length > MAX_LINE_BYTES) {
-					return null
-				}
-			}
-			val changes = TreeMap<Long, Int>()
-			var events = false
-			var formatSeen = false
-			val clips = HashSet<Long>()
-			val blurred = HashSet<Long>()
-			val moves = HashMap<Long, Int>()
-			val drawings = HashMap<Long, Int>()
-			content.inputStream().bufferedReader(Charsets.UTF_8).useLines { lines ->
-				for (line in lines) {
-					if ('\u0000' in line || '\uFFFD' in line) return null
-					if (line.startsWith('[')) {
-						if (line.equals("[Events]", ignoreCase = true) && (events || formatSeen)) return null
-						events = line == "[Events]"
-						continue
-					}
-					if (!events) {
-						if (line.trimStart().startsWith("Dialogue:", ignoreCase = true) ||
-							line.trimStart().startsWith("Timer:", ignoreCase = true)
-						) {
-							return null
-						}
-						continue
-					}
-					if (line.isBlank() || line.startsWith("Comment:") || line.startsWith(';')) continue
-					if (line == FORMAT && !formatSeen) {
-						formatSeen = true
-						continue
-					}
-					if (!formatSeen || !line.startsWith("Dialogue:")) return null
-					val fields = line.split(',', limit = 10)
-					if (fields.size != 10) return null
-					val start = millis(fields[1]) ?: return null
-					val end = millis(fields[2]) ?: return null
-					if (end < start) return null
-					if (end == start) continue
-					// Effect covers banner/scroll. The tag prefixes cover karaoke
-					// (including kt), transforms, motion and both forms of fade.
-					val text = fields[9]
-					val dynamic = if (fields[8].isNotBlank() || timedTag.containsMatchIn(text)) 1 else 0
-					if ("\\iclip(" in text || "\\clip(" in text) {
-						clips.add(start)
-						if (dynamic == 0 && drawing.containsMatchIn(text) && heavyBlur.containsMatchIn(text)) {
-							blurred.add(start)
-						}
-					}
-					// A hint for speculative work only. Never mark animated
-					// lines static, change their times or rewrite their text.
-					if ("\\move(" in text && drawing.containsMatchIn(text)) {
-						drawings[start] = (drawings[start] ?: 0) + 1
-						if (end - start >= 1000 && fields[8].isBlank()) {
-							moves[start] = (moves[start] ?: 0) + 1
-						}
-					}
-					changes[start] = (changes[start] ?: 0) + dynamic
-					changes[end] = (changes[end] ?: 0) - dynamic
-					if (changes.size > MAX_BOUNDARIES) return null
-				}
-			}
-			if (clips.isEmpty()) return null
-			val dense = HashMap<Long, Int>()
-			var active = 0
-			val keys = changes.keys.toLongArray()
-			val animated =
-				BooleanArray(keys.size) { i ->
-					active += changes.getValue(keys[i])
-					// Rank simultaneous starts by total active animated layers.
-					if ((moves[keys[i]] ?: 0) >= 8) dense[keys[i]] = active
-					active != 0
-				}
-			val bursts = keys.filter { (drawings[it] ?: 0) >= 8 }.toLongArray()
-			return StaticAssSpans(keys, animated, BooleanArray(keys.size) { keys[it] in clips }, blurred, dense, bursts)
-		}
+		fun index(content: ByteArray): StaticAssSpans? = AssSpanIndex.read(content)
 	}
 }

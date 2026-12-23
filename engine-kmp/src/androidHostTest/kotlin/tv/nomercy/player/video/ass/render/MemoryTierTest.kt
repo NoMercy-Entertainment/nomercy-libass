@@ -26,13 +26,13 @@ class MemoryTierTest {
 	fun aTelevisionSizedHeapGetsTheSmallestBudget() {
 		// The case all of this exists for. A 256MB heap with libass on its
 		// default 128MB cache is where the eight-second collections came from.
-		assertEquals(MemoryTier.LOW, MemoryTier.forHeapMegabytes(256))
-		assertEquals(MemoryTier.LOW, MemoryTier.forHeapMegabytes(192))
+		assertEquals(MemoryTier.LOW, MemoryTier.forHeapMegabytes(TV_HEAP_MB))
+		assertEquals(MemoryTier.LOW, MemoryTier.forHeapMegabytes(SMALL_HEAP_MB))
 	}
 
 	@Test
 	fun aModernPhoneGetsTheLargestBudget() {
-		assertEquals(MemoryTier.HIGH, MemoryTier.forHeapMegabytes(512))
+		assertEquals(MemoryTier.HIGH, MemoryTier.forHeapMegabytes(PHONE_HEAP_MB))
 	}
 
 	@Test
@@ -77,9 +77,25 @@ class MemoryTierTest {
 		// A pool plus a cache is what subtitles cost before a single frame is
 		// decoded, and the video underneath needs the rest.
 		for (tier in MemoryTier.entries) {
-			val megabytes: Int = tier.bitmapPoolBytes / (1024 * 1024) + tier.libassCacheMegabytes
+			val megabytes: Int = tier.bitmapPoolBytes / BYTES_PER_MIB + tier.libassCacheMegabytes
 
-			assertTrue(megabytes <= 64, "$tier asks for ${megabytes}MB before anything is drawn")
+			assertTrue(megabytes <= TV_CACHE_LIMIT_MB, "$tier asks for ${megabytes}MB before anything is drawn")
 		}
+	}
+
+	@Test
+	fun heapThresholdsIncludeTheirUpperBound() {
+		assertEquals(MemoryTier.MEDIUM, MemoryTier.forHeapMegabytes(TV_HEAP_MB + 1))
+		assertEquals(MemoryTier.MEDIUM, MemoryTier.forHeapMegabytes(MEDIUM_HEAP_MB))
+		assertEquals(MemoryTier.HIGH, MemoryTier.forHeapMegabytes(MEDIUM_HEAP_MB + 1))
+	}
+
+	private companion object {
+		const val SMALL_HEAP_MB = 192
+		const val TV_HEAP_MB = 256
+		const val MEDIUM_HEAP_MB = 384
+		const val PHONE_HEAP_MB = 512
+		const val TV_CACHE_LIMIT_MB = TV_HEAP_MB / 4
+		const val BYTES_PER_MIB = 1024 * 1024
 	}
 }

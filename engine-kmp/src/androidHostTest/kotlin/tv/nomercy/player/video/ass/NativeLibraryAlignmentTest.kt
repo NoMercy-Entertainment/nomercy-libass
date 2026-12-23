@@ -31,7 +31,7 @@ class NativeLibraryAlignmentTest {
 		for (library in libraries) {
 			assertTrue(library.isFile, "missing ${library.path}")
 			val alignment = smallestLoadAlignment(library.readBytes())
-			assertTrue(alignment >= 16384, "${library.path} is aligned to $alignment, needs 16384")
+			assertTrue(alignment >= MIN_PAGE_SIZE, "${library.path} is aligned to $alignment, needs $MIN_PAGE_SIZE")
 		}
 	}
 
@@ -60,16 +60,21 @@ class NativeLibraryAlignmentTest {
 	// The smallest p_align over the PT_LOAD segments of a 64-bit little-endian ELF.
 	private fun smallestLoadAlignment(bytes: ByteArray): Long {
 		val elf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-		val headerOffset = elf.getLong(0x20)
-		val headerSize = elf.getShort(0x36).toInt()
-		val headerCount = elf.getShort(0x38).toInt()
+		val headerOffset = elf.getLong(PROGRAM_TABLE_OFFSET)
+		val headerSize = elf.getShort(PROGRAM_ENTRY_SIZE).toInt()
+		val headerCount = elf.getShort(PROGRAM_ENTRY_COUNT).toInt()
 		return (0 until headerCount)
 			.map { headerOffset.toInt() + it * headerSize }
 			.filter { elf.getInt(it) == PT_LOAD }
-			.minOf { elf.getLong(it + 0x30) }
+			.minOf { elf.getLong(it + SEGMENT_ALIGNMENT) }
 	}
 
 	private companion object {
+		const val MIN_PAGE_SIZE = 16_384L
 		const val PT_LOAD = 1
+		const val PROGRAM_TABLE_OFFSET = 0x20
+		const val PROGRAM_ENTRY_SIZE = 0x36
+		const val PROGRAM_ENTRY_COUNT = 0x38
+		const val SEGMENT_ALIGNMENT = 0x30
 	}
 }
