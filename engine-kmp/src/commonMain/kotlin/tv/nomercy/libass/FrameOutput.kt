@@ -33,7 +33,7 @@ internal class FrameOutput(
 	private var previous: PresentationTime? = null
 	private var previousBoundary: Long? = null
 	private var targetFps: Double? = null
-	private var plan: List<PlannedRange> = emptyList()
+	val fontPosition = FontPosition()
 
 	fun invalidate() {
 		generation++
@@ -55,8 +55,8 @@ internal class FrameOutput(
 	}
 
 	fun setPlan(ranges: List<PlannedRange>) {
-		if (plan != ranges) {
-			plan = ranges.toList()
+		if (fontPosition.plan != ranges) {
+			fontPosition.plan = ranges.toList()
 			invalidate()
 		}
 	}
@@ -108,6 +108,7 @@ internal class FrameOutput(
 		model: Boundaries?,
 		time: PresentationTime,
 	): RenderedFrame {
+		fontPosition.at = time.mediaTimeMs
 		val current = model ?: return RenderedFrame.Empty(token, generation, null)
 		val next = current.nextBoundaryAfter(time.mediaTimeMs)
 		val last = previous

@@ -15,10 +15,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import tv.nomercy.player.video.ass.fonts.TwoTierFontCache
 import tv.nomercy.player.video.subtitles.AssFontNames
 import tv.nomercy.player.video.subtitles.FontManifest
 
+private const val SCAN_BATCH = 512
 private const val LF = 10
 private const val CR = 13
 
@@ -47,6 +49,7 @@ internal fun ByteArray.assLines(): Sequence<String> =
 internal class Assets(
 	private val fetch: RendererFetch,
 	private val disk: TwoTierFontCache? = null,
+	private val position: FontPosition = FontPosition(),
 	private val report: (RendererError) -> Unit,
 ) {
 	private val cache = linkedMapOf<String, ByteArray>()
@@ -81,16 +84,17 @@ internal class Assets(
 		attach: (String, ByteArray) -> Unit,
 		active: () -> Boolean,
 	) = coroutineScope {
+		val order = FontOrder(position)
 		var warning: Job? = null
 		try {
 			val resolved =
-				resolve(track) { bytes ->
+				resolve(track, order) { bytes ->
 					ready(bytes)
 					if (track.fonts.manifestUrl != null || track.fonts.urls.isNotEmpty()) {
 						warning = launch(start = CoroutineStart.UNDISPATCHED) { warnIfLate(active) }
 					}
 				}
-			load(resolved.refs, attach, active)
+			load(resolved.refs, attach, order, active)
 		} finally {
 			warning?.cancel()
 		}
@@ -103,6 +107,7 @@ internal class Assets(
 
 	suspend fun resolve(
 		track: TrackInput,
+		order: FontOrder? = null,
 		ready: (ByteArray) -> Unit = {},
 	): ResolvedTrack =
 		coroutineScope {
@@ -116,9 +121,9 @@ internal class Assets(
 			ready(bytes)
 			val urls = track.fonts.urls.toMutableSet()
 			if (manifest != null && list != null) {
-				val wanted = AssFontNames.parse(bytes.assLines()).mapTo(mutableSetOf()) { it.lowercase() }
+				val wanted = scan(bytes, order)
 				if (wanted.isNotEmpty()) {
-					list.await()?.let { selectFonts(manifest, it.decodeToString(), wanted, urls) }
+					list.await()?.let { urls += selectFonts(manifest, it.decodeToString(), wanted, order) }
 				} else {
 					list.cancel()
 				}
@@ -138,23 +143,40 @@ internal class Assets(
 			}
 		}
 
+	private suspend fun scan(
+		bytes: ByteArray,
+		order: FontOrder?,
+	): Set<String> {
+		val scanner = AssFontNames.Scanner(order)
+		var count = 0
+		for (line in bytes.assLines()) {
+			scanner.read(line)
+			if (++count % SCAN_BATCH == 0) yield()
+		}
+		return scanner.fonts.mapTo(mutableSetOf()) { it.lowercase() }
+	}
+
 	private fun selectFonts(
 		url: String,
 		json: String,
 		wanted: Set<String>,
-		urls: MutableSet<String>,
-	) {
-		val paths = FontManifest.parseOrNull(json, url) ?: return report(RendererError(Failure.FONT_MANIFEST_INVALID))
-		if (paths.isEmpty()) return
-		val families = FontManifest.families(json)
-		val complete = paths.keys.all { !families[it].isNullOrEmpty() }
-		for ((file, path) in paths) {
-			if (!complete || families[file].orEmpty().any { it.lowercase() in wanted }) {
-				urls += path
-			} else {
-				urls -= path
-			}
+		order: FontOrder?,
+	): Collection<String> {
+		val paths = FontManifest.parseOrNull(json, url)
+		if (paths == null) {
+			report(RendererError(Failure.FONT_MANIFEST_INVALID))
+			return emptyList()
 		}
+		val families = FontManifest.families(json)
+		if (paths.keys.any { families[it].isNullOrEmpty() }) return paths.values
+		val selected = mutableListOf<String>()
+		for ((file, path) in paths) {
+			val names = families.getValue(file)
+			if (names.none { it.lowercase() in wanted }) continue
+			order?.candidate(path, names)
+			selected += path
+		}
+		return selected
 	}
 
 	private suspend fun read(
@@ -174,12 +196,14 @@ internal class Assets(
 	suspend fun load(
 		refs: List<AssetRef>,
 		attach: (String, ByteArray) -> Unit = { _, _ -> },
+		order: FontOrder? = null,
 		active: () -> Boolean,
 	): List<Pair<String, ByteArray>> =
 		coroutineScope {
 			val batch = FontBatch(active, report, attach, if (disk == null) ::remember else null)
-			val queue = refs.filter { it.kind == AssetKind.Font }.iterator()
-			val workers = List(minOf(refs.size, fontConcurrency())) { async { consume(queue, batch) } }
+			val fonts = refs.filter { it.kind == AssetKind.Font }
+			val queue = order?.queue(fonts) ?: fonts.iterator()
+			val workers = List(minOf(fonts.size, fontConcurrency())) { async { consume(queue, batch) } }
 			workers.forEach { it.await() }
 			batch.checkActive()
 			files = batch.attached

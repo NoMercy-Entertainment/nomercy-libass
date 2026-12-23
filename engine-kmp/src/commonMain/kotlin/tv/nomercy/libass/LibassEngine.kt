@@ -28,8 +28,8 @@ public class LibassEngine(
 	public var onDiagnostic: ((String) -> Unit)? = null
 	private var unknownMatrix = false
 	private val listeners = mutableSetOf<(RendererError) -> Unit>()
-	private val assets = Assets(fetch, cache, ::report)
 	private val output = FrameOutput(native, ::report, { onDiagnostic?.invoke(it) })
+	private val assets = Assets(fetch, cache, output.fontPosition, ::report)
 	private val loads = PendingFetches()
 	private val inspections = PendingFetches()
 	private var installed = false
@@ -97,6 +97,7 @@ public class LibassEngine(
 		if (status == RendererState.Closed) return
 		token++
 		loads.cancelAll()
+		output.fontPosition.at = 0L
 		output.invalidate()
 		model = null
 		fontCount = 0

@@ -1,0 +1,106 @@
+// -----------------------------------------------------------------------------
+//  Copyright (c) NoMercy Entertainment
+//
+//  Licensed under the Apache License, Version 2.0. See LICENSE for details.
+//
+//  SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
+package tv.nomercy.libass
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import tv.nomercy.player.video.ass.fonts.RecordingRenderer
+import tv.nomercy.player.video.ass.fonts.fontCacheBytes
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class FontOrderTest {
+	private val script =
+		"""
+		[Script Info]
+		ScriptType: v4.00+
+		[V4+ Styles]
+		Style: Opening,Intro,28
+		Style: Line,Dialogue,28
+		Style: Sign,Signs,28
+		Style: Ending,Credits,28
+		[Events]
+		Format: Style, End, Start, Text
+		Dialogue: Opening,0:00:05.00,0:00:00.00,Opening
+		Dialogue: Line,0:00:20.00,0:00:10.00,Hi, there
+		Dialogue: Line,0:01:02.00,0:01:00.00,{\rSign}Shop{\fnScript}Hours
+		Dialogue: Ending,0:03:04.00,0:03:00.00,Ending
+		""".trimIndent()
+	private val input = TrackInput("id", TrackSource.Text(script), FontSources("/fonts.json"))
+	private val calls = mutableListOf<String>()
+	private val gate = CompletableDeferred<Unit>()
+	private val faces = listOf("Credits", "Script", "Signs", "Dialogue", "Intro")
+	private val intro = List(fontConcurrency()) { "Intro$it" }
+
+	private fun engine(files: List<String> = faces): LibassEngine =
+		LibassEngine(RecordingRenderer()) { url, _ ->
+			if (url == "/fonts.json") {
+				val manifest =
+					files.joinToString(",", "[", "]") { file ->
+						val family = file.trimEnd { it.isDigit() }.lowercase()
+						"""{"file":"$file.ttf","family":["$family"]}"""
+					}
+				manifest.encodeToByteArray()
+			} else {
+				val file = url.substringAfterLast('/').substringBefore('.')
+				calls += file
+				if (file in intro) gate.await()
+				fontCacheBytes(calls.size)
+			}
+		}
+
+	@Test
+	fun priorityUsesBothWindowsAndReconsidersASeekIntoTheSkip() {
+		val position = FontPosition()
+		val now = Defaults.BLOCKING_WINDOW_MS.toLong()
+		val soon = Defaults.PREFETCH_LEAD_MS.toLong()
+		assertEquals(-1L, position.priority(now, now + 1))
+		assertEquals(now + 1, position.priority(now + 1, now + 2))
+		assertEquals(soon - 1, position.priority(soon - 1, soon))
+		assertEquals(Long.MAX_VALUE, position.priority(soon, soon + 1))
+		position.plan = listOf(PlannedRange(100, 500))
+		assertEquals(Long.MAX_VALUE, position.priority(200, 500))
+		position.at = 300
+		assertEquals(Long.MIN_VALUE, position.priority(200, 500))
+		position.at = 500
+		assertEquals(Long.MAX_VALUE, position.priority(200, 500))
+	}
+
+	@Test
+	fun skipDefersOnlyTheOpeningAndKeepsFirstUseOrder() =
+		runTest {
+			val engine = engine()
+			try {
+				engine.setPlan(listOf(PlannedRange(1, 6000)))
+				engine.loadTrack(input.copy(source = TrackSource.Text(script.replace("0:00:00.00", "0:00:01.00"))))
+				assertEquals(listOf("Dialogue", "Script", "Signs", "Credits", "Intro"), calls)
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun seekDuringDownloadsPrioritizesTheActiveCueWithoutRefetching() =
+		runTest {
+			val engine = engine(intro + faces.dropLast(1))
+			try {
+				val loading = async { engine.loadTrack(input) }
+				testScheduler.runCurrent()
+				assertEquals(RendererState.Ready, engine.state())
+				assertEquals(intro, calls)
+				engine.render(PresentationTime(60_500, 0.0, 1))
+				gate.complete(Unit)
+				loading.await()
+				assertEquals(intro + listOf("Script", "Signs", "Dialogue", "Credits"), calls)
+			} finally {
+				engine.close()
+			}
+		}
+}

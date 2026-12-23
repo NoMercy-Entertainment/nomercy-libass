@@ -20,23 +20,62 @@ public object AssFontNames {
 	// Fonts are named in two places and both matter. A style names one for every
 	// line that uses it; an inline \fn override names one for a single line, and
 	// a file whose styles all say Arial can still need three others.
-	public fun parse(content: String): List<String> = parse(content.lineSequence())
+	public fun parse(content: String): List<String> {
+		val scanner = Scanner()
+		content.lineSequence().forEach(scanner::read)
+		return scanner.fonts.toList()
+	}
 
-	internal fun parse(lines: Sequence<String>): List<String> {
-		val fonts: MutableSet<String> = linkedSetOf()
-		var section: Section = Section.Other
+	internal interface Observer {
+		fun style(
+			line: String,
+			family: String,
+		)
 
-		for (raw in lines) {
-			val line: String = raw.trim()
-			val heading: Section? = sectionOf(line)
+		fun format(line: String)
+
+		fun dialogue(
+			line: String,
+			overrides: List<String>,
+		)
+	}
+
+	internal class Scanner(
+		private val observer: Observer? = null,
+	) {
+		val fonts = linkedSetOf<String>()
+		private var section = Section.Other
+
+		fun read(raw: String) {
+			val line = raw.removePrefix("\uFEFF").trim()
+			val heading = sectionOf(line)
 			if (heading != null) {
 				section = heading
-				continue
+				return
 			}
-			fonts.addAll(fontsIn(line, section))
+			when (section) {
+				Section.Styles -> {
+					if (line.startsWith("Style:", ignoreCase = true)) {
+						val family = styleFont(line) ?: return
+						fonts.add(family)
+						observer?.style(line, family)
+					}
+				}
+
+				Section.Events -> event(line)
+				Section.Other -> Unit
+			}
 		}
 
-		return fonts.toList()
+		private fun event(line: String) {
+			if (line.startsWith("Format:", ignoreCase = true)) {
+				observer?.format(line)
+			} else if (isEventLine(line)) {
+				val names = FONT_OVERRIDE.findAll(line).mapNotNull { keep(it.groupValues[1]) }.toList()
+				fonts.addAll(names)
+				if (line.startsWith("Dialogue:", ignoreCase = true)) observer?.dialogue(line, names)
+			}
+		}
 	}
 
 	private enum class Section { Styles, Events, Other }
@@ -48,20 +87,6 @@ public object AssFontNames {
 			line.equals("[Events]", ignoreCase = true) -> Section.Events
 			line.startsWith("[") && line.endsWith("]") -> Section.Other
 			else -> null
-		}
-
-	private fun fontsIn(
-		line: String,
-		section: Section,
-	): List<String> =
-		when {
-			section == Section.Styles && line.startsWith("Style:", ignoreCase = true) ->
-				listOfNotNull(styleFont(line))
-
-			section == Section.Events && isEventLine(line) ->
-				FONT_OVERRIDE.findAll(line).mapNotNull { keep(it.groupValues[1]) }.toList()
-
-			else -> emptyList()
 		}
 
 	// Style: Name,Fontname,Fontsize,... — the font is the second field, and a
