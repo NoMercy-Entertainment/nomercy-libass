@@ -22,9 +22,8 @@ class DeviceMaskTest {
 	fun compareWithDesktop() =
 		runTest(timeout = 5.minutes) {
 			val engine = LibassEngine(assertNotNull(newTestRenderer())) { _, _ -> error("Unexpected fetch") }
-			val screen = Size(320, 180)
-			engine.setSurface(Surface(screen, 1.0, screen, screen))
 			try {
+				engine.setSurface(Surface(screen, 1.0, screen, screen))
 				for (chunk in chunks(::read)) {
 					engine.checkChunk(chunk, read(chunk.name + ".ass"))
 				}

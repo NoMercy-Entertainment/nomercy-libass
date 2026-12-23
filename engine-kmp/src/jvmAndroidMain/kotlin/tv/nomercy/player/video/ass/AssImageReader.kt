@@ -79,7 +79,14 @@ internal class AssImageReader {
 	): ByteArray {
 		if (run == coverage.size) return ByteArray(size).also { coverage.add(it) }
 		val held = coverage[run]
-		if (held.size == size) return held
+		return if (held.size == size) held else replace(run, size, held)
+	}
+
+	private fun replace(
+		run: Int,
+		size: Int,
+		held: ByteArray,
+	): ByteArray {
 		val end = minOf(coverage.size, run + 1 + LOOKAHEAD)
 		for (next in run + 1 until end) {
 			val spare = coverage[next]

@@ -41,7 +41,9 @@ public object RenderGeometry {
 		viewHeight: Int,
 		sourceAspect: Float,
 	): VideoRect {
-		if (sourceAspect <= 0f || viewWidth <= 0 || viewHeight <= 0) {
+		val missingRatio = !sourceAspect.isFinite() || sourceAspect <= 0f
+		val unmeasured = viewWidth <= 0 || viewHeight <= 0
+		if (missingRatio || unmeasured) {
 			return VideoRect(0, 0, viewWidth.coerceAtLeast(0), viewHeight.coerceAtLeast(0))
 		}
 
@@ -77,10 +79,13 @@ public object RenderGeometry {
 		val area: Long = rectWidth.toLong() * rectHeight.toLong()
 		if (area <= maxPixels.toLong()) return rectWidth to rectHeight
 
-		val scale: Double = sqrt(maxPixels.toDouble() / area.toDouble())
-		// At least one pixel each way. A rect scaled to zero renders nothing and
-		// reads as a subtitle track that silently stopped working.
-		return (rectWidth * scale).toInt().coerceAtLeast(1) to (rectHeight * scale).toInt().coerceAtLeast(1)
+		val budget = maxPixels.coerceAtLeast(1)
+		val scale = sqrt(budget.toDouble() / area.toDouble())
+		// Rounding a thin dimension up to one can exceed the pixel budget.
+		// Bound the long edge too, including during transient surface resizes.
+		val width = (rectWidth * scale).toInt().coerceIn(1, budget)
+		val height = (rectHeight * scale).toInt().coerceIn(1, budget / width)
+		return width to height
 	}
 
 	// The size to give libass before the real video size is known.
@@ -106,9 +111,10 @@ public object RenderGeometry {
 		currentMs: Long,
 		thresholdMs: Long = SEEK_THRESHOLD_MS,
 	): Boolean {
-		val delta: Long = currentMs - previousMs
-		// Backwards by any amount is a seek. Time does not run backwards on its
-		// own, so even a small negative step is the viewer having moved.
+		// Check direction before subtracting. A wrapped difference can
+		// otherwise make a backward jump look like a single forward tick.
+		if (currentMs < previousMs) return true
+		val delta = currentMs - previousMs
 		return delta < 0L || delta > thresholdMs
 	}
 

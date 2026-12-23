@@ -11,11 +11,21 @@ package tv.nomercy.libass
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 
+private const val HEX_DIGITS = "0123456789abcdef"
+private const val NIBBLE_BITS = 4
+private const val NIBBLE_MASK = 15
+private const val HEADER_BYTES = 5 * Int.SIZE_BYTES
+private const val CHUNK_SECONDS = 10
+private const val MILLIS_PER_SECOND = 1000L
+private const val SCREEN_WIDTH = 320
+private const val SCREEN_HEIGHT = 180
+internal val screen = Size(SCREEN_WIDTH, SCREEN_HEIGHT)
+
 internal fun hex(bytes: ByteArray): String =
 	buildString(bytes.size * 2) {
 		for (byte in bytes) {
-			append(((byte.toInt() ushr 4) and 15).toString(16))
-			append((byte.toInt() and 15).toString(16))
+			append(HEX_DIGITS[(byte.toInt() ushr NIBBLE_BITS) and NIBBLE_MASK])
+			append(HEX_DIGITS[byte.toInt() and NIBBLE_MASK])
 		}
 	}
 
@@ -26,7 +36,7 @@ internal fun maskHash(
 	for (image in images) {
 		val header =
 			ByteBuffer
-				.allocate(20)
+				.allocate(HEADER_BYTES)
 				.putInt(image.x)
 				.putInt(image.y)
 				.putInt(image.width)
@@ -67,8 +77,8 @@ internal suspend fun TrackRenderer.checkChunk(
 	loadTrack(TrackInput(chunk.name, TrackSource.Text(text)))
 	var previous = ""
 	var visible = false
-	for (index in 0..10 * fps) {
-		val at = (index * 1000L + fps / 2) / fps
+	for (index in 0..CHUNK_SECONDS * fps) {
+		val at = (index * MILLIS_PER_SECOND + fps / 2) / fps
 		val answer = render(PresentationTime(at, 1.0, 0))
 		previous =
 			when (answer) {

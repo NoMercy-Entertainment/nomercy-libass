@@ -13,6 +13,8 @@ import tv.nomercy.player.video.subtitles.AssRenderer
 public actual class AssPlatformContext
 
 public actual object AssRenderers {
+	private const val GLYPH_LIMIT = 6000
+	private const val BITMAP_CACHE_MIB = 32
 	private val binding: Result<LibAss> by lazy {
 		runCatching { LibAss.load("nomercy_ass") }
 	}
@@ -26,7 +28,7 @@ public actual object AssRenderers {
 				return null
 			}
 		failure = null
-		return NativeAssRenderer(lib, handle, 6000, 32)
+		return NativeAssRenderer(lib, handle, GLYPH_LIMIT, BITMAP_CACHE_MIB)
 	}
 
 	public actual fun whyUnavailable(): String? = binding.exceptionOrNull()?.message ?: failure

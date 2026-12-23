@@ -69,6 +69,13 @@ class RenderGeometryTest {
 	}
 
 	@Test
+	fun invalidSourceRatiosUseTheMeasuredView() {
+		for (aspect in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+			assertEquals(VideoRect(0, 0, 1920, 1080), RenderGeometry.computeVideoRect(1920, 1080, aspect))
+		}
+	}
+
+	@Test
 	fun aViewWithNoSizeProducesNoRectRatherThanANegativeOne() {
 		// A composable measured before layout. A negative width reaches libass
 		// as an enormous unsigned number.
@@ -102,6 +109,20 @@ class RenderGeometryTest {
 		val (width, height) = RenderGeometry.computeRenderTarget(3840, 2160, 1)
 
 		assertTrue(width >= 1 && height >= 1)
+	}
+
+	@Test
+	fun theMinimumDimensionCannotPushTheSurfaceOverItsBudget() {
+		for (budget in listOf(1, 16, 256, 4096)) {
+			assertEquals(1 to budget, RenderGeometry.computeRenderTarget(1, Int.MAX_VALUE, budget))
+			assertEquals(budget to 1, RenderGeometry.computeRenderTarget(Int.MAX_VALUE, 1, budget))
+		}
+	}
+
+	@Test
+	fun timestampWrapCannotHideASeek() {
+		assertTrue(RenderGeometry.isSeek(Long.MAX_VALUE, Long.MIN_VALUE))
+		assertTrue(RenderGeometry.isSeek(Long.MIN_VALUE, Long.MAX_VALUE))
 	}
 
 	@Test

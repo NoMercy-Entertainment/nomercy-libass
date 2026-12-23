@@ -12,6 +12,9 @@ import tv.nomercy.player.video.subtitles.AssRenderer
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+private const val FACE_TEST_WIDTH = 1920
+private const val FACE_TEST_HEIGHT = 1080
+
 internal fun testFace(name: String): ByteArray =
 	assertNotNull(
 		AssRenderer::class.java.getResourceAsStream("/tv/nomercy/player/video/ass/$name"),
@@ -24,7 +27,7 @@ internal fun verifyAttachedFaces(create: () -> AssRenderer) {
 			val renderer = create()
 			try {
 				faces.forEach { (name, data) -> renderer.addFont(name, data) }
-				renderer.frameSize(1920, 1080)
+				renderer.frameSize(FACE_TEST_WIDTH, FACE_TEST_HEIGHT)
 				renderer.loadTrack(skeletonAss(font))
 				assertNotNull(renderer.render(INSIDE_CUE_MILLIS)).images.also { assertTrue(it.isNotEmpty()) }
 			} finally {

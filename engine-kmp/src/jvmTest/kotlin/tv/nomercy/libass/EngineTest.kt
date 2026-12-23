@@ -25,7 +25,12 @@ import kotlin.test.assertSame
 internal fun renderer(): LibassEngine =
 	LibassEngine(assertNotNull(AssRenderers.create(AssPlatformContext()))) { _, _ -> error("Unexpected fetch") }
 
-internal val screen = Size(320, 180)
+private const val STATIC_SCRIPT = "static.ass"
+private const val FALLBACK_FACE = "Roboto"
+private const val FONT_PATH = "/face.ttf"
+private const val REGULAR_FACE = "Marker SD"
+private const val REGULAR_FONT = "regular.ttf"
+private const val ITALIC_FONT = "italic.ttf"
 
 class EngineTest {
 	@Test
@@ -56,7 +61,7 @@ class EngineTest {
 					}
 				assertEquals(Failure.ENGINE_OUT_OF_MEMORY, error.failure)
 				assertEquals(RendererState.Failed, engine.state())
-				engine.loadTrack(TrackInput("small", TrackSource.Text(fixture("static.ass"))))
+				engine.loadTrack(TrackInput("small", TrackSource.Text(fixture(STATIC_SCRIPT))))
 				assertEquals(RendererState.Ready, engine.state())
 			} finally {
 				engine.close()
@@ -67,14 +72,14 @@ class EngineTest {
 	fun missingDialogueUsesAnAvailableFaceOfTheSameStyle() {
 		val fallback = FallbackFamily()
 		fallback.select("Style: Signs,Courier New,18\nStyle: Default,Noto Serif,24")
-		assertEquals("Roboto", fallback.family("Roboto"))
+		assertEquals(FALLBACK_FACE, fallback.family(FALLBACK_FACE))
 		fallback.add("Cousine")
 		fallback.add("Gelasio")
-		assertEquals("Gelasio", fallback.family("Roboto"))
+		assertEquals("Gelasio", fallback.family(FALLBACK_FACE))
 		fallback.select("Style: Default,Consolas,24")
-		assertEquals("Cousine", fallback.family("Roboto"))
+		assertEquals("Cousine", fallback.family(FALLBACK_FACE))
 		fallback.clear()
-		assertEquals("Roboto", fallback.family("Roboto"))
+		assertEquals(FALLBACK_FACE, fallback.family(FALLBACK_FACE))
 	}
 
 	@Test
@@ -96,30 +101,30 @@ class EngineTest {
 	fun embeddedFilesSupersedeTheManifest() =
 		runTest {
 			val assets = Assets({ _, _ -> error("Unexpected fetch") }) { throw it }
-			val fonts = FontSources("/fonts.json", listOf("/face.ttf", "/face.ttf"))
+			val fonts = FontSources("/fonts.json", listOf(FONT_PATH, FONT_PATH))
 			val track = TrackInput("id", TrackSource.Text("[Script Info]"), fonts)
-			assertEquals(listOf(AssetRef("/face.ttf", AssetKind.Font)), assets.resolve(track).refs)
+			assertEquals(listOf(AssetRef(FONT_PATH, AssetKind.Font)), assets.resolve(track).refs)
 		}
 
 	@Test
 	fun aFamilyAliasDoesNotSuppressTheRegularFace() =
 		runTest {
-			val regular = fontWithNames("Marker SD", "Marker SD")
-			val italic = fontWithNames("Marker SD Italic", "Marker SD")
+			val regular = fontWithNames(REGULAR_FACE, REGULAR_FACE)
+			val italic = fontWithNames("Marker SD Italic", REGULAR_FACE)
 			val fonts =
 				mapOf(
-					"regular.ttf" to regular,
-					"italic.ttf" to italic,
+					REGULAR_FONT to regular,
+					ITALIC_FONT to italic,
 					"copy.ttf" to regular.copyOf(),
 					"padded.ttf" to (regular + byteArrayOf(0, 0)),
 				)
 			val assets = Assets({ url, _ -> fonts.getValue(url) }) { throw it }
-			for (order in listOf(listOf("italic.ttf", "regular.ttf"), listOf("regular.ttf", "italic.ttf"))) {
+			for (order in listOf(listOf(ITALIC_FONT, REGULAR_FONT), listOf(REGULAR_FONT, ITALIC_FONT))) {
 				val refs = (order + "copy.ttf" + "padded.ttf").map { AssetRef(it, AssetKind.Font) }
 				val sent = mutableListOf<String>()
 				val loaded = assets.load(refs, attach = { name, _ -> sent += name }) { true }
 				assertEquals(order, assets.files)
-				assertEquals(listOf("Marker SD", "Marker SD Italic"), sent.sorted())
+				assertEquals(listOf(REGULAR_FACE, "Marker SD Italic"), sent.sorted())
 				assertEquals(order.map(fonts::getValue), loaded.map { it.second })
 			}
 		}
@@ -151,7 +156,7 @@ class EngineTest {
 			val renderer =
 				LibassEngine(assertNotNull(AssRenderers.create(AssPlatformContext()))) { url, _ ->
 					when (url) {
-						"sub.ass" -> fixture("static.ass").replace("Roboto", "Display").encodeToByteArray()
+						"sub.ass" -> fixture(STATIC_SCRIPT).replace(FALLBACK_FACE, "Display").encodeToByteArray()
 						"https://example.test/fonts.json" -> {
 							started.complete(Unit)
 							release.await()
@@ -183,7 +188,7 @@ class EngineTest {
 	fun lifecycle() =
 		runTest {
 			val renderer: TrackRenderer = renderer()
-			val track = TrackInput("id", TrackSource.Text(fixture("static.ass")))
+			val track = TrackInput("id", TrackSource.Text(fixture(STATIC_SCRIPT)))
 			val time = PresentationTime(0, 1.0, 0)
 			assertIs<RenderedFrame.Empty>(renderer.render(time))
 			assertEquals(1, renderer.loadTrack(track).events)

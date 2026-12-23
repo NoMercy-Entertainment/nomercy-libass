@@ -11,6 +11,7 @@ package tv.nomercy.libass
 import kotlinx.coroutines.test.runTest
 import tv.nomercy.player.video.subtitles.compositeAssFrame
 import java.io.File
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
@@ -22,9 +23,9 @@ class MaskTest {
 	fun renderChunks() =
 		runTest(timeout = 3.minutes) {
 			val engine = renderer()
-			engine.setSurface(Surface(screen, 1.0, screen, screen))
-			val dir = File("build/conformance").apply { mkdirs() }
 			try {
+				engine.setSurface(Surface(screen, 1.0, screen, screen))
+				val dir = File("build/conformance").apply { mkdirs() }
 				for (chunk in chunks(::fixture)) writeFrames(engine, chunk, dir)
 			} finally {
 				engine.close()
@@ -37,24 +38,36 @@ class MaskTest {
 		dir: File,
 	) {
 		val pixels = ByteBuffer.allocate(screen.width * screen.height * 4)
-		val codec = Deflater(Deflater.BEST_SPEED)
 		val target = File(dir, chunk.stem + ".argb.z")
-		try {
-			DeflaterOutputStream(target.outputStream().buffered(), codec).use { frames ->
-				File(dir, chunk.stem + ".txt").bufferedWriter().use { writer ->
-					engine.checkChunk(chunk, fixture(chunk.name + ".ass")) { answer, line ->
-						if (answer is RenderedFrame.Frame) {
-							val image = compositeAssFrame(answer.images, screen.width, screen.height)
-							pixels.asIntBuffer().put(image)
-						}
-						if (answer is RenderedFrame.Empty) pixels.array().fill(0)
-						frames.write(pixels.array())
-						writer.write(line)
-					}
+		writeCompressed(target) { frames ->
+			File(dir, chunk.stem + ".txt").bufferedWriter().use { writer ->
+				engine.checkChunk(chunk, fixture(chunk.name + ".ass")) { answer, line ->
+					pixels.update(answer)
+					frames.write(pixels.array())
+					writer.write(line)
 				}
 			}
+		}
+	}
+
+	private inline fun writeCompressed(
+		file: File,
+		write: (OutputStream) -> Unit,
+	) {
+		val codec = Deflater(Deflater.BEST_SPEED)
+		try {
+			DeflaterOutputStream(file.outputStream().buffered(), codec).use(write)
 		} finally {
 			codec.end()
+		}
+	}
+
+	private fun ByteBuffer.update(answer: RenderedFrame) {
+		when (answer) {
+			is RenderedFrame.Frame -> asIntBuffer().put(compositeAssFrame(answer.images, screen.width, screen.height))
+			is RenderedFrame.Empty -> array().fill(0)
+			is RenderedFrame.Unchanged -> Unit
+			is RenderedFrame.Held -> error("Unexpected held frame")
 		}
 	}
 }

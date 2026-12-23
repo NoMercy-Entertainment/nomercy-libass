@@ -73,18 +73,25 @@ class ReadableBytesTest {
 	fun neverAsksForMoreThanTheRectangleHolds() {
 		for (stride in listOf(4, 16, 100, 128, 1920)) {
 			for (height in 1..8) {
-				for (width in 1..stride) {
-					val readable = readableBytes(stride, height, width)
-					assertTrue(
-						readable <= stride * height,
-						"stride=$stride h=$height w=$width read $readable of ${stride * height}",
-					)
-					assertTrue(
-						readable >= stride * (height - 1) + width,
-						"stride=$stride h=$height w=$width dropped pixels",
-					)
-				}
+				verifyWidths(stride, height)
 			}
+		}
+	}
+
+	private fun verifyWidths(
+		stride: Int,
+		height: Int,
+	) {
+		for (width in 1..stride) {
+			val readable = readableBytes(stride, height, width)
+			assertTrue(
+				readable <= stride * height,
+				"stride=$stride h=$height w=$width read $readable of ${stride * height}",
+			)
+			assertTrue(
+				readable == stride * (height - 1) + width,
+				"stride=$stride h=$height w=$width unexpected final-row length",
+			)
 		}
 	}
 
