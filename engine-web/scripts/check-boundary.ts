@@ -16,16 +16,13 @@ function checkLength(path: string, file: ts.SourceFile, node: ts.Node) {
 }
 
 function checkSource(path: string, code: string, api: boolean) {
+	if (/(?:\/\/+|\/\*+)\s*@ts-(?:ignore|expect-error|nocheck)\b/u.test(code))
+		throw Error('TypeScript suppression in ' + path);
+
 	const file = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
 
 	function visit(node: ts.Node): void {
 		checkLength(path, file, node);
-
-		if (!api) {
-			ts.forEachChild(node, visit);
-
-			return;
-		}
 
 		const cast = ts.isAsExpression(node) && node.type.getText(file) !== 'const';
 
@@ -33,7 +30,7 @@ function checkSource(path: string, code: string, api: boolean) {
 			node.kind === ts.SyntaxKind.AnyKeyword)
 			throw Error('Unchecked TypeScript in ' + path + ': ' + node.getText(file));
 
-		if (ts.isBinaryExpression(node) &&
+		if (api && ts.isBinaryExpression(node) &&
 			node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
 			const value = node.right;
 
@@ -54,6 +51,8 @@ const playerFile = /^(?:avc-playback|decoded-frame-monitor|media-source|mp4-.+|o
 const videoElement = /(?:createElement\(\s*['"`]video['"`]|<video\b)/iu;
 const playerCode = /\b(?:MaskBackdrop|FramePresenter|HTMLVideoElement|HTMLMediaElement|VideoFrame|VideoDecoder|VideoEncoder|EncodedVideoChunk|MediaSource|MediaKeys|SourceBuffer|requestVideoFrameCallback|MP4|MSE|H\.?264)\b/iu;
 
+checkSource('eslint.config.ts', readFileSync('eslint.config.ts', 'utf8'), false);
+
 for (const root of ['src', 'dist', 'scripts', 'test', '../contract']) {
 	for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
 		if (!entry.isFile() || !/\.[cm]?[jt]sx?$/u.test(entry.name)) continue;
@@ -62,6 +61,9 @@ for (const root of ['src', 'dist', 'scripts', 'test', '../contract']) {
 		const code = readFileSync(path, 'utf8');
 
 		if (root !== 'dist') {
+			if (/\.[cm]?jsx?$/u.test(entry.name))
+				throw Error('Expected TypeScript source in ' + path);
+
 			checkSource(path, code, root === 'src');
 		}
 
@@ -76,4 +78,5 @@ for (const root of ['src', 'dist', 'scripts', 'test', '../contract']) {
 }
 
 console.log('Subtitle-only source, declarations and package output verified');
+console.log('TypeScript assertions and suppressions checked in source, tests, scripts, config and contract');
 console.log('TypeScript function limit verified in source, tests, scripts and contract');
