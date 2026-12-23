@@ -23,13 +23,13 @@ out vec4 colour;
 void main(){
   // Match the byte divisions in AssComposite, including overlapping fades.
   vec4 ink = round(tint * 255.);
-  float a = floor(round(texture(mask, uv).r * 255.) * ink.a / 255.);
-  vec4 src = vec4(floor(ink.rgb * a / 255.), a);
+  float weight = round(texture(mask, uv).r * 255.) * ink.a;
+  vec4 src = floor(vec4(ink.rgb * weight / 65025., weight / 255.));
   ivec2 pos = ivec2(gl_FragCoord.xy) - saved.xy;
   vec4 dst = vec4(0.);
   if (all(greaterThanEqual(pos, ivec2(0))) && all(lessThan(pos, saved.zw)))
     dst = round(texelFetch(background, pos, 0) * 255.);
-  colour = (src + floor(dst * (255. - a) / 255.)) / 255.;
+  colour = (src + floor(dst * (255. - src.a) / 255.)) / 255.;
 }`;
 
 export function gpu(gl: WebGL2RenderingContext) {

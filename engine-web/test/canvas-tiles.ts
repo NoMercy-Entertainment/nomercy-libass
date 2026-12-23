@@ -109,7 +109,7 @@ export async function checkCanvasTiles(page: Page) {
 				for (let x = 0; x < 256; x++) {
 					const alpha = Math.floor(x * y / 255);
 					const channel = (src: number, dst: number) =>
-						Math.floor(src * alpha / 255) + Math.floor(dst * (255 - alpha) / 255);
+						Math.floor(src * x * y / 65025) + Math.floor(dst * (255 - alpha) / 255);
 					const i = (256 * y + x) * 4;
 
 					if (rgba[i] !== channel(232, 23) || rgba[i + 1] !== channel(83, 111) ||

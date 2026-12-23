@@ -41,15 +41,17 @@ internal class RunPalette {
 		val blue: Int = argb and BYTE_MASK
 
 		for (coverage in 0..BYTE_MASK) {
-			val alpha: Int = div255(coverage * tintAlpha)
+			// Keep fractional opacity for RGB, including the antialiased edge of a fade.
+			val weight = coverage * tintAlpha
+			val alpha = div255(weight)
 			entries[coverage] =
 				if (alpha == 0) {
 					0
 				} else {
 					(alpha shl ALPHA_SHIFT) or
-						(div255(red * alpha) shl RED_SHIFT) or
-						(div255(green * alpha) shl GREEN_SHIFT) or
-						div255(blue * alpha)
+						((red * weight / COVERAGE_SCALE) shl RED_SHIFT) or
+						((green * weight / COVERAGE_SCALE) shl GREEN_SHIFT) or
+						(blue * weight / COVERAGE_SCALE)
 				}
 		}
 
@@ -101,6 +103,7 @@ private fun scalePair(
 internal fun div255(value: Int): Int = (value + 1 + (value shr BYTE_BITS)) shr BYTE_BITS
 
 internal const val BYTE_MASK = 0xFF
+private const val COVERAGE_SCALE = BYTE_MASK * BYTE_MASK
 internal const val BYTE_BITS = 8
 internal const val ALPHA_SHIFT = 24
 internal const val RED_SHIFT = 16

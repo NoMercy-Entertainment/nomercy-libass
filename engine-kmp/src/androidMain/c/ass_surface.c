@@ -23,13 +23,15 @@ static inline uint32_t scale(uint32_t pair, uint32_t alpha) {
 }
 
 // libass uses RRGGBB and inverse alpha. Android GL expects premultiplied
-// R,G,B,A bytes. Both multiplies truncate separately, as in AssComposite.kt.
+// R,G,B,A bytes. Keep the coverage-opacity product until RGB is scaled.
 static void palette(uint32_t *table, uint32_t color) {
-    uint32_t rb = (color >> 24) | ((color & 0xff00) << 8);
-    uint32_t ga = ((color >> 16) & 255) | 0xff0000;
+    uint32_t opacity = 255 - (color & 255);
     for (unsigned i = 0; i < 256; ++i) {
-        uint32_t a = i * (255 - (color & 255)) / 255;
-        table[i] = scale(rb, a) | (scale(ga, a) << 8);
+        uint32_t weight = i * opacity;
+        uint32_t red = (color >> 24) * weight / 65025;
+        uint32_t green = ((color >> 16) & 255) * weight / 65025;
+        uint32_t blue = ((color >> 8) & 255) * weight / 65025;
+        table[i] = red | (green << 8) | (blue << 16) | ((weight / 255) << 24);
     }
 }
 
@@ -42,11 +44,24 @@ static inline uint8x8_t product(uint8x8_t x, uint8x8_t y) {
     return vshrn_n_u16(vsraq_n_u16(biased, p, 8), 8);
 }
 
-static inline void blend8(uint32_t *out, uint8x8_t alpha, uint32_t color) {
+// For eight translucent pixels, scale coverage by ink * opacity / 65025.
+// The upward bias after multiplying by coverage is < 255/2^24, smaller
+// than one step of 1/65025. The final shift gives the exact floor.
+static inline uint8x8_t tint8(uint8x8_t mask, uint32_t ink, uint32_t opacity) {
+    uint32_t factor = (((uint64_t)ink * opacity << 24) + 65024) / 65025;
+    uint16x8_t m = vmovl_u8(mask);
+    uint32x4_t lo = vmulq_n_u32(vmovl_u16(vget_low_u16(m)), factor);
+    uint32x4_t hi = vmulq_n_u32(vmovl_u16(vget_high_u16(m)), factor);
+    return vshrn_n_u16(vcombine_u16(vshrn_n_u32(lo, 16), vshrn_n_u32(hi, 16)), 8);
+}
+
+static inline void blend8(uint32_t *out, uint8x8_t mask, uint32_t color, uint32_t opacity) {
+    uint8x8_t alpha = opacity == 255 ? mask : product(mask, vdup_n_u8(opacity));
     uint8x8_t inv = vmvn_u8(alpha);
     uint8x8x4_t dst = vld4_u8((const uint8_t *)out);
     for (int c = 0; c < 3; ++c) {
-        uint8x8_t src = product(vdup_n_u8(color >> (24 - 8 * c)), alpha);
+        uint8_t ink = color >> (24 - 8 * c);
+        uint8x8_t src = opacity == 255 ? product(vdup_n_u8(ink), mask) : tint8(mask, ink, opacity);
         dst.val[c] = vadd_u8(src, product(dst.val[c], inv));
     }
     dst.val[3] = vadd_u8(alpha, product(dst.val[3], inv));
@@ -69,14 +84,14 @@ static void blend(uint32_t *out, const uint8_t *in, int length, const uint32_t *
                 vst1q_u32(out + x, solid);
                 vst1q_u32(out + x + 4, solid);
             } else {
-                blend8(out + x, mask, color);
+                blend8(out + x, mask, color, 255);
             }
         }
     } else {
-        uint8x8_t opacity = vdup_n_u8(255 - (color & 255));
+        uint32_t opacity = 255 - (color & 255);
         for (; x <= length - 8; x += 8) {
             uint8x8_t mask = vld1_u8(in + x);
-            if (vget_lane_u64(vreinterpret_u64_u8(mask), 0)) blend8(out + x, product(mask, opacity), color);
+            if (vget_lane_u64(vreinterpret_u64_u8(mask), 0)) blend8(out + x, mask, color, opacity);
         }
     }
 #else

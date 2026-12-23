@@ -1,3 +1,4 @@
+import { checkStraightAlpha } from './straight-alpha.ts';
 import { checkMatrixColor } from './matrix-color.ts';
 import { checkWorkerStartup, serve } from './worker-startup.ts';
 import { checkCueBoundaries } from './cue-boundaries.ts';
@@ -155,6 +156,7 @@ try {
 		await checkFallbackSize(page);
 		await checkMatrixColor(page);
 		await checkCanvasTiles(page);
+		await checkStraightAlpha(page, false);
 		await checkOverlayTransitions(page);
 		await checkCueBoundaries(page);
 		failNextFallback();

@@ -31,13 +31,29 @@ The test rejects a missing cue, an incorrect background and a mismatched colour 
   [Software OSD](https://github.com/mpv-player/mpv/blob/v0.37.0/sub/osd.c#L420-L443)
   uses [draw_ass_rgba](https://github.com/mpv-player/mpv/blob/v0.37.0/sub/draw_bmp.c#L295-L324).
   For coverage v and transparency t, opacity is v × (255 − t) / 65025.
-  mpv truncates the combined source-over product. Our CPU implementation truncates
-  alpha, premultiplies RGB, then adds the truncated surviving destination in drawing
-  order. The test compares those implementations without rounding either output again.
+  mpv truncates the combined source-over product. Our CPU implementation uses the full
+  coverage-opacity product when premultiplying each RGB channel. It truncates the
+  surviving destination term separately and adds it to the source in drawing order. The test compares those implementations without rounding either output again.
 - [mpv's GPU shader](https://github.com/mpv-player/mpv/blob/v0.37.0/video/out/gpu/osd.c#L219-L225)
   modulates opacity by coverage. Its [straight source blend](https://github.com/mpv-player/mpv/blob/v0.37.0/video/out/gpu/osd.c#L31-L35)
   corresponds to premultiplying once and blending over the destination with inverse
   source alpha. These tests target 8-bit gamma-encoded SDR values.
+
+## Straight alpha readback (check 28)
+
+The TypeScript and Kotlin tests each generate 256 rows of RGB (64, 128, 192).
+Column x supplies coverage x. Row y supplies transparency y. Both compute the expected
+opaque channel directly as round(ink × opacity + background × (1 − opacity)) for
+black, mid-grey and white. Both reject any difference greater than 1. Quantizing the
+alpha before multiplying the ink used to produce 94 for blue at (128, 2) over black.
+The unquantized reference gives 96.
+
+- `engine-web/test/font-playback.ts` reads Canvas 2D pixels. Run
+  `GPU=1 node test/conformance.ts` from engine-web for WebGL readback.
+- `:engine-kmp:jvmTest` includes `StraightAlphaTest` for the shared
+  premultiplied buffer and the desktop compositor. Both use a Java2D destination.
+- `AndroidStraightAlphaTest` uses Android Canvas and Bitmap in the device suite.
+  This requires a device or emulator. CPU readback cannot establish TV performance.
 
 ## The two software outputs
 

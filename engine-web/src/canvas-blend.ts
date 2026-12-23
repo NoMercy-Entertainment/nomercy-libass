@@ -9,6 +9,10 @@ function multiply(channel: number, factor: number) {
 	return ((channel * factor + 1) * 257) >>> 16;
 }
 
+function tint(channel: number, weight: number) {
+	return Math.floor(channel * weight / 65025);
+}
+
 // ImageData stores straight RGBA. Blend the ASS layers in premultiplied
 // bytes first, with the same integer divisions as the WebGL shader.
 export function blend(data: BufferView, image: SubtitleImage, x: number,
@@ -50,7 +54,9 @@ export function blend(data: BufferView, image: SubtitleImage, x: number,
 				}
 			}
 
-			const alpha = multiply(mask.getUint8(source++), opacity);
+			// Preserve fractional opacity through the colour multiplication.
+			const weight = mask.getUint8(source++) * opacity;
+			const alpha = Math.floor(weight / 255);
 
 			if (!alpha) continue;
 
@@ -61,9 +67,9 @@ export function blend(data: BufferView, image: SubtitleImage, x: number,
 
 			const inverse = 255 - alpha;
 
-			bytes[i] = multiply(red, alpha) + multiply(output.getUint8(i), inverse);
-			bytes[i + 1] = multiply(green, alpha) + multiply(output.getUint8(i + 1), inverse);
-			bytes[i + 2] = multiply(blue, alpha) + multiply(output.getUint8(i + 2), inverse);
+			bytes[i] = tint(red, weight) + multiply(output.getUint8(i), inverse);
+			bytes[i + 1] = tint(green, weight) + multiply(output.getUint8(i + 1), inverse);
+			bytes[i + 2] = tint(blue, weight) + multiply(output.getUint8(i + 2), inverse);
 			bytes[i + 3] = alpha + multiply(output.getUint8(i + 3), inverse);
 		}
 	}

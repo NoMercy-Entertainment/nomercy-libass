@@ -16,8 +16,10 @@ The type declarations are in [TypeScript](../engine-web/src/contract.ts) and
 When a frame rate limit applies, the renderer divides the difference between supplied media times by the playback rate. It allows `scheduleToleranceMs` (1 ms by default) for rounding so a 33 ms step can meet a 30 fps target. A cue change or forced redraw always takes priority. The player supplies every timestamp.
 
 A frame contains ordered masks with byte coverage, position and libass colour. The high three colour bytes
-are RGB and the low byte is transparency. Multiply coverage by opacity, then premultiply RGB by the resulting alpha.
-Composite source over destination in list order. Integer products divide by 255 with truncation.
+are RGB and the low byte is transparency. For coverage v and transparency t, keep the full
+product w = v × (255 − t). In the byte compositor, source alpha is floor(w / 255).
+Compute premultiplied RGB as floor(channel × w / 65025) before adding the destination
+contribution floor(destination × (255 − source alpha) / 255). Draw in list order.
 The browser GPU implementation copies only the affected destination rectangle before applying each mask.
 The next event boundary can wake an idle renderer. Animated cues still need intermediate samples.
 

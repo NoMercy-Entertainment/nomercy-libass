@@ -1,3 +1,4 @@
+import { checkStraightAlpha } from './straight-alpha.ts';
 import { checkCanvasTiles, testSurface } from './canvas-tiles.ts';
 import { checkFallbackSize } from './fallback-size.ts';
 import { checkOverlayTransitions } from './overlay-transitions.ts';
@@ -71,6 +72,7 @@ try {
 	await page.goto('http://127.0.0.1:' + address.port);
 	await checkFallbackSize(page);
 	await checkCanvasTiles(page);
+	await checkStraightAlpha(page, gpu);
 	await checkOverlayTransitions(page);
 
 	if (gpu) {
