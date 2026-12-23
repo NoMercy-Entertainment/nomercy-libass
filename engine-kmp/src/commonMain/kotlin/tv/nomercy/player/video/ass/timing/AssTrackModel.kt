@@ -8,13 +8,9 @@
 
 package tv.nomercy.player.video.ass.timing
 
-// A style row, for the two fields anything outside libass needs.
-//
-// Not the whole style. libass renders it, and a model that duplicated colours
-// and outlines would be a second renderer's worth of state that nothing reads.
-// The font name is here because the font pipeline needs to know what to fetch
-// before the track loads, and the alignment because a chrome deciding where to
-// put its own controls needs to know where the subtitles are going.
+import kotlin.math.roundToLong
+
+/** Style metadata for font loading and control placement. libass handles drawing. */
 public data class AssStyle(
 	val name: String,
 	val fontName: String,
@@ -33,36 +29,37 @@ public data class AssCue(
 	val isDynamic: Boolean,
 )
 
-// The cue and timing brain, parsed from the script rather than from libass.
-//
-// The Android original read libass's own event array, which meant every question
-// about timing crossed the JNI boundary and could only be asked on a platform
-// with a renderer attached. Parsing the text gives the same answers on all four
-// surfaces, needs no native round trip, and can be tested without libass at all.
+/** Shared cue metadata for scheduling without a native renderer. */
 public class AssTrackModel private constructor(
 	public val playResX: Int,
 	public val playResY: Int,
 	public val styles: List<AssStyle>,
 	public val cues: List<AssCue>,
 ) {
-	// Every cue on screen at this moment.
-	//
-	// Sorted by start time and scanned from the first cue that could be open —
-	// not filtered by end time alone. Cues overlap constantly in styled
-	// subtitles: a sign at the top and dialogue at the bottom, karaoke on two
-	// lines. Returning only the latest would drop one of them.
+	/** Include overlapping cues and exclude cues ending at this instant. */
 	public fun activeCuesAt(timeMs: Long): List<AssCue> = cues.filter { timeMs >= it.startMs && timeMs < it.endMs }
 
-	// When what is on screen next changes.
-	//
-	// Both edges count. A cue ending is as much a change as one starting, and a
-	// scheduler that only looked at starts would leave the last line of a scene
-	// on screen until the next one arrived.
-	public fun nextBoundaryAfter(timeMs: Long): Long? =
-		cues
-			.flatMap { listOf(it.startMs, it.endMs) }
-			.filter { it > timeMs }
-			.minOrNull()
+	/** A start or end can change the visible subtitles. */
+	public fun nextBoundaryAfter(timeMs: Long): Long? {
+		var next: Long? = null
+		for (cue in cues) {
+			// Start times are sorted. Earlier overlapping cues can end first.
+			if (cue.startMs > timeMs) return minOf(cue.startMs, next ?: cue.startMs)
+			if (cue.endMs > timeMs) next = minOf(cue.endMs, next ?: cue.endMs)
+		}
+		return next
+	}
+
+	private class Formats {
+		var styles: List<String> = emptyList()
+		var events: List<String> = emptyList()
+
+		fun accept(line: String) {
+			val fields = line.substringAfter(':').split(',').map { it.trim() }
+			if (fields.any { it.equals("Fontname", ignoreCase = true) }) styles = fields
+			if (fields.any { it.equals("Start", ignoreCase = true) }) events = fields
+		}
+	}
 
 	public companion object {
 		public fun parse(assText: String): AssTrackModel {
@@ -70,8 +67,7 @@ public class AssTrackModel private constructor(
 			var playResY = 0
 			val styles: MutableList<AssStyle> = mutableListOf()
 			val cues: MutableList<AssCue> = mutableListOf()
-			var styleFormat: List<String> = emptyList()
-			var eventFormat: List<String> = emptyList()
+			val formats = Formats()
 
 			for (raw in assText.lineSequence()) {
 				val line: String = raw.trim()
@@ -82,21 +78,13 @@ public class AssTrackModel private constructor(
 					line.startsWith("PlayResY:", ignoreCase = true) ->
 						playResY = line.substringAfter(':').trim().toIntOrNull() ?: 0
 
-					line.startsWith("Format:", ignoreCase = true) -> {
-						val fields: List<String> = line.substringAfter(':').split(',').map { it.trim() }
-						// Which Format row this is depends on the section it is
-						// in, and the sections are told apart by what follows.
-						// Keeping both and choosing at use is simpler than
-						// tracking section state through a parser this small.
-						if (fields.any { it.equals("Fontname", ignoreCase = true) }) styleFormat = fields
-						if (fields.any { it.equals("Start", ignoreCase = true) }) eventFormat = fields
-					}
+					line.startsWith("Format:", ignoreCase = true) -> formats.accept(line)
 
 					line.startsWith("Style:", ignoreCase = true) ->
-						parseStyle(line, styleFormat)?.let(styles::add)
+						parseStyle(line, formats.styles)?.let(styles::add)
 
 					line.startsWith("Dialogue:", ignoreCase = true) ->
-						parseDialogue(line, eventFormat, cues.size)?.let(cues::add)
+						parseDialogue(line, formats.events, cues.size)?.let(cues::add)
 				}
 			}
 
@@ -114,7 +102,7 @@ public class AssTrackModel private constructor(
 
 		// Karaoke, transform, movement, fade. Anything here changes between
 		// boundaries, so a renderer cannot hold one frame for the cue.
-		private val DYNAMIC = Regex("""\\(?:k[fo]?\d|t\(|move\(|fad[e]?\()""", RegexOption.IGNORE_CASE)
+		private val DYNAMIC = Regex("""\\(?:k[fot]?\d|t\(|move\(|fad[e]?\()""", RegexOption.IGNORE_CASE)
 
 		private fun parseStyle(
 			line: String,
@@ -159,8 +147,9 @@ public class AssTrackModel private constructor(
 					.takeIf { it >= 0 && it < values.size }
 					?.let(values::get)
 
-			val start: Long = parseTime(at("Start") ?: return null) ?: return null
-			val end: Long = parseTime(at("End") ?: return null) ?: return null
+			val start = at("Start")?.let(::parseTime)
+			val end = at("End")?.let(::parseTime)
+			if (start == null || end == null) return null
 			val text: String = values[textField]
 
 			return AssCue(
@@ -169,9 +158,14 @@ public class AssTrackModel private constructor(
 				startMs = start,
 				endMs = end,
 				text = text,
-				isDynamic = DYNAMIC.containsMatchIn(text),
+				isDynamic = movingEffect(at("Effect")) || DYNAMIC.containsMatchIn(text),
 			)
 		}
+
+		private fun movingEffect(effect: String?): Boolean =
+			effect?.substringBefore(';')?.trim()?.lowercase() in MOVING_EFFECTS
+
+		private val MOVING_EFFECTS = setOf("banner", "scroll up", "scroll down")
 
 		// h:mm:ss.cc — hours unpadded, centiseconds not milliseconds. Reading
 		// the fraction as milliseconds makes every cue a tenth of its length.
@@ -179,11 +173,15 @@ public class AssTrackModel private constructor(
 			val parts: List<String> = value.split(':')
 			if (parts.size != TIME_PARTS) return null
 
-			val hours: Long = parts[0].trim().toLongOrNull() ?: return null
-			val minutes: Long = parts[1].trim().toLongOrNull() ?: return null
-			val seconds: Double = parts[2].trim().toDoubleOrNull() ?: return null
-
-			return hours * MS_PER_HOUR + minutes * MS_PER_MINUTE + (seconds * MS_PER_SECOND).toLong()
+			val hours = parts[0].trim().toLongOrNull()
+			val minutes = parts[1].trim().toLongOrNull()
+			if (hours == null || minutes == null) return null
+			val seconds = parts[2].trim().toDoubleOrNull()
+			// Truncating 2.01 * 1000 yields 2009. With a frame-rate cap that
+			// can hide the actual transition at 2010 from the next draw.
+			return seconds?.takeIf { it.isFinite() }?.let {
+				hours * MS_PER_HOUR + minutes * MS_PER_MINUTE + (it * MS_PER_SECOND).roundToLong()
+			}
 		}
 
 		private const val TIME_PARTS = 3

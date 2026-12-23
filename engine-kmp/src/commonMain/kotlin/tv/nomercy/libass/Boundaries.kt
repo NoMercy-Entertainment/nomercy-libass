@@ -20,29 +20,53 @@ internal class Boundaries(
 	private var size = 0
 	val events: Int get() = size / 2
 
+	private var startField = 1
+	private var endField = 2
+
 	init {
-		var start = 1
-		var end = 2
 		for (raw in lines) {
 			val line = raw.trimStart()
-			if (line.startsWith("Format:", ignoreCase = true)) {
-				val fields = line.substringAfter(':').split(',').map { it.trim().lowercase() }
-				if ("start" in fields && "end" in fields) {
-					start = fields.indexOf("start")
-					end = fields.indexOf("end")
-				}
-				continue
+			when {
+				line.startsWith("Format:", ignoreCase = true) -> readFormat(line)
+				line.startsWith("Dialogue:", ignoreCase = true) -> readDialogue(line)
 			}
-			if (!line.startsWith("Dialogue:", ignoreCase = true)) continue
-			val fields = line.substringAfter(':').split(',', limit = maxOf(start, end) + 2)
-			val a = fields.getOrNull(start)?.let(AssTrackModel::parseTime) ?: continue
-			val b = fields.getOrNull(end)?.let(AssTrackModel::parseTime) ?: continue
-			if (b < a) continue
-			if (size == times.size) times = times.copyOf(size * 2)
-			times[size++] = a
-			times[size++] = b
 		}
 		times.sort(0, size)
+	}
+
+	private fun readFormat(line: String) {
+		val fields = line.substringAfter(':').split(',').map { it.trim().lowercase() }
+		val start = fields.indexOf("start")
+		val end = fields.indexOf("end")
+		if (start >= 0 && end >= 0) {
+			startField = start
+			endField = end
+		}
+	}
+
+	// Read just the two timestamps. The remaining text may contain a
+	// multi-kilobyte vector drawing and must not be copied by split().
+	private fun timestamp(
+		line: String,
+		field: Int,
+	): Long? {
+		var start = line.indexOf(':') + 1
+		repeat(field) {
+			start = line.indexOf(',', start) + 1
+			if (start == 0) return null
+		}
+		val comma = line.indexOf(',', start)
+		val stop = if (comma < 0) line.length else comma
+		return AssTrackModel.parseTime(line.substring(start, stop))
+	}
+
+	private fun readDialogue(line: String) {
+		val start = timestamp(line, startField) ?: return
+		val end = timestamp(line, endField) ?: return
+		if (end < start) return
+		if (size == times.size) times = times.copyOf(size * 2)
+		times[size++] = start
+		times[size++] = end
 	}
 
 	fun nextBoundaryAfter(at: Long): Long? {

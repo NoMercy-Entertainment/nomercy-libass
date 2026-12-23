@@ -38,10 +38,12 @@ public object RenderScheduler {
 		model: AssTrackModel,
 		currentMs: Long,
 	): Long {
-		val active: List<AssCue> = model.activeCuesAt(currentMs)
-		if (active.any { it.isDynamic }) return currentMs + DYNAMIC_INTERVAL_MS
-
-		val boundary: Long? = model.nextBoundaryAfter(currentMs)
+		val boundary = model.nextBoundaryAfter(currentMs)
+		if (model.activeCuesAt(currentMs).any { it.isDynamic }) {
+			// A cue can start or end before the next animation step.
+			val step = currentMs + DYNAMIC_INTERVAL_MS
+			return minOf(step, boundary ?: step)
+		}
 		return boundary ?: (currentMs + FALLBACK_INTERVAL_MS)
 	}
 
