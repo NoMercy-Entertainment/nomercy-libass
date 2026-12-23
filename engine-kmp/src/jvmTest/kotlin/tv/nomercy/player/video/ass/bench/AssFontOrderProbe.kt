@@ -30,64 +30,85 @@ object AssFontOrderProbe {
 	fun main(args: Array<String>) =
 		runBlocking {
 			val track = input("track").readText().removePrefix("\uFEFF")
-			val files =
-				input("fonts")
-					.listFiles()
-					.orEmpty()
-					.filter { it.isFile && it.extension.lowercase() in setOf("ttf", "otf") }
-					.sortedBy { it.name.lowercase() }
-			val fonts = files.associate { it.name to it.readBytes() }
-			check(fonts.size == 53 && REGULAR in fonts && ITALIC in fonts) {
-				"Expected the full 53-font episode fixture including both Marker SD files"
-			}
-			val samples = samples(track)
+			val fonts = readFonts()
 			val assets = Assets({ url, _ -> fonts.getValue(url) }) { throw it }
-
-			suspend fun load(order: List<String>) = assets.load(order.map { AssetRef(it, AssetKind.Font) }) { true }
-
 			try {
-				val order = fonts.keys.toMutableList()
-				val expected = fonts.values.toSet()
-				val random = Random(148)
-				var incomplete = 0
-				repeat(10_000) {
-					Collections.shuffle(order, random)
-					val result = load(order)
-					if (result.size != fonts.size || result.map { it.second }.toSet() != expected) incomplete++
-				}
-				println("Complete loads ${10_000 - incomplete}/10000")
-
-				// Register every file directly as a control. Only exchange the
-				// two related files, preserving the position of every other face.
-				val direct =
-					fonts.mapValues { (_, bytes) ->
-						TtfNameParser.extractFontNames(bytes, "").first() to bytes
-					}
-				val reference = render(track, samples, direct.values.toList())
-				// Verify that this renderer actually uses the fixture fonts.
-				// Two blank outputs or the same system fallback cannot pass.
-				val witness = 130130L
-				val missing = render(track, setOf(witness), (direct - REGULAR).values.toList())
-				check(reference.getValue(witness) != missing.getValue(witness)) {
-					"Removing regular Marker SD had no effect on the reference"
-				}
-				var different = 0
-				for (first in listOf(REGULAR, ITALIC)) {
-					val names = fonts.keys.toMutableList()
-					if (names.indexOf(first) != minOf(names.indexOf(REGULAR), names.indexOf(ITALIC))) {
-						Collections.swap(names, names.indexOf(REGULAR), names.indexOf(ITALIC))
-					}
-					val actual = render(track, samples, load(names))
-					val errors = samples.filter { actual[it] != reference[it] }
-					println("$first first, ${samples.size - errors.size}/${samples.size} matching masks")
-					if (errors.isNotEmpty()) println("First mismatch at ${errors.first()} ms")
-					different += errors.size
-				}
+				val times = samples(track)
+				val incomplete = shuffledLoads(assets, fonts)
+				val different = compareMasks(assets, fonts, track, times)
 				check(incomplete == 0 && different == 0) { "Font arrival order affected the episode" }
 			} finally {
 				assets.close()
 			}
 		}
+
+	private fun readFonts(): Map<String, ByteArray> {
+		val files =
+			input("fonts")
+				.listFiles()
+				.orEmpty()
+				.filter { it.isFile && it.extension.lowercase() in setOf("ttf", "otf") }
+				.sortedBy { it.name.lowercase() }
+		val fonts = files.associate { it.name to it.readBytes() }
+		check(fonts.size == 53 && REGULAR in fonts && ITALIC in fonts) {
+			"Expected the full 53-font episode fixture including both Marker SD files"
+		}
+		return fonts
+	}
+
+	private suspend fun Assets.loadOrder(order: List<String>) = load(order.map { AssetRef(it, AssetKind.Font) }) { true }
+
+	private suspend fun shuffledLoads(
+		assets: Assets,
+		fonts: Map<String, ByteArray>,
+	): Int {
+		val order = fonts.keys.toMutableList()
+		val expected = fonts.values.toSet()
+		val random = Random(148)
+		var incomplete = 0
+		repeat(10_000) {
+			Collections.shuffle(order, random)
+			val result = assets.loadOrder(order)
+			if (result.size != fonts.size || result.map { it.second }.toSet() != expected) incomplete++
+		}
+		println("Complete loads ${10_000 - incomplete}/10000")
+		return incomplete
+	}
+
+	private suspend fun compareMasks(
+		assets: Assets,
+		fonts: Map<String, ByteArray>,
+		track: String,
+		samples: Set<Long>,
+	): Int {
+		// Register every file directly as a control. Only exchange the
+		// two related files, preserving the position of every other face.
+		val direct =
+			fonts.mapValues { (_, bytes) ->
+				TtfNameParser.extractFontNames(bytes, "").first() to bytes
+			}
+		val reference = render(track, samples, direct.values.toList())
+		// Verify that this renderer actually uses the fixture fonts.
+		// Two blank outputs or the same system fallback cannot pass.
+		val witness = 130130L
+		val missing = render(track, setOf(witness), (direct - REGULAR).values.toList())
+		check(reference.getValue(witness) != missing.getValue(witness)) {
+			"Removing regular Marker SD had no effect on the reference"
+		}
+		var different = 0
+		for (first in listOf(REGULAR, ITALIC)) {
+			val names = fonts.keys.toMutableList()
+			if (names.indexOf(first) != minOf(names.indexOf(REGULAR), names.indexOf(ITALIC))) {
+				Collections.swap(names, names.indexOf(REGULAR), names.indexOf(ITALIC))
+			}
+			val actual = render(track, samples, assets.loadOrder(names))
+			val errors = samples.filter { actual[it] != reference[it] }
+			println("$first first, ${samples.size - errors.size}/${samples.size} matching masks")
+			if (errors.isNotEmpty()) println("First mismatch at ${errors.first()} ms")
+			different += errors.size
+		}
+		return different
+	}
 
 	private fun input(name: String): File {
 		val path = System.getProperty("nomercy.fontOrder.$name")
@@ -111,8 +132,9 @@ object AssFontOrderProbe {
 		}
 
 		fun time(value: String): Long {
-			val (h, m, s, cs) = value.trim().split(':', '.')
-			return h.toLong() * 3600000 + m.toLong() * 60000 + s.toLong() * 1000 + cs.toLong() * 10
+			val fields = value.trim().split(':', '.')
+			val seconds = fields[0].toLong() * 3600 + fields[1].toLong() * 60 + fields[2].toLong()
+			return seconds * 1000 + fields[3].toLong() * 10
 		}
 		add(118409, 155781)
 		for (line in track.lineSequence()) {

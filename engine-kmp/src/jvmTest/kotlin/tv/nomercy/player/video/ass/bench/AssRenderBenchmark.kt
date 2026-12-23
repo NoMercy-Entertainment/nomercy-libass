@@ -11,7 +11,6 @@ package tv.nomercy.player.video.ass.bench
 import com.sun.jna.Pointer
 import kotlinx.coroutines.runBlocking
 import tv.nomercy.player.video.ass.AssImageReader
-import tv.nomercy.player.video.ass.FONT_PROVIDER_NONE
 import tv.nomercy.player.video.ass.LibAss
 import tv.nomercy.player.video.subtitles.AssChangedRows
 import tv.nomercy.player.video.subtitles.AssFrameCompositor
@@ -41,15 +40,17 @@ object AssRenderBenchmark {
 	// that picked its own numbers would measure a renderer nobody ships.
 	private const val GLYPH_MAX = 6_000
 	private const val BITMAP_CACHE_MEGABYTES = 32
+	private const val NO_RIN = "no-rin"
+	private const val BYTES_PER_PIXEL = 4
 
 	// Windows chosen from the tracks themselves, by counting how many dialogue
 	// lines carrying \k, \move, \t or \fad are live in each second. These are
 	// the peaks, not a sample of the middle.
 	private val scenarios: List<Scenario> =
 		listOf(
-			Scenario("no-rin OP", "no-rin", 60_000, 120_000),
-			Scenario("no-rin heavy typeset", "no-rin", 930_000, 960_000),
-			Scenario("no-rin ED", "no-rin", 1_405_000, 1_420_000),
+			Scenario("no-rin OP", NO_RIN, 60_000, 120_000),
+			Scenario("no-rin heavy typeset", NO_RIN, 930_000, 960_000),
+			Scenario("no-rin ED", NO_RIN, 1_405_000, 1_420_000),
 			Scenario("ngnl-e07 OP", "ngnl-e07", 80_000, 180_000),
 			Scenario("ngnl-e07 ED (SPLAT)", "ngnl-e07", 1_350_000, 1_425_000),
 		)
@@ -72,11 +73,6 @@ object AssRenderBenchmark {
 				"${Runtime.getRuntime().availableProcessors()} cores",
 		)
 
-		// A filter, because a contended machine makes a measurement worthless
-		// and the only way to know is to re-run the same window on a quiet one.
-		// Sitting through the four scenarios that were already clean to get
-		// back to the one that was not is how a run ends up sharing the box
-		// with whatever was waiting for it.
 		val only: String = System.getProperty("nomercy.bench.only").orEmpty()
 		val selected: List<Scenario> = scenarios.filter { only.isEmpty() || it.label.contains(only) }
 		check(selected.isNotEmpty()) { "no scenario matches '$only'" }
@@ -91,115 +87,47 @@ object AssRenderBenchmark {
 		assetDirectory: File,
 		scenario: Scenario,
 	) {
-		val library: Pointer = lib.assLibraryInit() ?: error("ass_library_init returned null")
-		val fonts: List<File> =
-			assetDirectory
-				.resolve("fonts")
-				.listFiles()
-				?.sorted()
-				.orEmpty()
-		for (font in fonts) {
-			lib.assAddFont(library, font.name, font.readBytes(), font.length().toInt())
+		val script = assetDirectory.resolve("track.ass").readBytes()
+		lib.withProbe(assetDirectory.resolve("fonts"), script) { session ->
+			lib.assSetCacheLimits(session.renderer, GLYPH_MAX, BITMAP_CACHE_MEGABYTES)
+			lib.assSetStorageSize(session.renderer, FRAME_WIDTH, FRAME_HEIGHT)
+			lib.assSetFrameSize(session.renderer, FRAME_WIDTH, FRAME_HEIGHT)
+			measure(session, scenario)
 		}
-
-		val renderer: Pointer = lib.assRendererInit(library) ?: error("ass_renderer_init returned null")
-		lib.assSetFonts(renderer, null, "sans-serif", FONT_PROVIDER_NONE, null, 1)
-		lib.assSetCacheLimits(renderer, GLYPH_MAX, BITMAP_CACHE_MEGABYTES)
-		lib.assSetStorageSize(renderer, FRAME_WIDTH, FRAME_HEIGHT)
-		lib.assSetFrameSize(renderer, FRAME_WIDTH, FRAME_HEIGHT)
-
-		val content: ByteArray = assetDirectory.resolve("track.ass").readBytes()
-		val track: Pointer =
-			lib.assReadMemory(library, content, content.size, null)
-				?: error("ass_read_memory returned null")
-
-		// One compositor for the whole scenario, which is what a player holds:
-		// benchmarking a fresh one per frame would measure the allocation this
-		// exists to avoid.
-		val compositor = AssFrameCompositor()
-		// The desktop surface's byte buffers, one per compositor buffer, which
-		// is what AssPictureSurface keeps.
-		val surfaces: Array<ByteArray> = Array(2) { ByteArray(FRAME_WIDTH * FRAME_HEIGHT * BYTES_PER_PIXEL) }
-
-		// Warm-up, discarded. The first pass pays for JIT, for FreeType opening
-		// every font and for a cold glyph cache, and reporting that as the cost
-		// of a frame would be measuring the first second of playback forever.
-		step(lib, renderer, track, scenario, compositor, surfaces, STEP_60FPS_MS) { _, _, _, _, _ -> }
-
-		for (fps in intArrayOf(60, 120)) {
-			val stepMs: Long = 1000L / fps
-
-			// Primitive arrays, sized up front, because the ruler was adding to
-			// what it measured.
-			//
-			// These were MutableList<Long>, which boxes every sample: four lists
-			// times ten thousand frames is forty thousand short-lived objects per
-			// block, allocated between the timed sections and collected during
-			// them. The distribution grew 20-110ms outliers over a 3ms median and
-			// they were read as the renderer stalling. Nothing is allocated in
-			// the loop now.
-			val capacity: Int = ((scenario.endMs - scenario.startMs) / stepMs).toInt() + 2
-			val native = LongArray(capacity)
-			val copy = LongArray(capacity)
-			val composite = LongArray(capacity)
-			val upload = LongArray(capacity)
-			var frames = 0
-			var changedFrames = 0
-			var runs = 0L
-			var peakRuns = 0
-
-			step(
-				lib,
-				renderer,
-				track,
-				scenario,
-				compositor,
-				surfaces,
-				stepMs,
-			) { nativeNs, copyNs, compositeNs, uploadNs, images ->
-				native[frames] = nativeNs
-				copy[frames] = copyNs
-				composite[frames] = compositeNs
-				upload[frames] = uploadNs
-				frames++
-				if (compositeNs > 0) changedFrames++
-				runs += images
-				if (images > peakRuns) peakRuns = images
-			}
-
-			report(scenario, fps, stepMs, frames, changedFrames, runs, peakRuns, native, copy, composite, upload)
-		}
-
-		lib.assFreeTrack(track)
-		lib.assRendererDone(renderer)
-		lib.assLibraryDone(library)
 	}
 
-	// One pass over the window. The callback gets the three stages separately,
-	// because "the subtitle layer is slow" is not actionable and "the copy out
-	// of libass costs four times what libass does" is.
-	private inline fun step(
-		lib: LibAss,
-		renderer: Pointer,
-		track: Pointer,
+	private fun measure(
+		session: ProbeSession,
 		scenario: Scenario,
+	) {
+		val compositor = AssFrameCompositor()
+		val surfaces = Array(2) { ByteArray(FRAME_WIDTH * FRAME_HEIGHT * BYTES_PER_PIXEL) }
+		// Prime the JIT and glyph cache with one discarded 60 fps pass.
+		val reader = AssImageReader()
+		val warm = BenchmarkSamples(scenario, 60)
+		reader.step(session, compositor, surfaces, warm)
+		for (fps in intArrayOf(60, 120)) {
+			val samples = BenchmarkSamples(scenario, fps)
+			reader.step(session, compositor, surfaces, samples)
+			samples.report(FRAME_WIDTH.toLong() * FRAME_HEIGHT)
+		}
+	}
+
+	private fun AssImageReader.step(
+		session: ProbeSession,
 		compositor: AssFrameCompositor,
 		surfaces: Array<ByteArray>,
-		stepMs: Long,
-		onFrame: (nativeNs: Long, copyNs: Long, compositeNs: Long, uploadNs: Long, runs: Int) -> Unit,
+		samples: BenchmarkSamples,
 	) {
-		converted = 0L
-		surfaceFrames = 0
-		var timeMs: Long = scenario.startMs
-		while (timeMs <= scenario.endMs) {
-			val changed = IntArray(1)
-
+		val changed = IntArray(1)
+		for (index in 0 until samples.count) {
+			val timeMs = samples.timeMs(index)
 			val nativeStart: Long = System.nanoTime()
-			val head: Pointer? = lib.assRenderFrame(renderer, track, timeMs, changed)
+			val head: Pointer? = session.lib.assRenderFrame(session.renderer, session.track, timeMs, changed)
 			val nativeNs: Long = System.nanoTime() - nativeStart
 
 			val copyStart: Long = System.nanoTime()
-			val images: List<AssImage> = imageReader.read(head)
+			val images: List<AssImage> = read(head)
 			val copyNs: Long = System.nanoTime() - copyStart
 
 			// Exactly what AssSubtitleLayer does: an unchanged frame is not
@@ -218,23 +146,14 @@ object AssRenderBenchmark {
 				toBgraBytes(composited.pixels, surfaces[composited.slot], composited.changed, FRAME_WIDTH)
 				uploadNs = System.nanoTime() - uploadStart
 
-				converted += changedPixels(composited.changed)
-				surfaceFrames++
+				samples.surface(changedPixels(composited.changed))
 			}
-
-			onFrame(nativeNs, copyNs, compositeNs, uploadNs, images.size)
-			timeMs += stepMs
+			samples.readMasks(nativeNs, copyNs, images.size)
+			samples.finishFrame(compositeNs, uploadNs)
 		}
 	}
 
-	// The ARGB-to-BGRA conversion the desktop surface does, over the band the
-	// compositor says changed.
-	//
-	// Reproduced rather than called because AssPictureSurface lives in
-	// ui-compose, and pulling Compose and Skia into a subtitle benchmark would
-	// put a windowing toolkit between the measurement and the thing measured.
-	// Only Skia's own installPixels is left out; everything the JVM does is
-	// here, and it is the part that scales with the surface.
+	// Convert only the changed rows for the desktop upload.
 	private fun toBgraBytes(
 		pixels: IntArray,
 		bytes: ByteArray,
@@ -251,7 +170,7 @@ object AssRenderBenchmark {
 			var source: Int = y * stride + left
 			var target: Int = source * BYTES_PER_PIXEL
 
-			for (x in left..right) {
+			repeat(right - left + 1) {
 				val pixel: Int = pixels[source++]
 				bytes[target++] = pixel.toByte()
 				bytes[target++] = (pixel ushr 8).toByte()
@@ -273,83 +192,8 @@ object AssRenderBenchmark {
 		return total
 	}
 
-	private val imageReader = AssImageReader()
-
-	@Suppress("LongParameterList")
-	private fun report(
-		scenario: Scenario,
-		fps: Int,
-		stepMs: Long,
-		frames: Int,
-		changedFrames: Int,
-		runs: Long,
-		peakRuns: Int,
-		native: LongArray,
-		copy: LongArray,
-		composite: LongArray,
-		upload: LongArray,
-	) {
-		// Only the frames that ran. The arrays are sized for the window and the
-		// last one is short whenever the step does not divide it exactly.
-		val totals = LongArray(frames) { native[it] + copy[it] + composite[it] + upload[it] }
-		val budgetNs: Long = stepMs * 1_000_000L
-		val missed: Int = totals.count { it > budgetNs }
-
-		println()
-		println("--- ${scenario.label} @ ${fps}fps (${scenario.startMs / 1000}s..${scenario.endMs / 1000}s) ---")
-		println("frames=$frames changed=$changedFrames glyph-runs total=$runs peak=$peakRuns")
-		if (surfaceFrames > 0) {
-			val average: Long = converted / surfaceFrames
-			val surface: Long = FRAME_WIDTH.toLong() * FRAME_HEIGHT
-			println(
-				"  changed area avg ${average / 1000}k px of ${surface / 1000}k " +
-					"(${"%.1f".format(average * 100.0 / surface)}% of the frame)",
-			)
-		}
-		line("libass  ", native, frames)
-		line("copy-out", copy, frames)
-		line("composite", composite, frames)
-		line("argb->bgra", upload, frames)
-		line("TOTAL   ", totals, frames)
-		val worst: Double = totals.max() / 1_000_000.0
-		println(
-			"  budget ${stepMs}ms -> MISSED $missed/$frames frames " +
-				"(${"%.1f".format(missed * 100.0 / frames)}%), worst ${"%.2f".format(worst)}ms",
-		)
-	}
-
-	private fun line(
-		label: String,
-		samples: LongArray,
-		frames: Int,
-	) {
-		val sorted: LongArray = samples.copyOf(frames).also { it.sort() }
-
-		fun at(fraction: Double): Double = sorted[(fraction * (sorted.size - 1)).toInt()] / 1_000_000.0
-		println(
-			"  $label p50=${"%7.3f".format(at(0.50))}ms  p95=${"%7.3f".format(at(0.95))}ms  " +
-				"p99=${"%7.3f".format(at(0.99))}ms  max=${"%7.3f".format(at(1.0))}ms",
-		)
-	}
-
 	// How many strips the compositor blends at once. Settable because the
 	// number that helps a 32-core desktop is not the number that helps a
 	// television, and the only honest way to pick one is to measure both.
 	private val bands: Int = System.getProperty("nomercy.bench.bands")?.toIntOrNull() ?: 8
-
-	private const val STEP_60FPS_MS = 16L
-	private const val BYTES_PER_PIXEL = 4
-
-	// How many pixels the surface actually had to convert, against how many the
-	// frame holds. The number that says whether spanning by row beat a bounding
-	// box, rather than an argument that it must.
-	private var converted: Long = 0L
-	private var surfaceFrames: Int = 0
-
-	private data class Scenario(
-		val label: String,
-		val asset: String,
-		val startMs: Long,
-		val endMs: Long,
-	)
 }

@@ -25,7 +25,13 @@ for (const [key, value] of Object.entries(limits)) {
 }
 ts.push('};', '', 'const catalogue = {');
 kt.push(
-  '}', '', 'public enum class Failure(',
+  '}', '',
+  'private const val WARNING = "warning"',
+  'private const val ERROR = "error"',
+  'private const val FATAL = "fatal"',
+  'private const val INFO = "info"',
+  '',
+  'public enum class Failure(',
   '\tpublic val code: String,',
   '\tpublic val id: Int,',
   '\tpublic val severity: String,',
@@ -49,7 +55,7 @@ for (const row of errors) {
     '\t},',
   );
   kt.push('\t' + code.slice(7).replace(/[/-]/g, '_').toUpperCase() + '(' +
-    [code, id, severity, suggestion].map(item => JSON.stringify(item)).join(', ') + '),');
+    [JSON.stringify(code), id, severity.toUpperCase(), JSON.stringify(suggestion)].join(', ') + '),');
 }
 ts.push('};', '', 'export class RendererError extends Error {',
   '\treadonly id: number;', '\treadonly severity: string;', '\treadonly suggestion: string;',

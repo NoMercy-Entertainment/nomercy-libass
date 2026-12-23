@@ -15,6 +15,7 @@ plugins {
 	`maven-publish`
 }
 
+val libassName = "libass"
 val payload = rootProject.file("native/build/runtime")
 
 kotlin {
@@ -93,7 +94,7 @@ kotlin {
 				"tvos_simulator_arm64" -> "tvos-arm64-simulator"
 				else -> "ios-arm64_x86_64-simulator"
 			}
-		target.compilations.getByName("main").cinterops.create("libass") {
+		target.compilations.getByName("main").cinterops.create(libassName) {
 			definitionFile.set(project.file("src/nativeInterop/cinterop/libass.def"))
 			compilerOpts("-I" + fallbackDir.get().asFile.path)
 			val root = payload
@@ -182,6 +183,6 @@ registerProbe(
 	"assGeometryProbe",
 	"AssGeometryProbe",
 	"probe",
-	listOf("libass", "track", "fonts", "out", "time", "width", "height"),
+	listOf(libassName, "track", "fonts", "out", "time", "width", "height"),
 )
-registerProbe("assBenchmark", "AssRenderBenchmark", "bench", listOf("libass", "assets", "only", "bands"))
+registerProbe("assBenchmark", "AssRenderBenchmark", "bench", listOf(libassName, "assets", "only", "bands"))

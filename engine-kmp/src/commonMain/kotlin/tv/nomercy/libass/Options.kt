@@ -24,22 +24,27 @@ internal object Defaults {
 	const val MAX_RESTARTS: Int = 3
 }
 
+private const val WARNING = "warning"
+private const val ERROR = "error"
+private const val FATAL = "fatal"
+private const val INFO = "info"
+
 public enum class Failure(
 	public val code: String,
 	public val id: Int,
 	public val severity: String,
 	public val suggestion: String,
 ) {
-	FONT_MISSING("libass:font/missing", 7100, "warning", "libass.font.missing"),
-	FONT_LATE("libass:font/late", 7101, "warning", "libass.font.late"),
-	FONT_UNREADABLE("libass:font/unreadable", 7102, "warning", "libass.font.unreadable"),
-	FONT_MANIFEST_INVALID("libass:font/manifest-invalid", 7103, "warning", "libass.font.manifest-invalid"),
-	TRACK_INVALID("libass:track/invalid", 7104, "error", "libass.track.invalid"),
-	TRACK_SUPERSEDED("libass:track/superseded", 7105, "info", "libass.track.superseded"),
-	TRACK_ABORTED("libass:track/aborted", 7106, "info", "libass.track.aborted"),
-	ENGINE_CLOSED("libass:engine/closed", 7107, "warning", "libass.engine.closed"),
-	ENGINE_CRASHED("libass:engine/crashed", 7108, "error", "libass.engine.crashed"),
-	ENGINE_OUT_OF_MEMORY("libass:engine/out-of-memory", 7109, "error", "libass.engine.out-of-memory"),
-	NATIVE_UNAVAILABLE("libass:native/unavailable", 7110, "fatal", "libass.native.unavailable"),
-	SURFACE_TOO_SMALL("libass:surface/too-small", 7111, "info", "libass.surface.too-small"),
+	FONT_MISSING("libass:font/missing", 7100, WARNING, "libass.font.missing"),
+	FONT_LATE("libass:font/late", 7101, WARNING, "libass.font.late"),
+	FONT_UNREADABLE("libass:font/unreadable", 7102, WARNING, "libass.font.unreadable"),
+	FONT_MANIFEST_INVALID("libass:font/manifest-invalid", 7103, WARNING, "libass.font.manifest-invalid"),
+	TRACK_INVALID("libass:track/invalid", 7104, ERROR, "libass.track.invalid"),
+	TRACK_SUPERSEDED("libass:track/superseded", 7105, INFO, "libass.track.superseded"),
+	TRACK_ABORTED("libass:track/aborted", 7106, INFO, "libass.track.aborted"),
+	ENGINE_CLOSED("libass:engine/closed", 7107, WARNING, "libass.engine.closed"),
+	ENGINE_CRASHED("libass:engine/crashed", 7108, ERROR, "libass.engine.crashed"),
+	ENGINE_OUT_OF_MEMORY("libass:engine/out-of-memory", 7109, ERROR, "libass.engine.out-of-memory"),
+	NATIVE_UNAVAILABLE("libass:native/unavailable", 7110, FATAL, "libass.native.unavailable"),
+	SURFACE_TOO_SMALL("libass:surface/too-small", 7111, INFO, "libass.surface.too-small"),
 }

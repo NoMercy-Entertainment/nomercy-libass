@@ -45,6 +45,12 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/ktlint" https://github.com/pinterest/ktlint/releases/download/1.5.0/ktlint
           echo "a16be01dcc480aab2f55f444b620142152f66e31564b3b9376506d624c28a2ad  $RUNNER_TEMP/ktlint" | sha256sum -c -
           java -jar "$RUNNER_TEMP/ktlint" --relative '**/*.kt' '**/*.kts'
+      - name: Enforce detekt on Kotlin sources, tests and Gradle scripts
+        working-directory: config/detekt
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/detekt.jar" https://repo.maven.apache.org/maven2/io/gitlab/arturbosch/detekt/detekt-cli/1.23.8/detekt-cli-1.23.8-all.jar
+          echo "3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245  $RUNNER_TEMP/detekt.jar" | sha256sum -c -
+          java -jar "$RUNNER_TEMP/detekt.jar" --input "$GITHUB_WORKSPACE" --config detekt.yml --build-upon-default-config
 
   web:
     runs-on: ubuntu-24.04
