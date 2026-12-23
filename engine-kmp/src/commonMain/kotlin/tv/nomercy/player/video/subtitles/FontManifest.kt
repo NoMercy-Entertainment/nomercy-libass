@@ -43,41 +43,44 @@ public object FontManifest {
 	public fun parse(
 		manifestJson: String,
 		manifestUrl: String,
-	): Map<String, String> = parseOrNull(manifestJson, manifestUrl).orEmpty()
+	): Map<String, String> = files(manifestJson, manifestUrl).orEmpty().keys.associateBy { fileNameOf(it).lowercase() }
 
-	internal fun parseOrNull(
+	// The engine uses full URLs. Different directories or versions can carry
+	// distinct faces with the same basename. Merge aliases only for the same URL.
+	internal fun files(
 		manifestJson: String,
 		manifestUrl: String,
-	): Map<String, String>? {
+	): Map<String, List<String>>? {
 		val root = runCatching { lenient.parseToJsonElement(manifestJson) }.getOrNull() ?: return null
 		if (root is JsonArray && root.isEmpty()) return emptyMap()
 
-		val base: String = manifestUrl.substringBeforeLast('/', "") + "/"
-		return pathsIn(root)
-			.filter(::looksLikeAFont)
-			.associate { path -> fileNameOf(path).lowercase() to resolve(path, base) }
-			.takeIf { it.isNotEmpty() }
+		return collectFiles(root, manifestUrl.substringBeforeLast('/', "") + "/").ifEmpty { null }
 	}
 
-	// Font file name, lowercased, to the family names its entry declares. Empty
-	// unless every font entry names its families: a partial list cannot tell
-	// which fonts a track needs, so the caller fetches them all.
+	private fun collectFiles(
+		root: JsonElement,
+		base: String,
+	): Map<String, List<String>> {
+		val entries = linkedMapOf<String, MutableList<String>>()
+		val items = if (root is JsonArray) root else listOf(root)
+		var named = root is JsonArray
+		for (entry in items) {
+			val names = familyNamesOf(entry as? JsonObject)
+			val paths = pathsIn(entry).filter(::looksLikeAFont)
+			if (paths.isNotEmpty() && names.isEmpty()) named = false
+			for (path in paths) {
+				val url = resolve(path, base)
+				entries.getOrPut(url) { mutableListOf() }.addAll(names)
+			}
+		}
+		return if (named) entries else entries.mapValues { emptyList() }
+	}
+
+	// Keep the filename view for callers of the original public API.
 	public fun families(manifestJson: String): Map<String, List<String>> {
-		val entries: JsonArray =
-			runCatching { lenient.parseToJsonElement(manifestJson) }.getOrNull() as? JsonArray
-				?: return emptyMap()
-
-		// An entry that is not an object, or names no path, makes the list unreadable.
-		val objects: List<JsonObject?> = entries.map { it as? JsonObject }
-		val paths: List<String?> = objects.map { obj -> obj?.let { pathsInObject(it).firstOrNull() } }
-		val families: Map<String, List<String>> =
-			objects
-				.zip(paths)
-				.filter { (_, path) -> path != null && looksLikeAFont(path) }
-				.associate { (obj, path) -> fileNameOf(path.orEmpty()).lowercase() to familyNamesOf(obj) }
-
-		val complete: Boolean = paths.none { it == null } && families.values.none { it.isEmpty() }
-		return if (complete) families else emptyMap()
+		val entries = files(manifestJson, "").orEmpty()
+		if (entries.values.any { it.isEmpty() }) return emptyMap()
+		return entries.mapKeys { fileNameOf(it.key).lowercase() }
 	}
 
 	private fun familyNamesOf(obj: JsonObject?): List<String> =

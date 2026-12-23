@@ -22,6 +22,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 internal fun nativeRenderer() = assertNotNull(AssRenderers.create(AssPlatformContext()))
 
@@ -150,23 +151,35 @@ class EngineTest {
 		}
 
 	@Test
+	fun rendersWhileTheManifestIsBlockedAndRedrawsThePausedCue() = checkPausedCue("""["one.ttf"]""")
+
+	@Test
+	fun redrawsThePausedCueWithTheMatchingFaceDespiteANameCollision() =
+		checkPausedCue("""[{"file":"one.ttf","family":["Display"]},{"file":"other/one.ttf","family":["Other"]}]""")
+
+	private fun pausedRenderer(
+		release: CompletableDeferred<Unit>,
+		manifest: String,
+	): LibassEngine {
+		val face = checkNotNull(EngineTest::class.java.getResourceAsStream("/default.ttf")).use { it.readBytes() }
+		return LibassEngine(nativeRenderer()) { url, _ ->
+			when (url) {
+				"sub.ass" -> fixture(STATIC_SCRIPT).replace(FALLBACK_FACE, "Display").encodeToByteArray()
+				"https://example.test/fonts.json" -> {
+					release.await()
+					manifest.encodeToByteArray()
+				}
+				"https://example.test/one.ttf" -> face
+				else -> error(url)
+			}
+		}
+	}
+
 	@OptIn(ExperimentalCoroutinesApi::class)
-	fun rendersWhileTheManifestIsBlockedAndRedrawsThePausedCue() =
+	private fun checkPausedCue(manifest: String) =
 		runTest {
 			val release = CompletableDeferred<Unit>()
-			val face = checkNotNull(EngineTest::class.java.getResourceAsStream("/default.ttf")).use { it.readBytes() }
-			val renderer =
-				LibassEngine(nativeRenderer()) { url, _ ->
-					when (url) {
-						"sub.ass" -> fixture(STATIC_SCRIPT).replace(FALLBACK_FACE, "Display").encodeToByteArray()
-						"https://example.test/fonts.json" -> {
-							release.await()
-							"""["one.ttf"]""".encodeToByteArray()
-						}
-						"https://example.test/one.ttf" -> face
-						else -> error(url)
-					}
-				}
+			val renderer = pausedRenderer(release, manifest)
 			renderer.setSurface(Surface(screen, 1.0, screen, screen))
 			val time = PresentationTime(1000, 0.0, 0)
 			val pending =
@@ -180,6 +193,7 @@ class EngineTest {
 			val warnings = mutableListOf<Failure>()
 			renderer.on { warnings += it.failure }
 			val fallback = assertIs<RenderedFrame.Frame>(renderer.render(time))
+			assertTrue(fallback.images.isNotEmpty())
 			testScheduler.advanceTimeBy(Defaults.MAX_FONT_WAIT_MS.toLong())
 			testScheduler.runCurrent()
 			assertEquals(listOf(Failure.FONT_LATE), warnings)
@@ -188,6 +202,8 @@ class EngineTest {
 			assertEquals(1, pending.await().fontsNow)
 			val updated = assertIs<RenderedFrame.Frame>(renderer.render(time))
 			assertEquals(fallback.generation + 1, updated.generation)
+			assertTrue(updated.images.isNotEmpty())
+			assertEquals(listOf(Failure.FONT_LATE), warnings)
 			renderer.close()
 		}
 

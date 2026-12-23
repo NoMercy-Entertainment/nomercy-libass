@@ -8,6 +8,7 @@
 
 package tv.nomercy.libass
 
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -52,6 +53,30 @@ class ContractTest {
 			assertEquals(values("paths").map { "https://example.org/$it" }, paths.values.toList())
 		}
 	}
+
+	@Test
+	fun sharedFontSourceSelection() =
+		runTest {
+			val input = Json.parseToJsonElement(fixture("font-sources.json")).jsonObject
+			val source = TrackSource.Text(input.getValue("script").jsonPrimitive.content)
+			val base = "https://example.org/files/"
+			val manifest = base + "fonts.json"
+			val mismatches = mutableListOf<String>()
+			for (case in input.getValue("cases").jsonArray) {
+				val row = case.jsonObject
+
+				val expected = row.getValue("expected").jsonArray.map { base + it.jsonPrimitive.content }
+				val fonts = FontSources(manifest)
+				val assets =
+					Assets({ url, _ ->
+						assertEquals(manifest, url)
+						row.getValue("manifest").toString().encodeToByteArray()
+					}) { throw it }
+				val actual = assets.resolve(TrackInput("id", source, fonts)).refs.map { it.url }
+				if (actual != expected) mismatches += row.getValue("description").jsonPrimitive.content
+			}
+			assertTrue(mismatches.isEmpty(), mismatches.joinToString())
+		}
 
 	@Test
 	fun realLibraryRendersAndClears() {

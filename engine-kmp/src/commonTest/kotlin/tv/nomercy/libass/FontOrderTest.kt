@@ -11,8 +11,8 @@ package tv.nomercy.libass
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import tv.nomercy.player.video.ass.fontWithNames
 import tv.nomercy.player.video.ass.fonts.RecordingRenderer
-import tv.nomercy.player.video.ass.fonts.fontCacheBytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -52,7 +52,24 @@ class FontOrderTest {
 				val file = url.substringAfterLast('/').substringBefore('.')
 				calls += file
 				if (file in intro) gate.await()
-				fontCacheBytes(calls.size)
+				fontWithNames(file, file)
+			}
+		}
+
+	@Test
+	fun embeddedFilesSkipTheManifestEvenWithNamedStyles() =
+		runTest {
+			val engine =
+				LibassEngine(RecordingRenderer()) { url, _ ->
+					calls += url
+					fontWithNames("Intro", "Intro")
+				}
+			try {
+				val sources = FontSources("/fonts.json", listOf("/Intro.ttf", "/Intro.ttf"))
+				assertEquals(1, engine.loadTrack(input.copy(fonts = sources)).fontsNow)
+				assertEquals(listOf("/Intro.ttf"), calls)
+			} finally {
+				engine.close()
 			}
 		}
 

@@ -162,16 +162,14 @@ internal class Assets(
 		wanted: Set<String>,
 		order: FontOrder?,
 	): Collection<String> {
-		val paths = FontManifest.parseOrNull(json, url)
-		if (paths == null) {
+		val files = FontManifest.files(json, url)
+		if (files == null) {
 			report(RendererError(Failure.FONT_MANIFEST_INVALID))
 			return emptyList()
 		}
-		val families = FontManifest.families(json)
-		if (paths.keys.any { families[it].isNullOrEmpty() }) return paths.values
+		if (files.values.any { it.isEmpty() }) return files.keys
 		val selected = mutableListOf<String>()
-		for ((file, path) in paths) {
-			val names = families.getValue(file)
+		for ((path, names) in files) {
 			if (names.none { it.lowercase() in wanted }) continue
 			order?.candidate(path, names)
 			selected += path

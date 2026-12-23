@@ -1,0 +1,114 @@
+{
+  "script": "[V4+ Styles]\nStyle: Default,Display,22\n[Events]\nDialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Caption",
+  "cases": [
+    {
+      "description": "use only the named face",
+      "manifest": [
+        {
+          "file": "other.ttf",
+          "family": [
+            "Other"
+          ]
+        },
+        {
+          "file": "sign.ttf",
+          "family": [
+            "DISPLAY"
+          ]
+        }
+      ],
+      "expected": [
+        "sign.ttf"
+      ]
+    },
+    {
+      "description": "distinguish files with the same basename",
+      "manifest": [
+        {
+          "file": "a/face.ttf",
+          "family": [
+            "Display"
+          ]
+        },
+        {
+          "file": "b/face.ttf",
+          "family": [
+            "Display"
+          ]
+        },
+        {
+          "file": "c/face.ttf",
+          "family": [
+            "Unrelated"
+          ]
+        }
+      ],
+      "expected": [
+        "a/face.ttf",
+        "b/face.ttf"
+      ]
+    },
+    {
+      "description": "keep different versions of the same family",
+      "manifest": [
+        {
+          "file": "font.ttf?v=1",
+          "family": [
+            "Display"
+          ]
+        },
+        {
+          "file": "font.ttf?v=2",
+          "family": [
+            "Display"
+          ]
+        }
+      ],
+      "expected": [
+        "font.ttf?v=1",
+        "font.ttf?v=2"
+      ]
+    },
+    {
+      "description": "preserve legacy manifests with incomplete families",
+      "manifest": [
+        {
+          "file": "other.ttf",
+          "family": [
+            "Other"
+          ]
+        },
+        "old.ttf"
+      ],
+      "expected": [
+        "other.ttf",
+        "old.ttf"
+      ]
+    },
+    {
+      "description": "allow an empty manifest",
+      "manifest": [],
+      "expected": []
+    },
+    {
+      "description": "combine family aliases for repeated URLs",
+      "manifest": [
+        {
+          "file": "one.ttf",
+          "family": [
+            "Display"
+          ]
+        },
+        {
+          "file": "one.ttf",
+          "family": [
+            "Other"
+          ]
+        }
+      ],
+      "expected": [
+        "one.ttf"
+      ]
+    }
+  ]
+}

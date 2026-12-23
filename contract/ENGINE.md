@@ -100,7 +100,12 @@ in a temporary app, rebuilds and checks which URL Chromium fetched.
 
 [errors.json](errors.json) and [governor.json](governor.json) generate both bindings with
 `node --experimental-strip-types contract/generate.ts`. Shared manifest, override, TTF and TTC cases live in [cases](cases).
-The players prefer an embedded list of font files. Otherwise they can request a manifest in
+The players prefer an embedded list of font files. KMP skips the manifest when this list
+is present. For manifests, match full URLs including directories and query parameters.
+Merge family aliases for repeated URLs. If any font lacks family metadata, retain all
+files. The shared [manifest cases](cases/font-sources.json) exercise both engines.
+
+When there is no embedded list, the players can request a manifest in
 parallel with the subtitle script. Web `loadTrack` returns after installing the script. Observe
 `fontsReady` to refresh a paused cue after each face is installed. It can fire multiple times
 for one token. If no faces were installed it fires once when the list is exhausted.
