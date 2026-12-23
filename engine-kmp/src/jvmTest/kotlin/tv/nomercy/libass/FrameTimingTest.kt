@@ -9,11 +9,68 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.test.runTest
+import kotlin.math.roundToLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 class FrameTimingTest {
+	private suspend fun TrackRenderer.loadMotion() {
+		setSurface(Surface(screen, 1.0, screen, screen))
+		loadTrack(TrackInput("motion", TrackSource.Text(fixture("move.ass"))))
+	}
+
+	private fun timestamps(
+		rate: Double,
+		fps: Int,
+	): List<Long> = List(2 * fps) { (1000.0 * rate * it / fps).roundToLong() }
+
+	@Test
+	fun twoSecondsOfPresentedFramesFollowTheScheduleAtEachSpeed() =
+		runTest {
+			val engine = renderer()
+			try {
+				engine.loadMotion()
+				val rows = fixture("timing/schedule.txt").lines().filter { it.isNotBlank() && !it.startsWith("#") }
+				assertEquals(8, rows.size)
+				for (row in rows) {
+					val fields = row.split(" ")
+					assertEquals(5, fields.size)
+					val (name, speed, cap) = fields
+					val (presented, drawn) = fields.takeLast(2)
+					val rate = speed.toDouble()
+					engine.setTargetFps(cap.toDouble().takeIf { it > 0 })
+					val actual = mutableListOf<Long>()
+					for (ms in timestamps(rate, presented.toInt())) {
+						val before = engine.stats().frames
+						engine.render(PresentationTime(ms, rate, 0))
+						if (engine.stats().frames > before) actual.add(ms)
+					}
+					assertEquals(timestamps(rate, drawn.toInt()), actual, "Schedule $name")
+				}
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun roundingAllowanceUsesWallTimeAndNeverSkipsASeek() =
+		runTest {
+			val engine = renderer()
+			try {
+				engine.loadMotion()
+				engine.setTargetFps(30.0)
+				engine.render(PresentationTime(0, 0.5, 0))
+				engine.render(PresentationTime(16, 0.5, 0))
+				assertEquals(1L, engine.stats().frames)
+				engine.render(PresentationTime(17, 0.5, 0))
+				engine.render(PresentationTime(18, 0.5, 1))
+				assertEquals(3L, engine.stats().frames)
+			} finally {
+				engine.close()
+			}
+		}
+
 	@Test
 	fun sameTimeSkipsNativeWorkUntilSeekOrInvalidation() =
 		runTest {

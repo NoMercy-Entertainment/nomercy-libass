@@ -10,5 +10,6 @@
   "glyphCacheMax": 6000,
   "renderWatchdogMs": 10000,
   "restartWindowMs": 60000,
-  "maxRestarts": 3
+  "maxRestarts": 3,
+  "scheduleToleranceMs": 1
 }

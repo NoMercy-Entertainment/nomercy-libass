@@ -12,6 +12,7 @@ export const ENGINE_DEFAULTS = {
 	renderWatchdogMs: 10000,
 	restartWindowMs: 60000,
 	maxRestarts: 3,
+	scheduleToleranceMs: 1,
 };
 
 const catalogue = {

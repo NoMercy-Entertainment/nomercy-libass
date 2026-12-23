@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, vi } from 'vitest';
 import { createLibassEngine } from '../src/engine.js';
+import type { GovernorOptions } from '../src/contract.js';
 import type { Command, Reply } from '../src/worker/protocol.js';
 
 export const workers: FakeWorker[] = [];
@@ -55,9 +56,12 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-export async function ready(text = track.source.text) {
-	const engine = await createLibassEngine({ governor: { renderWatchdogMs: 20,
-		restartWindowMs: 200 } });
+export async function ready(text = track.source.text, governor: GovernorOptions = {}) {
+	const engine = await createLibassEngine({ governor: {
+		renderWatchdogMs: 20,
+		restartWindowMs: 200,
+		...governor,
+	} });
 	const size = { width: 320, height: 180 };
 
 	engine.setSurface({

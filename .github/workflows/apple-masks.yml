@@ -64,6 +64,8 @@ jobs:
               "tv.nomercy.libass.CappedCueChangeTest",
           )
           required = {
+              "twoSecondsOfPresentedFramesFollowTheScheduleAtEachSpeed",
+              "roundingAllowanceUsesWallTimeAndNeverSkipsASeek",
               "allShortCuesStartAndClearAtEverySpeedAndAfterSeeks",
               "boundaryIndexReadsReorderedTimesWithoutSplittingTheDrawing",
               "rateLimitCannotKeepAnOldCueOrMissItsErase",

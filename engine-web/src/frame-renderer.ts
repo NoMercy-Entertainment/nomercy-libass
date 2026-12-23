@@ -47,7 +47,7 @@ export class FrameRenderer {
 			return { ...base, kind: 'unchanged' };
 
 		if (!force && previous && fps && time.rate > 0 && at >= previous.mediaTimeMs &&
-			at - previous.mediaTimeMs < 1000 * time.rate / fps &&
+			at - previous.mediaTimeMs < (1000 / fps - limits.scheduleToleranceMs) * time.rate &&
 			nextBoundary(this.ctx.boundaries, previous.mediaTimeMs) === nextChangeAtMs)
 			return { ...base, kind: 'unchanged' };
 

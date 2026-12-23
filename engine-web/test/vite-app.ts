@@ -4,6 +4,9 @@ import { createLibassEngine, MaskCompositor, type TrackRenderer } from '../src/i
 // line starts on the right, so a stale mask is visible even for one sample.
 const nextCue = 'Dialogue: 0,0:00:10.00,0:00:11.00,Default,,0,0,0,,{\\an3}HHH';
 
+const motion = 'Dialogue: 0,0:00:12.00,0:00:14.00,Default,,0,0,0,,' +
+	'{\\an7\\move(20,30,260,30)\\p1}m 0 0 l 4 0 4 4 0 4';
+
 function checkPixels(expected: 'left' | 'right' | 'empty', time: number) {
 	const canvas = document.querySelector('canvas');
 	const context = canvas?.getContext('2d');
@@ -33,6 +36,37 @@ function sampler(engine: TrackRenderer, layer: MaskCompositor) {
 
 		layer.paint(frame);
 	};
+}
+
+async function checkMotion(engine: TrackRenderer, layer: MaskCompositor) {
+	const sample = sampler(engine, layer);
+	const context = document.querySelector('canvas')?.getContext('2d');
+
+	if (!context)
+		throw Error('Missing motion surface');
+
+	engine.setTargetFps(30);
+
+	// At 60 presented frames per second, the marker advances four pixels
+	// on every even sample. Odd samples must keep exactly the previous mask.
+	for (let index = 0; index < 120; index++) {
+		const ms = 12000 + 1000 * index / 60;
+
+		await sample(ms, 1, 5);
+		const row = context.getImageData(0, 32, 320, 1).data;
+		const left = 20 + 4 * Math.floor(index / 2);
+
+		for (let x = 0; x < 320; x++) {
+			const alpha = row[4 * x + 3];
+
+			if (alpha === undefined || (alpha >= 128) !== (x >= left && x < left + 4))
+				throw Error('Unexpected motion pixel at x=' + x + ' on sample ' + index);
+		}
+	}
+
+	await sample(14000, 1, 5);
+	checkPixels('empty', 14000);
+	engine.setTargetFps();
 }
 
 async function checkTiming(engine: TrackRenderer, layer: MaskCompositor) {
@@ -88,10 +122,11 @@ async function draw() {
 		layer.setSurface(surface);
 		engine.setSurface(surface);
 		const response = await fetch('./sample.ass');
-		const text = await response.text() + '\n' + nextCue + '\n';
+		const text = await response.text() + '\n' + nextCue + '\n' + motion + '\n';
 
 		await engine.loadTrack({ id: 'test', source: { kind: 'text', text } });
 
+		await checkMotion(engine, layer);
 		await checkTiming(engine, layer);
 
 		document.title = 'painted';

@@ -13,6 +13,8 @@ The type declarations are in [TypeScript](../engine-web/src/contract.ts) and
 4. Call `render` with media time in milliseconds, playback rate and a discontinuity counter. Increase the counter on seeks. Ignore stale tokens and generations. Replace the overlay on a frame, keep it on unchanged and clear on empty. A held result means the engine could not draw on the current surface.
 5. Call `close` on disposal. The closed engine cannot load another track.
 
+When a frame rate limit applies, the renderer divides the difference between supplied media times by the playback rate. It allows `scheduleToleranceMs` (1 ms by default) for rounding so a 33 ms step can meet a 30 fps target. A cue change or forced redraw always takes priority. The player supplies every timestamp.
+
 A frame contains ordered masks with byte coverage, position and libass colour. The high three colour bytes
 are RGB and the low byte is transparency. Multiply coverage by opacity, then premultiply RGB by the resulting alpha.
 Composite source over destination in list order. Integer products divide by 255 with truncation.

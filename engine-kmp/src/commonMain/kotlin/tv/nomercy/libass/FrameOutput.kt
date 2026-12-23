@@ -101,7 +101,7 @@ internal class FrameOutput(
 		if (time.mediaTimeMs == last.mediaTimeMs) return true
 		val cap = targetFps ?: return false
 		val elapsed = time.mediaTimeMs - last.mediaTimeMs
-		val interval = MILLIS_PER_SECOND * time.rate / cap
+		val interval = (MILLIS_PER_SECOND / cap - Defaults.SCHEDULE_TOLERANCE_MS) * time.rate
 		return time.rate > 0 && elapsed >= 0 && elapsed < interval && current.nextBoundaryAfter(last.mediaTimeMs) == next
 	}
 

@@ -22,6 +22,7 @@ internal object Defaults {
 	const val RENDER_WATCHDOG_MS: Int = 10000
 	const val RESTART_WINDOW_MS: Int = 60000
 	const val MAX_RESTARTS: Int = 3
+	const val SCHEDULE_TOLERANCE_MS: Int = 1
 }
 
 private const val WARNING = "warning"
