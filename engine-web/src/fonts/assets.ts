@@ -1,6 +1,6 @@
 import type { AssetRef, LibassEngineOptions, RendererFetch, StoredEntry, TrackInput } from '../contract.js';
 import { ENGINE_DEFAULTS, RendererError } from '../options.js';
-import { readFaces } from './font-names.js';
+import { FontBatch, inspectFont } from './font-batch.js';
 import { parseManifest, type ManifestValue } from './manifest.js';
 import type { Font } from '../worker/protocol.js';
 
@@ -12,11 +12,6 @@ const network: RendererFetch = async (url, _kind, signal) => {
 
 	return new Uint8Array(await response.arrayBuffer());
 };
-
-function checkFontSize(bytes: Uint8Array, limit: number) {
-	if (bytes.length > limit)
-		throw new RendererError('libass:font/unreadable');
-}
 
 export class Assets {
 	constructor(private options: LibassEngineOptions,
@@ -130,15 +125,7 @@ export class Assets {
 
 		const queue = refs.filter((ref) => ref.kind === 'font');
 		const result: Font[] = [];
-		let remaining = limit;
-
-		const reserve = (size: number) => {
-			if (size > remaining)
-				throw new RendererError('libass:engine/out-of-memory');
-
-			remaining -= size;
-		};
-
+		const batch = new FontBatch(limit);
 		let index = 0;
 
 		const next = async () => {
@@ -148,7 +135,7 @@ export class Assets {
 
 				if (!ref) return;
 
-				const font = await this.readFont(ref.url, signal, limit, reserve);
+				const font = await this.readFont(ref.url, signal, batch);
 
 				if (!font || signal.aborted) continue;
 
@@ -162,51 +149,32 @@ export class Assets {
 		return result.filter(Boolean);
 	}
 
-	private async readFont(url: string, signal: AbortSignal, limit: number,
-		reserve: (size: number) => void): Promise<Font | undefined> {
-		let reserved = 0;
+	private async readFont(url: string, signal: AbortSignal,
+		batch: FontBatch): Promise<Font | undefined> {
+		let reserved: ReturnType<FontBatch['reserve']> | undefined;
 
 		try {
 			const bytes = await this.bytes(url, 'font', signal, async (data) => {
-				checkFontSize(data, limit);
-
-				const buffer = data.buffer instanceof ArrayBuffer && !data.byteOffset &&
-					data.length === data.buffer.byteLength
-					? data.buffer
-					: data.slice().buffer;
-				const faces = readFaces(buffer);
-
-				if (!faces.length)
+				if (data.length > batch.limit)
 					throw new RendererError('libass:font/unreadable');
 
-				// Charge validated bytes before hashing or caching. A slower digest
-				// must not change which file fits the remaining per-track budget.
-				reserve(data.length);
-				reserved = data.length;
-
-				if (!this.options.storage || !globalThis.crypto?.subtle)
-					return { faces: [] };
-
-				const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
-				const hash = [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-
-				return { faces: faces.map(({ faceIndex, ...face }) => ({
-					...face,
-					id: { hash, faceIndex },
-					sourceUrl: url,
-				})) };
+				return inspectFont(data, url, Boolean(this.options.storage), () => {
+					reserved = batch.reserve(data);
+				});
 			});
 
 			// A validated cache hit bypasses the callback above.
-			if (!reserved) {
-				checkFontSize(bytes, limit);
-				reserve(bytes.length);
-			}
+			const file = reserved ?? batch.reserve(bytes);
 
-			return { name: url.split(/[?#]/u)[0]?.split('/').pop() || 'font', bytes };
+			if (file.delivered)
+				return undefined;
+
+			file.delivered = true;
+
+			return { name: url.split(/[?#]/u)[0]?.split('/').pop() || 'font', bytes: file.bytes };
 		} catch (error) {
 			if (reserved) {
-				reserve(-reserved);
+				batch.release(reserved);
 			}
 
 			if (signal.aborted)

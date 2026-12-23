@@ -22,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class TrackLifecycleTest {
@@ -127,6 +128,54 @@ class TrackLifecycleTest {
 				assertFailsWith<CancellationException> { cancelled.await() }
 				assertEquals(selected, engine.stats())
 				assertEquals(RendererState.Ready, engine.state())
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun invalidReplacementReportsOneErrorAndClearsTheOldTrack() =
+		runTest {
+			val errors = mutableListOf<RendererError>()
+			engine.on { errors += it }
+			try {
+				engine.loadTrack(local)
+				val invalid = local.copy(source = TrackSource.Text("plain text"))
+				val error = assertFailsWith<RendererError> { engine.loadTrack(invalid) }
+				assertSame(error, errors.single())
+				assertEquals(Failure.TRACK_INVALID, error.failure)
+				assertEquals("error", error.failure.severity)
+				assertEquals(RendererState.Failed, engine.state())
+				assertIs<RenderedFrame.Empty>(engine.render(PresentationTime(1000, 0.0, 0)))
+				engine.loadTrack(local)
+				assertEquals(RendererState.Ready, engine.state())
+				assertEquals(1, errors.size)
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun activeCallerAbortReportsOnceAndStopsBothDownloads() =
+		runTest {
+			val errors = mutableListOf<RendererError>()
+			engine.on { errors += it }
+			try {
+				val caller = async { engine.loadTrack(remote) }
+				testScheduler.runCurrent()
+				assertEquals(setOf("cue.ass", "fonts.json"), active)
+				caller.cancel()
+				assertFailsWith<CancellationException> { caller.await() }
+				caller.join()
+				assertTrue(active.isEmpty())
+				val error = errors.single()
+				assertEquals(Failure.TRACK_ABORTED, error.failure)
+				assertEquals("info", error.failure.severity)
+				assertIs<CancellationException>(error.cause)
+				assertEquals(RendererState.Idle, engine.state())
+				engine.loadTrack(local)
+				assertEquals(RendererState.Ready, engine.state())
+				assertEquals(1, errors.size)
 			} finally {
 				engine.close()
 			}

@@ -48,7 +48,9 @@ it('announces each installed face before slower siblings and reports a late batc
 	await vi.advanceTimersByTimeAsync(5000);
 	expect(report.mock.calls).toHaveLength(1);
 	expect(engine.state()).toBe('ready');
-	slow.complete(face);
+	const other = await readFile('../conformance/testdata/golden-ass/fonts/gelasio_regular.ttf');
+
+	slow.complete(new Uint8Array(other));
 	await vi.advanceTimersByTimeAsync(0);
 	expect(ready).toEqual([1, 2]);
 	await engine.close();

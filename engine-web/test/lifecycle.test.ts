@@ -70,10 +70,20 @@ it('resolves all matching faces, direct fonts and the source without creating a 
 it('bounds all selected fonts together and preserves order under parallel fetch', async () => {
 	const face = new Uint8Array(await readFile('../native/fonts/default.ttf'));
 	const issues: string[] = [];
+	// Equal length and matching names alone must never merge different bytes.
+	const other = face.slice();
+
+	other[other.length - 1] = other.at(-1) === 0
+		? 1
+		: 0;
+
 	const storage = memoryStorage(face.length * 2);
 	const assets = new Assets({
 		storage,
-		fetch: async () => face,
+		fetch: async (url) =>
+			url === 'a.ttf'
+				? face
+				: other,
 		governor: { maxFontBytes: face.length },
 	},
 	(error) => issues.push(error.code));
@@ -140,12 +150,17 @@ it('caps concurrent requests by available resources and respects a configured li
 	let maximum = 0;
 	const assets = new Assets({
 		fontTiming: { maxConcurrentDownloads: 3 },
-		fetch: async () => {
+		fetch: async (url) => {
 			maximum = Math.max(maximum, ++active);
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			active--;
 
-			return face;
+			// Each response must represent a separate file for the ordering check.
+			const distinct = face.slice();
+
+			distinct[distinct.length - 1] = url.charCodeAt(0);
+
+			return distinct;
 		},
 	}, (error) => {
 		throw error;

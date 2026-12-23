@@ -1,3 +1,4 @@
+import { checkFontAliases } from './font-aliases.ts';
 import { checkMaskBudget } from './mask-budget.ts';
 import { checkStraightAlpha } from './straight-alpha.ts';
 import { checkMatrixColor } from './matrix-color.ts';
@@ -154,6 +155,7 @@ try {
 		const fixture = await readFile('../conformance/testdata/golden-ass/static-dialogue/fixture.ass', 'utf8');
 
 		await measure(page, fixture);
+		await checkFontAliases(page, fixture);
 		await checkFallbackSize(page);
 		await checkMatrixColor(page);
 		await checkMaskBudget(page);

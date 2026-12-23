@@ -1,76 +1,145 @@
-import type { RendererStorage, StoredAsset } from '../contract.js';
+import type { RendererStorage, StoredAsset, StoredEntry } from '../contract.js';
+import { equalBytes } from './font-batch.js';
 
-export function memoryStorage(limitBytes: number) {
-	const files = new Map<string, StoredAsset>();
-	const holders = new Map<string, Set<string>>();
-	let size = 0;
+type Content = {
+	bytes: Uint8Array;
+	hash?: string;
+	urls: Set<string>;
+};
 
-	function trim() {
-		for (const [url, asset] of files) {
-			if (size <= limitBytes) break;
+class MemoryFiles {
+	private readonly files = new Map<string, { asset: StoredAsset; content: Content }>();
+	private readonly recent = new Set<Content>();
+	private size = 0;
 
-			if (holders.get(url)?.size) continue;
+	constructor(private readonly limit: number, private readonly held: (url: string) => boolean) {}
 
-			files.delete(url);
-			size -= asset.bytes.length;
+	private touch(content: Content) {
+		this.recent.delete(content);
+		this.recent.add(content);
+	}
+
+	private retain(url: string, bytes: Uint8Array, hash?: string) {
+		// Share verified font data only after each source has been fetched.
+		if (hash) {
+			for (const file of this.recent) {
+				if (file.hash === hash && equalBytes(file.bytes, bytes)) {
+					file.urls.add(url);
+					this.touch(file);
+
+					return file;
+				}
+			}
+		}
+
+		const file = {
+			bytes,
+			urls: new Set([url]),
+			...(hash && { hash }),
+		};
+
+		this.recent.add(file);
+		this.size += bytes.length;
+
+		return file;
+	}
+
+	private remove(url: string) {
+		const content = this.files.get(url)?.content;
+
+		if (!content) return;
+
+		this.files.delete(url);
+		content.urls.delete(url);
+
+		if (!content.urls.size) {
+			this.size -= content.bytes.length;
+			this.recent.delete(content);
 		}
 	}
 
-	function release(url: string, owner: string) {
-		const set = holders.get(url);
+	trim() {
+		for (const content of this.recent) {
+			if (this.size <= this.limit) break;
 
-		set?.delete(owner);
+			if ([...content.urls].some(this.held)) continue;
 
-		if (!set?.size) {
-			holders.delete(url);
+			for (const url of content.urls) {
+				this.remove(url);
+			}
+		}
+	}
+
+	get(url: string) {
+		const file = this.files.get(url);
+
+		if (!file)
+			return null;
+
+		this.touch(file.content);
+
+		return file.asset;
+	}
+
+	put(url: string, bytes: Uint8Array, entry: StoredEntry) {
+		if (bytes.length > this.limit) return;
+
+		this.remove(url);
+		const content = this.retain(url, bytes, entry.faces[0]?.id.hash);
+
+		this.files.set(url, { asset: { ...entry, bytes: content.bytes }, content });
+		this.trim();
+	}
+
+	find(name: string) {
+		const key = name.trim().toLowerCase();
+		const matches = (value: string) => value.toLowerCase() === key;
+		const faces = [...this.files.values()].flatMap((file) => file.asset.faces);
+
+		return faces.filter((face) => face.names.some(matches));
+	}
+}
+
+export function memoryStorage(limitBytes: number) {
+	const leases = new Map<string, Set<{ owner: string }>>();
+	const files = new MemoryFiles(limitBytes, (url) =>
+		leases.has(url));
+
+	function drop(url: string, key: { owner: string }) {
+		const active = leases.get(url);
+
+		if (active?.delete(key) && !active.size) {
+			leases.delete(url);
 		}
 	}
 
 	return {
-		async get(url) {
-			const file = files.get(url);
-
-			if (!file)
-				return null;
-
-			files.delete(url);
-			files.set(url, file);
-
-			return file;
-		},
-		async put(url, bytes, entry) {
-			if (bytes.length > limitBytes) return;
-
-			size += bytes.length - (files.get(url)?.bytes.length ?? 0);
-			files.delete(url);
-			files.set(url, { ...entry, bytes });
-			trim();
-		},
-		async findFont(name) {
-			const key = name.trim().toLowerCase();
-			const matches = (value: string) => value.toLowerCase() === key;
-			const faces = [...files.values()].flatMap((file) => file.faces);
-
-			return faces.filter((face) => face.names.some(matches));
-		},
+		get: async (url) => files.get(url),
+		put: async (url, bytes, entry) => files.put(url, bytes, entry),
+		findFont: async (name) => files.find(name),
 		lease(url, owner) {
-			const owners = holders.get(url) ?? new Set<string>();
+			const key = { owner };
+			const active = leases.get(url) ?? new Set<{ owner: string }>();
 
-			holders.set(url, owners.add(owner));
+			leases.set(url, active.add(key));
 
 			return {
 				release() {
-					release(url, owner);
-					trim();
+					drop(url, key);
+					files.trim();
 				},
 			};
 		},
 		async release(owner) {
-			for (const url of holders.keys()) {
-				release(url, owner);
+			for (const [url, active] of leases) {
+				for (const key of active) {
+					if (key.owner === owner) {
+						drop(url, key);
+					}
+				}
 			}
 
-			trim();
+			files.trim();
 		},
 	} as const satisfies RendererStorage;
 }

@@ -93,6 +93,8 @@ jobs:
               "clearStopsFontFetchAndASecondClearDoesNothing",
               "closeStopsIndependentFontInspections",
               "cancelledCallerLeavesTheExistingSelectionIntact",
+              "invalidReplacementReportsOneErrorAndClearsTheOldTrack",
+              "activeCallerAbortReportsOnceAndStopsBothDownloads",
               "repeatedClearAndSettersAfterClosePreserveTheGeneration",
               "twoSecondsOfPresentedFramesFollowTheScheduleAtEachSpeed",
               "roundingAllowanceUsesWallTimeAndNeverSkipsASeek",
