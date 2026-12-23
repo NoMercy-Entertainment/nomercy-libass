@@ -8,55 +8,6 @@
 
 package tv.nomercy.player.video.subtitles
 
-// One entry in the name table, already decided about.
-private class NameRecord(
-	val platform: Int,
-	val encoding: Int,
-	val language: Int,
-	val nameId: Int,
-	val length: Int,
-	val offset: Int,
-) {
-	// Lower is better; MISSING means this record is not a candidate.
-	//
-	// Language is part of the test rather than a detail. Arial Bold carries a
-	// Catalan Windows record reading "Arial Negreta", and a parser matching on
-	// platform and encoding alone registers the font under that — so an English
-	// script asking for "Arial Bold" finds nothing while the font sits loaded.
-	// Which record within a name ID wins is a platform-and-language question;
-	// which ID is wanted is the caller's, because a face is registered under
-	// every one of them.
-	fun scoreFor(wantedNameId: Int): Int = if (nameId != wantedNameId) MISSING else platformScore()
-
-	private fun platformScore(): Int =
-		when {
-			platform == PLATFORM_WINDOWS && encoding == ENCODING_WINDOWS_UNICODE && language == LANGUAGE_US_ENGLISH -> 0
-			platform == PLATFORM_UNICODE -> 1
-			platform == PLATFORM_MAC && encoding == ENCODING_MAC_ROMAN -> 2
-			else -> MISSING
-		}
-
-	// Windows and Unicode both store UTF-16 big-endian here, which is why a
-	// name read as Latin-1 comes out with a null between every letter.
-	fun decode(raw: ByteArray): String =
-		when (platform) {
-			PLATFORM_WINDOWS, PLATFORM_UNICODE -> utf16Be(raw)
-			else -> raw.map { (it.toInt() and BYTE_MASK).toChar() }.joinToString("")
-		}.replace("\u0000", "").trim()
-
-	private fun utf16Be(raw: ByteArray): String {
-		if (raw.size % 2 != 0) return ""
-
-		val builder = StringBuilder(raw.size / 2)
-		for (index in raw.indices step 2) {
-			val high: Int = raw[index].toInt() and BYTE_MASK
-			val low: Int = raw[index + 1].toInt() and BYTE_MASK
-			builder.append(((high shl BITS_PER_BYTE) or low).toChar())
-		}
-		return builder.toString()
-	}
-}
-
 // The name a font calls itself, read out of its own name table.
 //
 // libass matches the family an ASS script asks for against the name a font
@@ -115,7 +66,7 @@ public object TtfNameParser {
 
 	private fun FontBytes.faceOffsets(): List<Int> {
 		if (int32(0) != COLLECTION_TAG) return listOf(0)
-		val count = int32(8)
+		val count = int32(FACE_COUNT_OFFSET)
 		if (count !in 1..minOf(MAX_FACES, (size - HEADER_BYTES) / INT32_BYTES)) return emptyList()
 		return List(count) { int32(HEADER_BYTES + it * INT32_BYTES) }.distinct()
 	}
@@ -124,11 +75,18 @@ public object TtfNameParser {
 		if (base < 0 || base > size - HEADER_BYTES) return null
 		val tableCount = uint16(base + TABLE_COUNT_OFFSET)
 		if (tableCount > (size - base - HEADER_BYTES) / TABLE_ENTRY_BYTES) return null
-		for (index in 0 until tableCount) {
-			val entry: Int = base + TABLE_DIRECTORY_OFFSET + index * TABLE_ENTRY_BYTES
-			if (int32(entry) != NAME_TABLE_TAG) continue
+		return findNameTable(base + TABLE_DIRECTORY_OFFSET, tableCount)
+	}
 
-			return spanAt(int32(entry + OFFSET_FIELD), int32(entry + LENGTH_FIELD))
+	private fun FontBytes.findNameTable(
+		directory: Int,
+		count: Int,
+	): IntRange? {
+		for (index in 0 until count) {
+			val entry = directory + index * TABLE_ENTRY_BYTES
+			if (int32(entry) == NAME_TABLE_TAG) {
+				return spanAt(int32(entry + OFFSET_FIELD), int32(entry + LENGTH_FIELD))
+			}
 		}
 		return null
 	}
@@ -184,7 +142,7 @@ public object TtfNameParser {
 	}
 }
 
-// "name", as a big-endian tag.
+private const val FACE_COUNT_OFFSET = 8
 private const val COLLECTION_TAG = 0x74746366
 private const val MAX_FACES = 1024
 private const val NAME_TABLE_TAG = 0x6E616D65
@@ -199,17 +157,6 @@ private const val NAME_ID_TYPOGRAPHIC_FAMILY = 16
 // Best first, which is the order a caller registers them in and the order
 // `extractFontName` picks its single answer from.
 private val NAME_IDS_WORTH_REGISTERING = listOf(NAME_ID_FULL, NAME_ID_FAMILY, NAME_ID_TYPOGRAPHIC_FAMILY)
-
-private const val PLATFORM_UNICODE = 0
-private const val PLATFORM_MAC = 1
-private const val PLATFORM_WINDOWS = 3
-
-private const val ENCODING_MAC_ROMAN = 0
-private const val ENCODING_WINDOWS_UNICODE = 1
-
-// US English. Anything else is a translated name, which is not what a script
-// written in English is asking for.
-private const val LANGUAGE_US_ENGLISH = 0x0409
 
 private const val NAME_TABLE_HEADER_BYTES = 6
 private const val NAME_RECORD_BYTES = 12

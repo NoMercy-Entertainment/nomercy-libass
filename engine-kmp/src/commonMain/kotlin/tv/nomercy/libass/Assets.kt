@@ -15,7 +15,9 @@ import kotlinx.coroutines.coroutineScope
 import tv.nomercy.player.video.ass.fonts.TwoTierFontCache
 import tv.nomercy.player.video.subtitles.AssFontNames
 import tv.nomercy.player.video.subtitles.FontManifest
-import tv.nomercy.player.video.subtitles.TtfNameParser
+
+private const val LF = 10
+private const val CR = 13
 
 internal expect fun fontConcurrency(): Int
 
@@ -31,9 +33,9 @@ internal fun ByteArray.assLines(): Sequence<String> =
 		var i = 0
 		while (i < size) {
 			val ch = this@assLines[i++].toInt()
-			if (ch != 10 && ch != 13) continue
+			if (ch != LF && ch != CR) continue
 			yield(decodeToString(start, i - 1))
-			if (ch == 13 && i < size && this@assLines[i].toInt() == 10) i++
+			if (ch == CR && this@assLines.getOrNull(i)?.toInt() == LF) i++
 			start = i
 		}
 		if (start < size) yield(decodeToString(start, size))
@@ -79,51 +81,60 @@ internal class Assets(
 				manifest?.let {
 					async(start = CoroutineStart.UNDISPATCHED) { read(it, Failure.FONT_MANIFEST_INVALID) }
 				}
-			val bytes =
-				when (val source = track.source) {
-					is TrackSource.Text -> source.text.encodeToByteArray()
-					is TrackSource.Url -> {
-						refs += AssetRef(source.url, AssetKind.Subtitle)
-						fetch.fetch(source.url, AssetKind.Subtitle)
-					}
-				}
+			val bytes = subtitle(track.source, refs)
 			ready(bytes)
 			val urls = track.fonts.urls.toMutableSet()
-			val wanted =
-				if (list ==
-					null
-				) {
-					emptySet()
-				} else {
-					AssFontNames.parse(bytes.assLines()).map { it.lowercase() }.toSet()
-				}
-			manifest?.takeIf { wanted.isNotEmpty() }?.let { url ->
-				val json = list?.await()?.decodeToString() ?: return@let
-				val files = FontManifest.parse(json, url)
-				if (files.isEmpty() && json.trim() != "[]") report(RendererError(Failure.FONT_MANIFEST_INVALID))
-				val families = FontManifest.families(json)
-				val complete = files.keys.all { !families[it].isNullOrEmpty() }
-				for ((file, path) in files) {
-					if (!complete || families[file].orEmpty().any { it.lowercase() in wanted }) {
-						urls += path
-					} else {
-						urls -= path
-					}
+			if (manifest != null && list != null) {
+				val wanted = AssFontNames.parse(bytes.assLines()).mapTo(mutableSetOf()) { it.lowercase() }
+				if (wanted.isNotEmpty()) {
+					list.await()?.let { selectFonts(manifest, it.decodeToString(), wanted, urls) }
 				}
 			}
 			ResolvedTrack(refs + urls.map { AssetRef(it, AssetKind.Font) })
 		}
 
+	private suspend fun subtitle(
+		source: TrackSource,
+		refs: MutableList<AssetRef>,
+	): ByteArray =
+		when (source) {
+			is TrackSource.Text -> source.text.encodeToByteArray()
+			is TrackSource.Url -> {
+				refs += AssetRef(source.url, AssetKind.Subtitle)
+				fetch.fetch(source.url, AssetKind.Subtitle)
+			}
+		}
+
+	private fun selectFonts(
+		url: String,
+		json: String,
+		wanted: Set<String>,
+		urls: MutableSet<String>,
+	) {
+		val paths = FontManifest.parse(json, url)
+		if (paths.isEmpty() && json.trim() != "[]") report(RendererError(Failure.FONT_MANIFEST_INVALID))
+		val families = FontManifest.families(json)
+		val complete = paths.keys.all { !families[it].isNullOrEmpty() }
+		for ((file, path) in paths) {
+			if (!complete || families[file].orEmpty().any { it.lowercase() in wanted }) {
+				urls += path
+			} else {
+				urls -= path
+			}
+		}
+	}
+
 	private suspend fun read(
 		url: String,
 		failure: Failure,
 	): ByteArray? =
-		try {
-			fetch.fetch(url, AssetKind.Font)
-		} catch (cancelled: CancellationException) {
-			throw cancelled
-		} catch (cause: Exception) {
-			report(if (cause is RendererError) cause else RendererError(failure, cause))
+		runCatching { fetch.fetch(url, AssetKind.Font) }.getOrElse { cause ->
+			when (cause) {
+				is CancellationException -> throw cause
+				is RendererError -> report(cause)
+				is Exception -> report(RendererError(failure, cause))
+				else -> throw cause
+			}
 			null
 		}
 
@@ -133,49 +144,25 @@ internal class Assets(
 		active: () -> Boolean,
 	): List<Pair<String, ByteArray>> =
 		coroutineScope {
-			val result = mutableListOf<Pair<String, ByteArray>>()
-			val attached = mutableListOf<String>()
-			val seen = FontPayloads()
-			var remaining = Defaults.MAX_FONT_BYTES
+			val batch = FontBatch(active, report, attach, if (disk == null) ::remember else null)
 			val queue = refs.filter { it.kind == AssetKind.Font }.iterator()
-
-			suspend fun consume() {
-				while (queue.hasNext()) {
-					if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
-					val ref = queue.next()
-					val file =
-						ref.url
-							.substringBefore('?')
-							.substringBefore('#')
-							.substringAfterLast('/')
-							.lowercase()
-					val stored = cache[ref.url] ?: disk?.get(ref.url)?.bytes
-					val bytes = stored ?: read(ref.url, Failure.FONT_MISSING) ?: continue
-					if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
-					val candidate = seen.candidate(bytes) ?: continue
-					if (bytes.size > remaining) {
-						report(RendererError(Failure.ENGINE_OUT_OF_MEMORY))
-						continue
-					}
-					val names = TtfNameParser.extractFontNames(bytes, "").filter { it.isNotBlank() }
-					if (names.isEmpty()) {
-						report(RendererError(Failure.FONT_UNREADABLE))
-						continue
-					}
-					if (disk == null) remember(ref.url, bytes)
-					if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
-					candidate.accept()
-					remaining -= bytes.size
-					attached += file
-					result += names.first() to bytes
-					attach(names.first(), bytes)
-					if (stored == null) disk?.put(ref.url, bytes)
-				}
-			}
-			val workers = List(minOf(refs.size, fontConcurrency())) { async { consume() } }
+			val workers = List(minOf(refs.size, fontConcurrency())) { async { consume(queue, batch) } }
 			workers.forEach { it.await() }
-			if (!active()) throw RendererError(Failure.TRACK_SUPERSEDED)
-			files = attached
-			result
+			batch.checkActive()
+			files = batch.attached
+			batch.result
 		}
+
+	private suspend fun consume(
+		queue: Iterator<AssetRef>,
+		batch: FontBatch,
+	) {
+		while (queue.hasNext()) {
+			batch.checkActive()
+			val url = queue.next().url
+			val stored = cache[url] ?: disk?.get(url)?.bytes
+			val bytes = stored ?: read(url, Failure.FONT_MISSING) ?: continue
+			if (batch.accept(url, bytes) && stored == null) disk?.put(url, bytes)
+		}
+	}
 }

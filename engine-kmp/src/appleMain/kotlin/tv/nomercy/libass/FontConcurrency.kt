@@ -10,7 +10,9 @@ package tv.nomercy.libass
 
 import platform.Foundation.NSProcessInfo
 
+private const val MAX_FONT_WORKERS = 12
+
 internal actual fun fontConcurrency(): Int =
 	NSProcessInfo.processInfo.activeProcessorCount
 		.toInt()
-		.coerceIn(1, 12)
+		.coerceIn(1, MAX_FONT_WORKERS)
