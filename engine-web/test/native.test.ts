@@ -1,3 +1,4 @@
+import { singlePixel } from './single-pixel.js';
 import { usesTv601 } from '../src/subtitle-color.js';
 import { expect, it, vi } from 'vitest';
 import { Native, type Module } from '../src/worker/native.js';
@@ -21,35 +22,14 @@ const sample = {
 	limit: 1,
 	force: false,
 };
+const raster = {
+	width: sample.width,
+	height: sample.height,
+	limit: 5,
+};
 
 function worker(colour = 0) {
-	const heap = new Uint8Array(512);
-	// One 1x1 ASS_Image at address 64 with its byte at 128.
-	const view = new DataView(heap.buffer);
-
-	for (const offset of [64, 68, 72]) {
-		view.setUint32(offset, 1, true);
-	}
-
-	view.setUint32(76, 128, true);
-	view.setUint32(80, colour, true);
-	let previous = -1;
-	const draw = vi.fn((_renderer: number, _track: number, ms: bigint, changed: number) => {
-		const tail = ms < 100n
-			? 2
-			: 0;
-		const value = ms < 40n
-			? 1
-			: tail;
-
-		view.setInt32(changed, Number(previous !== value), true);
-		previous = value;
-		heap[128] = value;
-
-		return value
-			? 64
-			: 0;
-	});
+	const { heap, draw } = singlePixel(colour);
 	const noop = () => {};
 	const native = new Native({
 		HEAPU8: heap,
@@ -133,12 +113,7 @@ it('discards the native list across a forced render, font change or track replac
 
 it('delivers prepared pixels only for the requested sample and canvas', () => {
 	const { native } = worker();
-	const plan = {
-		width: sample.width,
-		height: sample.height,
-		truncate: true,
-		limit: 5,
-	};
+	const plan = { ...raster, truncate: true };
 	const receive = vi.fn();
 
 	native.prepare(42, plan);
@@ -200,9 +175,7 @@ it('converts prepared colours once and preserves transparency', () => {
 	for (const copy of [true, false]) {
 		const { native } = worker(0x4080c080);
 		const plan = {
-			width: sample.width,
-			height: sample.height,
-			limit: 5,
+			...raster,
 			convert: true,
 			truncate: true,
 		};

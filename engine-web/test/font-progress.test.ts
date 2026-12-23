@@ -12,7 +12,7 @@ function pendingFont() {
 	return { bytes, complete };
 }
 
-it('announces each installed face before slower siblings and reports a late batch only once', async () => {
+async function delayedBatch() {
 	const face = new Uint8Array(await readFile('../native/fonts/default.ttf'));
 
 	// Keep the clock independent of the platform's asynchronous cache digest.
@@ -32,6 +32,17 @@ it('announces each installed face before slower siblings and reports a late batc
 
 	engine.on('fontsReady', () =>
 		ready.push(engine.stats().fonts));
+
+	return {
+		engine,
+		ready,
+		report,
+		slow,
+	};
+}
+
+it('announces each installed face before slower siblings and reports a late batch only once', async () => {
+	const { engine, ready, report, slow } = await delayedBatch();
 
 	await engine.loadTrack({ ...track, fonts: { urls: ['slow.ttf', 'fast.ttf'] } });
 	await vi.advanceTimersByTimeAsync(39);

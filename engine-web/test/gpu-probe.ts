@@ -1,11 +1,7 @@
 import type { MaskCompositor } from '../src/index.js';
 import type { Surface } from '../src/contract.js';
+import { base, rect, unchanged } from './mask-fixture.js';
 
-const base = {
-	token: 1,
-	generation: 1,
-	nextChangeAtMs: null,
-};
 const mask = {
 	...base,
 	kind: 'frame' as const,
@@ -19,7 +15,6 @@ const mask = {
 		pixels: new Uint8Array([255]),
 	}],
 };
-const unchanged = { ...base, kind: 'unchanged' as const };
 
 function testAlpha(overlay: MaskCompositor, context: WebGL2RenderingContext |
 	CanvasRenderingContext2D) {
@@ -47,23 +42,12 @@ function testAlpha(overlay: MaskCompositor, context: WebGL2RenderingContext |
 		throw Error('The previous mask survived a clear');
 }
 
-const solid = (x: number, y: number, width: number,
-	height: number, colour: number) =>
-	({
-		x,
-		y,
-		width,
-		height,
-		colour,
-		pixels: new Uint8Array(width * height).fill(255),
-	});
-
 function checkClipping(overlay: MaskCompositor, gl: WebGL2RenderingContext) {
 	overlay.paint({ ...mask, images: [
-		solid(-1, -1, 4, 4, 0xff000000),
-		solid(2, 1, 3, 3, 0x00ff007f),
-		solid(12, 12, 6, 6, 0x0000ff00),
-		solid(16, 1, 2, 2, 0xffffffff),
+		rect(-1, -1, 4, 4, 0xff000000),
+		rect(2, 1, 3, 3, 0x00ff007f),
+		rect(12, 12, 6, 6, 0x0000ff00),
+		rect(16, 1, 2, 2, 0xffffffff),
 	] });
 
 	const pixel = (x: number, y: number) => {
@@ -79,7 +63,7 @@ function checkClipping(overlay: MaskCompositor, gl: WebGL2RenderingContext) {
 		pixel(6, 6) !== '0,0,0,0' || pixel(15, 15) !== '0,0,255,255')
 		throw Error('Clipped or translucent overlay blended incorrectly');
 
-	overlay.paint({ ...mask, images: [solid(2, 1, 3, 3, 0x00ff007f)] });
+	overlay.paint({ ...mask, images: [rect(2, 1, 3, 3, 0x00ff007f)] });
 
 	if (pixel(2, 1) !== '0,128,0,128' || pixel(15, 15) !== '0,0,0,0')
 		throw Error('Previous mask leaked into a transparent frame');

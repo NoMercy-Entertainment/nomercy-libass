@@ -1,26 +1,13 @@
-import { checkStraightAlpha } from './straight-alpha.ts';
-import { checkCanvasTiles, testSurface } from './canvas-tiles.ts';
-import { checkFallbackSize } from './fallback-size.ts';
-import { checkOverlayTransitions } from './overlay-transitions.ts';
+import { testSurface } from './surface.ts';
+import { checkFallbackSize, checkOverlays } from './browser-checks.ts';
+import { probes } from './browser-probes.ts';
 import { createServer, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { chromium, firefox } from 'playwright';
-import ts from 'typescript';
 
 const root = resolve('dist');
 const types = new Map([['.js', 'text/javascript'], ['.wasm', 'application/wasm']]);
-const probes = new Map<string, string>();
-
-for (const name of ['gpu-probe', 'chunk-probe', 'pixel-comparison']) {
-	const source = await readFile('test/' + name + '.ts', 'utf8');
-
-	const script = ts.transpileModule(source, {
-		compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-	});
-
-	probes.set('/' + name + '.js', script.outputText);
-}
 
 function emptyResponse(res: ServerResponse) {
 	res.writeHead(204);
@@ -94,13 +81,11 @@ try {
 
 	await page.goto('http://127.0.0.1:' + address.port);
 	await checkFallbackSize(page);
-	await checkCanvasTiles(page);
-	await checkStraightAlpha(page, gpu);
-	await checkOverlayTransitions(page);
+	await checkOverlays(page, gpu);
 
 	if (gpu) {
 		await page.evaluate(async ({ surface, small }) => {
-			const path = '/gpu-probe.js';
+			const path = '/checks/gpu-probe.js';
 			const probe: typeof import('./gpu-probe.ts') = await import(path);
 
 			await probe.checkGpu(surface, small);
@@ -118,7 +103,7 @@ try {
 		const text = await readFile('../conformance/cases/' + name + '.ass', 'utf8');
 		const baseline = await readFile('../engine-kmp/build/conformance/' + name + '-' + rate + '.txt', 'utf8');
 		const actual = await page.evaluate(async (input) => {
-			const path = '/chunk-probe.js';
+			const path = '/checks/chunk-probe.js';
 			const probe: typeof import('./chunk-probe.ts') = await import(path);
 
 			return probe.checkChunk(input);

@@ -6,7 +6,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 // -----------------------------------------------------------------------------
 
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import { readFontFamilyNames } from '../src/fonts/font-names.js';
 
 interface NameRecord {
@@ -15,20 +15,21 @@ interface NameRecord {
 	value: string;
 }
 
+function encode(record: NameRecord) {
+	const bytes = record.platformId === 1
+		? Uint8Array.from(record.value, (char) =>
+				char.charCodeAt(0) & 0xFF)
+		: Uint8Array.from(
+				record.value.split('').flatMap((char) => [char.charCodeAt(0) >> 8,
+					char.charCodeAt(0) & 0xFF]),
+			);
+
+	return { ...record, bytes };
+}
+
 /** Builds the smallest SFNT that carries a real `name` table. */
 function buildFont(records: NameRecord[]): ArrayBuffer {
-	const encoded = records.map((record) => {
-		const bytes = record.platformId === 1
-			? Uint8Array.from(record.value, (char) =>
-					char.charCodeAt(0) & 0xFF)
-			: Uint8Array.from(
-					record.value.split('').flatMap((char) => [char.charCodeAt(0) >> 8,
-						char.charCodeAt(0) & 0xFF]),
-				);
-
-		return { ...record, bytes };
-	});
-
+	const encoded = records.map(encode);
 	const storage = encoded.reduce((total, record) => total + record.bytes.length, 0);
 	const nameTableLength = 6 + encoded.length * 12 + storage;
 	const nameOffset = 12 + 16;
@@ -68,61 +69,59 @@ function buildFont(records: NameRecord[]): ArrayBuffer {
 	return buffer;
 }
 
-describe('readFontFamilyNames', () => {
-	it('reads the declared family, not the filename — the wrong-subtitle-font bug', () => {
-		// Slime S01E01 ships Gandhisans-Bold.otf, and its styles ask for
-		// "Gandhi Sans". Keying the libass map by basename resolved nothing, so
-		// every line rendered in an arbitrary attached face.
-		const font = buildFont([
-			{
-				platformId: 3,
-				nameId: 1,
-				value: 'Gandhi Sans',
-			},
-			{
-				platformId: 3,
-				nameId: 4,
-				value: 'Gandhi Sans Bold',
-			},
-		]);
+it('reads the declared family, not the filename — the wrong-subtitle-font bug', () => {
+	// Slime S01E01 ships Gandhisans-Bold.otf, and its styles ask for
+	// "Gandhi Sans". Keying the libass map by basename resolved nothing, so
+	// every line rendered in an arbitrary attached face.
+	const font = buildFont([
+		{
+			platformId: 3,
+			nameId: 1,
+			value: 'Gandhi Sans',
+		},
+		{
+			platformId: 3,
+			nameId: 4,
+			value: 'Gandhi Sans Bold',
+		},
+	]);
 
-		expect(readFontFamilyNames(font)).toContain('gandhi sans');
-	});
+	expect(readFontFamilyNames(font)).toContain('gandhi sans');
+});
 
-	it('registers the typographic family so a weight-split family still resolves', () => {
-		const font = buildFont([
-			{
-				platformId: 3,
-				nameId: 1,
-				value: 'PT Sans Narrow Bold',
-			},
-			{
-				platformId: 3,
-				nameId: 16,
-				value: 'PT Sans Narrow',
-			},
-		]);
+it('registers the typographic family so a weight-split family still resolves', () => {
+	const font = buildFont([
+		{
+			platformId: 3,
+			nameId: 1,
+			value: 'PT Sans Narrow Bold',
+		},
+		{
+			platformId: 3,
+			nameId: 16,
+			value: 'PT Sans Narrow',
+		},
+	]);
 
-		expect(readFontFamilyNames(font)).toEqual(
-			expect.arrayContaining(['pt sans narrow bold', 'pt sans narrow']),
-		);
-	});
+	expect(readFontFamilyNames(font)).toEqual(
+		expect.arrayContaining(['pt sans narrow bold', 'pt sans narrow']),
+	);
+});
 
-	it('recovers a UTF-16 name mislabelled as a Macintosh record', () => {
-		// Pixelade.ttf declares its name as UTF-16BE under platform 1, which a
-		// byte-wise decode turns into "P i x e l a d e".
-		const font = buildFont([
-			{
-				platformId: 1,
-				nameId: 1,
-				value: '\0P\0i\0x\0e\0l\0a\0d\0e',
-			},
-		]);
+it('recovers a UTF-16 name mislabelled as a Macintosh record', () => {
+	// Pixelade.ttf declares its name as UTF-16BE under platform 1, which a
+	// byte-wise decode turns into "P i x e l a d e".
+	const font = buildFont([
+		{
+			platformId: 1,
+			nameId: 1,
+			value: '\0P\0i\0x\0e\0l\0a\0d\0e',
+		},
+	]);
 
-		expect(readFontFamilyNames(font)).toContain('pixelade');
-	});
+	expect(readFontFamilyNames(font)).toContain('pixelade');
+});
 
-	it('returns nothing for a buffer that is not a font', () => {
-		expect(readFontFamilyNames(new Uint8Array([1, 2, 3, 4]).buffer)).toEqual([]);
-	});
+it('returns nothing for a buffer that is not a font', () => {
+	expect(readFontFamilyNames(new Uint8Array([1, 2, 3, 4]).buffer)).toEqual([]);
 });

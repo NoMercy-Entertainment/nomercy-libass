@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { build, createServer, preview } from 'vite';
 
 const files = ['renderer.js', 'nomercy-libass-worker.js', 'nomercy-libass-worker.wasm',
@@ -72,6 +72,20 @@ function requested(seen: Set<string>, production: boolean) {
 	return assets;
 }
 
+async function checkPainted(page: Page) {
+	const painted = await page.locator('canvas').evaluate((element) => {
+		if (!(element instanceof HTMLCanvasElement))
+			return false;
+
+		const pixels = element.getContext('2d')?.getImageData(0, 0, element.width, element.height);
+
+		return pixels?.data.some((value, index) => index % 4 === 3 && value > 0);
+	});
+
+	if (!painted)
+		throw Error('Empty subtitle');
+}
+
 async function check(browser: Browser, url: string, production: boolean) {
 	const page = await browser.newPage();
 	const seen = new Set<string>();
@@ -95,17 +109,7 @@ async function check(browser: Browser, url: string, production: boolean) {
 		if (title !== 'painted')
 			throw Error(title);
 
-		const painted = await page.locator('canvas').evaluate((element) => {
-			if (!(element instanceof HTMLCanvasElement))
-				return false;
-
-			const pixels = element.getContext('2d')?.getImageData(0, 0, element.width, element.height);
-
-			return pixels?.data.some((value, index) => index % 4 === 3 && value > 0);
-		});
-
-		if (!painted)
-			throw Error('Empty subtitle');
+		await checkPainted(page);
 
 		const assets = requested(seen, production);
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { createLibassEngine } from '../src/engine.js';
-import { testSurface } from './canvas-tiles.ts';
+import { testSurface } from './surface.ts';
 import { ready, time, track, workerAt } from './fake-worker.js';
 
 const rows = readFileSync('../contract/cases/timing/schedule.txt', 'utf8')

@@ -30,7 +30,7 @@ it('leaves bundled asset versions to the bundler', () => {
 	}
 });
 
-it('correlates concurrent requests and rejects outstanding work on teardown', async () => {
+function installWorker() {
 	class WorkerMock {
 		postMessage = vi.fn();
 		terminate = vi.fn();
@@ -44,6 +44,11 @@ it('correlates concurrent requests and rejects outstanding work on teardown', as
 		}
 	});
 
+	return worker;
+}
+
+it('correlates concurrent requests and rejects outstanding work on teardown', async () => {
+	const worker = installWorker();
 	const assets = workerFiles(new URL('https://example.test/worker.js'));
 	const bridge = new Bridge(assets);
 	const requests = Array.from({ length: 60 }, () =>
@@ -122,18 +127,23 @@ it('clears reused RGBA storage and respects the combined frame budget', () => {
 
 	expect(small.bytes.buffer.byteLength).toBe(8);
 	expect(prepareCanvas([image], plan, 9)).toBeUndefined();
-	const large = {
-		...image,
+});
+
+it('declines a full HD canvas allocation even with a larger frame budget', () => {
+	const plan = {
 		width: 1920,
 		height: 1080,
-		pixels: new Uint8Array(1920 * 1080),
+		truncate: false,
+	};
+	const large = {
+		...plan,
+		x: 0,
+		y: 0,
+		colour: 0x2468ac00,
+		pixels: new Uint8Array(plan.width * plan.height),
 	};
 
-	expect(prepareCanvas([large], {
-		...plan,
-		width: 1920,
-		height: 1080,
-	}, 32 << 20)).toBeUndefined();
+	expect(prepareCanvas([large], plan, 32 << 20)).toBeUndefined();
 });
 
 it('rejects invalid optional canvas data without changing raw-only replies', () => {

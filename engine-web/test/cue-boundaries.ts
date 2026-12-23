@@ -1,4 +1,4 @@
-import { testSurface } from './canvas-tiles.ts';
+import { testSurface } from './surface.ts';
 import { deepStrictEqual } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
@@ -74,12 +74,19 @@ export async function checkCueBoundaries(page: Page) {
 		text: await readFile(root + 'short-lines.ass', 'utf8'),
 		surface: testSurface(320, 180),
 	};
-	const { positions, count } = await page.evaluate(replay, input);
+	const session = await page.evaluateHandle(start, input.entry);
 
-	deepStrictEqual(positions.slice(timeline.length), [10, null, null, 10]);
-	deepStrictEqual(count, 4);
-	console.log('Two bursts of 50 seeks rendered four boundary masks or clears');
-	checkPositions(timeline, positions);
+	try {
+		const { positions, count } = await session.evaluate(replay, input);
+
+		deepStrictEqual(positions.slice(timeline.length), [10, null, null, 10]);
+		deepStrictEqual(count, 4);
+		console.log('Two bursts of 50 seeks rendered four boundary masks or clears');
+		checkPositions(timeline, positions);
+	} finally {
+		await session.evaluate(({ engine }) => engine.close());
+		await session.dispose();
+	}
 }
 
 function checkPositions(timeline: Replay['timeline'], positions: (number | null)[]) {
@@ -110,7 +117,7 @@ type Replay = {
 	surface: ReturnType<typeof testSurface>;
 };
 
-async function replay({ timeline, groups, text, surface, entry }: Replay) {
+async function start(entry: string) {
 	const api: typeof import('../src/index.js') = await import(entry);
 	const engine = await api.createLibassEngine();
 	const positions: (number | null)[] = [];
@@ -133,31 +140,38 @@ async function replay({ timeline, groups, text, surface, entry }: Replay) {
 		positions.push(visible);
 	};
 
-	try {
-		engine.setSurface(surface);
-		await engine.loadTrack({ id: 'short', source: { kind: 'text', text } });
+	return {
+		engine,
+		record,
+		positions,
+	};
+}
 
-		for (const time of timeline) {
-			if (time.limit) {
-				engine.setTargetFps(time.limit);
-			}
+async function replay(session: Awaited<ReturnType<typeof start>>,
+	{ timeline, groups, text, surface }: Replay) {
+	const { engine, record, positions } = session;
 
-			record(await engine.render(time));
+	engine.setSurface(surface);
+	await engine.loadTrack({ id: 'short', source: { kind: 'text', text } });
+
+	for (const time of timeline) {
+		if (time.limit) {
+			engine.setTargetFps(time.limit);
 		}
 
-		const before = engine.stats().frames;
-
-		for (const group of groups) {
-			const frames = await Promise.all(group.map((time) => engine.render(time)));
-
-			if (frames.slice(1, -1).some((frame) => frame.kind !== 'unchanged'))
-				throw Error('A superseded seek reached the compositor');
-
-			frames.filter((_frame, i) => i === 0 || i === frames.length - 1).forEach(record);
-		}
-
-		return { positions, count: engine.stats().frames - before };
-	} finally {
-		await engine.close();
+		record(await engine.render(time));
 	}
+
+	const before = engine.stats().frames;
+
+	for (const group of groups) {
+		const frames = await Promise.all(group.map((time) => engine.render(time)));
+
+		if (frames.slice(1, -1).some((frame) => frame.kind !== 'unchanged'))
+			throw Error('A superseded seek reached the compositor');
+
+		frames.filter((_frame, i) => i === 0 || i === frames.length - 1).forEach(record);
+	}
+
+	return { positions, count: engine.stats().frames - before };
 }

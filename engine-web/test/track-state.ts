@@ -1,5 +1,5 @@
 import expected from '../../contract/cases/lifecycle/track-state.json' with { type: 'json' };
-import { testSurface } from './canvas-tiles.ts';
+import { testSurface } from './surface.ts';
 import { deepStrictEqual } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
@@ -8,10 +8,22 @@ const cases = '../contract/cases/';
 
 export async function checkTrackState(page: Page) {
 	const text = await readFile(cases + 'timing/short-lines.ass', 'utf8');
-	const session = await page.evaluateHandle(open, '/index.js');
+	const time = {
+		mediaTimeMs: 30,
+		rate: 1,
+		discontinuity: 0,
+	};
+	const session = await page.evaluateHandle(open, { entry: '/index.js', time });
 
 	try {
-		const observed = await session.evaluate(observe, { text, surface: testSurface(320, 180) });
+		const initial = await session.evaluate(observe, { text, surface: testSurface(320, 180) });
+		const rates = await session.evaluate(checkRates);
+		const recovery = await session.evaluate(replace, text);
+		const observed = {
+			...initial,
+			...rates,
+			...recovery,
+		};
 
 		deepStrictEqual(observed, expected);
 		console.log('contract/cases/lifecycle/track-state passed', observed);
@@ -26,14 +38,11 @@ type Input = {
 	surface: ReturnType<typeof testSurface>;
 };
 
-async function open(entry: string) {
+type Start = { entry: string; time: import('../src/contract.js').PresentationTime };
+
+async function open({ entry, time }: Start) {
 	const { createLibassEngine, RendererError }: typeof import('../src/index.js') = await import(entry);
 	const engine = await createLibassEngine();
-	const time = {
-		mediaTimeMs: 30,
-		rate: 1,
-		discontinuity: 0,
-	};
 	const load = (script: string) => engine.loadTrack({ id: 'cue', source: { kind: 'text', text: script } });
 
 	const failure = async (script: string) => {
@@ -70,8 +79,9 @@ async function open(entry: string) {
 	};
 }
 
-async function observe(session: Awaited<ReturnType<typeof open>>, { text, surface }: Input) {
-	const { engine, time, load, failure, kind } = session;
+type Session = Awaited<ReturnType<typeof open>>;
+
+async function observe({ engine, load, kind }: Session, { text, surface }: Input) {
 	const result: Partial<typeof expected> = {};
 
 	result.beforeLoad = await kind();
@@ -89,6 +99,11 @@ async function observe(session: Awaited<ReturnType<typeof open>>, { text, surfac
 	engine.setSurface(surface);
 	await load(text);
 	result.afterSurfaceAndLoad = await kind();
+
+	return result;
+}
+
+async function checkRates({ engine, time }: Session) {
 	const before = engine.stats().frames;
 	let notices = 0;
 
@@ -103,8 +118,12 @@ async function observe(session: Awaited<ReturnType<typeof open>>, { text, surfac
 		await engine.render({ ...time, mediaTimeMs: 31 });
 	}
 
-	result.uncappedDraws = engine.stats().frames - before;
-	result.invalidRateNotices = notices;
+	return { uncappedDraws: engine.stats().frames - before, invalidRateNotices: notices };
+}
+
+async function replace({ engine, failure, load, kind }: Session, text: string) {
+	const result: Partial<typeof expected> = {};
+
 	result.replacementError = await failure('plain text');
 	result.afterReplacementFailure = await kind();
 	await load(text);

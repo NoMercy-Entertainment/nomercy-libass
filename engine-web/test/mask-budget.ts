@@ -1,90 +1,101 @@
-import { readFile } from 'node:fs/promises';
-import type { Page } from 'playwright';
-import { testSurface } from './canvas-tiles.ts';
+import { testSurface } from './surface.js';
 
-export async function checkMaskBudget(page: Page) {
-	const text = await readFile('../conformance/cases/memory/frame-cap.ass', 'utf8');
+const path = '/index.js';
+const { createLibassEngine, MaskCompositor }: typeof import('../src/index.js') = await import(path);
 
-	await page.evaluate(async ({ text, surface }) => {
-		const path = '/index.js';
-		const { createLibassEngine, MaskCompositor }: typeof import('../src/index.js') = await import(path);
-		const track = { id: 'masks', source: { kind: 'text' as const, text } };
+function checkSize(canvas: HTMLCanvasElement | null, width: number) {
+	if (!canvas || canvas.width !== width || canvas.style.width !== '320px' ||
+		canvas.height !== width * 9 / 16 || canvas.style.height !== '180px')
+		throw Error('Wrong mask dimensions at ' + width);
+}
 
-		async function run(maxFrameMaskBytes: number, expectedWidth: number) {
-			const engine = await createLibassEngine({ governor: { maxFrameMaskBytes } });
-			const overlay = new MaskCompositor(document.body, false);
-			const canvas = document.querySelector<HTMLCanvasElement>('canvas.nomercy-libass-box');
-			const errors: number[] = [];
-			const notices: string[] = [];
+function painter(engine: import('../src/contract.js').TrackRenderer,
+	overlay: import('../src/index.js').MaskCompositor, canvas: HTMLCanvasElement | null) {
+	return async (mediaTimeMs: number, expected: string) => {
+		const frame = await engine.render({
+			mediaTimeMs,
+			rate: 0,
+			discontinuity: 0,
+		});
 
-			engine.on('error', (error) =>
-				errors.push(error.id));
+		overlay.paint(frame);
 
-			engine.on('diagnostic', (event) =>
-				notices.push(event.code));
+		const pixel = canvas?.getContext('2d')?.getImageData(2, 2, 1, 1);
 
-			engine.setSurface(surface);
-			overlay.setSurface(surface);
+		if (pixel?.data.join() !== expected)
+			throw Error('Wrong paused mask at ' + mediaTimeMs + ': ' + pixel?.data.join());
+	};
+}
 
-			async function paint(mediaTimeMs: number, expected: string) {
-				const frame = await engine.render({
-					mediaTimeMs,
-					rate: 0,
-					discontinuity: 0,
-				});
+async function setup(maxFrameMaskBytes: number) {
+	const engine = await createLibassEngine({ governor: { maxFrameMaskBytes } });
+	const surface = testSurface(320, 180);
+	const overlay = new MaskCompositor(document.body, false);
+	const canvas = document.querySelector<HTMLCanvasElement>('canvas.nomercy-libass-box');
+	const errors: number[] = [];
+	const notices: string[] = [];
 
-				overlay.paint(frame);
+	engine.on('error', (error) =>
+		errors.push(error.id));
 
-				const pixel = canvas?.getContext('2d')?.getImageData(2, 2, 1, 1);
+	engine.on('diagnostic', (event) =>
+		notices.push(event.code));
 
-				if (pixel?.data.join() !== expected)
-					throw Error('Wrong paused mask at ' + mediaTimeMs + ': ' + pixel?.data.join());
-			}
+	engine.setSurface(surface);
+	overlay.setSurface(surface);
 
-			try {
-				await engine.loadTrack(track);
-				await paint(999, '255,0,0,255');
+	const paint = painter(engine, overlay, canvas);
 
-				if (expectedWidth) {
-					await paint(1000, '0,255,0,255');
-					checkSize(canvas, expectedWidth);
-					const edge = canvas?.getContext('2d')?.getImageData(expectedWidth - 3, canvas.height - 3, 1, 1);
+	return {
+		engine,
+		overlay,
+		canvas,
+		errors,
+		notices,
+		paint,
+	};
+}
 
-					if (edge?.data.join() !== '0,255,0,255')
-						throw Error('Reduced mask did not cover the expected area');
+async function run(text: string, maxFrameMaskBytes: number, expectedWidth: number) {
+	const track = { id: 'masks', source: { kind: 'text' as const, text } };
+	const { engine, overlay, canvas, errors, notices, paint } = await setup(maxFrameMaskBytes);
 
-					await paint(1999, '0,255,0,255');
-					await paint(2000, '0,0,0,0');
-				} else {
-					await paint(1000, '0,0,0,0');
-					await paint(1000, '0,0,0,0');
+	try {
+		await engine.loadTrack(track);
+		await paint(999, '255,0,0,255');
 
-					if (engine.state() !== 'failed' || errors.pop() !== 7109)
-						throw Error('Expected one terminal mask allocation failure');
-				}
+		if (expectedWidth) {
+			await paint(1000, '0,255,0,255');
+			checkSize(canvas, expectedWidth);
+			const edge = canvas?.getContext('2d')?.getImageData(expectedWidth - 3, canvas.height - 3, 1, 1);
 
-				if (errors.length || notices.filter((item) => item === 'memory/frame-over-cap').length !== 1)
-					throw Error('Unexpected mask diagnostics ' + notices.join());
+			if (edge?.data.join() !== '0,255,0,255')
+				throw Error('Reduced mask did not cover the expected area');
 
-				await engine.loadTrack(track);
-				await paint(999, '255,0,0,255');
-				checkSize(canvas, 320);
-			} finally {
-				overlay.dispose();
-				await engine.close();
-			}
+			await paint(1999, '0,255,0,255');
+			await paint(2000, '0,0,0,0');
+		} else {
+			await paint(1000, '0,0,0,0');
+			await paint(1000, '0,0,0,0');
+
+			if (engine.state() !== 'failed' || errors.pop() !== 7109)
+				throw Error('Expected one terminal mask allocation failure');
 		}
 
-		function checkSize(canvas: HTMLCanvasElement | null, width: number) {
-			if (!canvas || canvas.width !== width || canvas.style.width !== '320px' ||
-				canvas.height !== width * 9 / 16 || canvas.style.height !== '180px')
-				throw Error('Wrong mask dimensions at ' + width);
-		}
+		if (errors.length || notices.filter((item) => item === 'memory/frame-over-cap').length !== 1)
+			throw Error('Unexpected mask diagnostics ' + notices.join());
 
-		await run(40000, 240);
-		await run(20000, 160);
-		await run(5000, 0);
-	}, { text, surface: testSurface(320, 180) });
+		await engine.loadTrack(track);
+		await paint(999, '255,0,0,255');
+		checkSize(canvas, 320);
+	} finally {
+		overlay.dispose();
+		await engine.close();
+	}
+}
 
-	console.log('Mask budget: 75%, 50%, terminal clear and paused reload verified');
+export async function checkMaskBudget(text: string) {
+	await run(text, 40000, 240);
+	await run(text, 20000, 160);
+	await run(text, 5000, 0);
 }
