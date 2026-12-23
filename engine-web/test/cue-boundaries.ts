@@ -1,4 +1,5 @@
 import { testSurface } from './canvas-tiles.ts';
+import { deepStrictEqual } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
 
@@ -43,6 +44,17 @@ function expectedX(ms: number) {
 		: 10 + cue;
 }
 
+function bursts(timeline: Replay['timeline']) {
+	// Start at the first cue and finish at its exact end, then reverse.
+	const forward = timeline.slice(-50);
+
+	forward.push(...forward.splice(1, 1));
+	let discontinuity = 100;
+
+	return [forward, forward.slice().reverse()].map((group) =>
+		group.map((time) => ({ ...time, discontinuity: ++discontinuity })));
+}
+
 export async function checkCueBoundaries(page: Page) {
 	let cap = 0;
 	const timeline = (await samples()).map((time) => {
@@ -56,11 +68,21 @@ export async function checkCueBoundaries(page: Page) {
 		return { ...time, limit: change && limit };
 	});
 	const input = {
+		entry: '/index.js',
 		timeline,
+		groups: bursts(timeline),
 		text: await readFile(root + 'short-lines.ass', 'utf8'),
 		surface: testSurface(320, 180),
 	};
-	const positions = await page.evaluate(replay, input);
+	const { positions, count } = await page.evaluate(replay, input);
+
+	deepStrictEqual(positions.slice(timeline.length), [10, null, null, 10]);
+	deepStrictEqual(count, 4);
+	console.log('Two bursts of 50 seeks rendered four boundary masks or clears');
+	checkPositions(timeline, positions);
+}
+
+function checkPositions(timeline: Replay['timeline'], positions: (number | null)[]) {
 	const seen = new Set<string>();
 
 	for (const [index, time] of timeline.entries()) {
@@ -81,17 +103,35 @@ export async function checkCueBoundaries(page: Page) {
 }
 
 type Replay = {
+	entry: string;
+	groups: Replay['timeline'][];
 	timeline: (import('../src/contract.js').PresentationTime & { limit: number | false })[];
 	text: string;
 	surface: ReturnType<typeof testSurface>;
 };
 
-async function replay({ timeline, text, surface }: Replay) {
-	const entry = '/index.js';
+async function replay({ timeline, groups, text, surface, entry }: Replay) {
 	const api: typeof import('../src/index.js') = await import(entry);
 	const engine = await api.createLibassEngine();
 	const positions: (number | null)[] = [];
 	let visible: number | null = null;
+
+	const record = (frame: import('../src/contract.js').RenderedFrame) => {
+		if (frame.kind === 'frame') {
+			const [mask] = frame.images;
+			const first = mask?.pixels.findIndex((coverage) => coverage >= 128);
+
+			visible = frame.images.length === 1 && mask && first !== undefined && first >= 0
+				? mask.x + first % mask.width
+				: -1;
+		} else if (frame.kind === 'empty') {
+			visible = null;
+		} else if (frame.kind !== 'unchanged') {
+			throw Error('Unexpected held frame');
+		}
+
+		positions.push(visible);
+	};
 
 	try {
 		engine.setSurface(surface);
@@ -102,25 +142,21 @@ async function replay({ timeline, text, surface }: Replay) {
 				engine.setTargetFps(time.limit);
 			}
 
-			const frame = await engine.render(time);
-
-			if (frame.kind === 'frame') {
-				const [mask] = frame.images;
-				const first = mask?.pixels.findIndex((coverage) => coverage >= 128);
-
-				visible = frame.images.length === 1 && mask && first !== undefined && first >= 0
-					? mask.x + first % mask.width
-					: -1;
-			} else if (frame.kind === 'empty') {
-				visible = null;
-			} else if (frame.kind !== 'unchanged') {
-				throw Error('Frame held at ' + time.mediaTimeMs);
-			}
-
-			positions.push(visible);
+			record(await engine.render(time));
 		}
 
-		return positions;
+		const before = engine.stats().frames;
+
+		for (const group of groups) {
+			const frames = await Promise.all(group.map((time) => engine.render(time)));
+
+			if (frames.slice(1, -1).some((frame) => frame.kind !== 'unchanged'))
+				throw Error('A superseded seek reached the compositor');
+
+			frames.filter((_frame, i) => i === 0 || i === frames.length - 1).forEach(record);
+		}
+
+		return { positions, count: engine.stats().frames - before };
 	} finally {
 		await engine.close();
 	}
