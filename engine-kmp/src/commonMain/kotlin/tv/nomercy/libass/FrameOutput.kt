@@ -62,8 +62,9 @@ internal class FrameOutput(
 	}
 
 	fun setTargetFps(fps: Double?) {
-		targetFps = fps?.takeIf { it > 0 }
+		targetFps = fps?.takeIf { it.isFinite() && it > 0 }
 		invalidate()
+		if (fps != null && targetFps == null) diagnostic("libass:ctx.fps/invalid")
 	}
 
 	private fun configure(

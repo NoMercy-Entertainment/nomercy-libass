@@ -3,6 +3,7 @@ import { checkMaskBudget } from './mask-budget.ts';
 import { checkStraightAlpha } from './straight-alpha.ts';
 import { checkMatrixColor } from './matrix-color.ts';
 import { checkWorkerStartup, serve } from './worker-startup.ts';
+import { checkTrackState } from './track-state.ts';
 import { checkCueBoundaries } from './cue-boundaries.ts';
 import { checkCanvasTiles } from './canvas-tiles.ts';
 import { checkFallbackSize } from './fallback-size.ts';
@@ -178,6 +179,7 @@ try {
 		await checkStraightAlpha(page, false);
 		await checkOverlayTransitions(page);
 		await checkCueBoundaries(page);
+		await checkTrackState(page);
 		failNextFallback();
 		await checkWorkerStartup(page, fixture);
 	} finally {

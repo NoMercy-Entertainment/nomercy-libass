@@ -82,20 +82,20 @@ internal class AppleAssRenderer(
 
 	override fun loadTrackBytes(content: ByteArray) {
 		if (released) return
-		val header: String = content.assHeader()
-		// Check structure before entering the native parser.
-		if (!looksLikeAssScript(header)) {
-			trackBytes = null
-			disposeTrack()
-			return
-		}
+		disposeTrack()
+		trackBytes = null
+		val header = content.assHeader()
+		if (!looksLikeAssScript(header)) return
+		// A refused replacement must not leave the old mask or retry parsing on every draw.
+		trackBytes = content
+		if (activeTrack() == null) return
 		fallback.select(header)
 		fontsDirty = renderer != null
-		trackBytes = content
 		geometry.prime(header)
-		disposeTrack()
 		renderer?.let(geometry::applySize)
 	}
+
+	override fun hasTrack(): Boolean = trackBytes != null
 
 	override fun storageSize(): AssSize? = geometry.storageSize()
 
@@ -125,9 +125,8 @@ internal class AppleAssRenderer(
 
 	override fun render(timeMillis: Long): AssFrame? {
 		val fontsChanged = fontsDirty
-		val target = if (released) null else activeRenderer()
-		val loaded = if (target == null) null else activeTrack()
-		if (target == null || loaded == null) return null
+		val loaded = activeTrack() ?: return null
+		val target = activeRenderer() ?: return null
 
 		return memScoped {
 			val changed = alloc<IntVar>()
@@ -166,15 +165,15 @@ internal class AppleAssRenderer(
 
 	private fun activeTrack(): CPointer<ASS_Track>? {
 		track?.let { return it }
-
-		val content = trackBytes?.takeIf { it.isNotEmpty() } ?: return null
-
-		val loaded: CPointer<ASS_Track>? =
+		// clearFonts frees the native track. Restore from the same UTF-8 bytes only once.
+		val content = trackBytes ?: return null
+		trackBytes = null
+		track =
 			memScoped {
 				ass_read_memory(library, content.refTo(0), content.size.toULong(), null)
 			}
-		track = loaded
-		return loaded
+		if (track != null) trackBytes = content
+		return track
 	}
 
 	private fun disposeTrack() {

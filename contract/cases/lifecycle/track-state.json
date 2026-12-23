@@ -1,0 +1,14 @@
+{
+  "beforeLoad": "empty",
+  "beforeSurface": "surface-too-small",
+  "afterClear": "empty",
+  "clearIdempotent": true,
+  "afterSurfaceAndLoad": "frame",
+  "invalidRateNotices": 2,
+  "uncappedDraws": 4,
+  "afterReplacementFailure": "empty",
+  "replacementError": 7104,
+  "afterRecovery": "frame",
+  "afterClose": "empty",
+  "closedError": 7107
+}

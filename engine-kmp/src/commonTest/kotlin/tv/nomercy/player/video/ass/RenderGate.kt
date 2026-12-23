@@ -10,6 +10,7 @@ package tv.nomercy.player.video.ass
 
 import tv.nomercy.player.video.subtitles.AssRenderer
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -78,20 +79,31 @@ internal fun AssRenderer.verifyReleased() {
 // explicitly because its bundled fallback is read from a file.
 internal fun AssRenderer.verifyNativeBindings(attachment: ByteArray? = null) {
 	try {
+		assertFalse(hasTrack(), "a new renderer cannot have an active track")
 		if (attachment != null) addFont("DejaVu Sans.ttf", attachment)
 		loadTrack(skeletonAss("DejaVu Sans"))
+		assertTrue(hasTrack(), "a valid track must be active before the first draw")
 		storageSize(GATE_WIDTH, GATE_HEIGHT)
 		frameSize(GATE_WIDTH, GATE_HEIGHT)
 		val original = visibleWidth()
 		fontScale(2.0)
 		assertTrue(visibleWidth() > original, "font scale did not reach libass")
 		clearFonts()
+		assertTrue(hasTrack(), "a font reset must preserve the accepted script")
 		fontScale(1.0)
 		assertTrue(visibleWidth() > 0, "the track did not survive the font reset")
 		assertTrue(assertNotNull(render(CUE_END_MS)).images.isEmpty())
+		loadTrack("[Script Info]\n[Events]\n")
+		assertFalse(hasTrack(), "libass rejected a script without a style section")
+		assertEquals(null, render(INSIDE_CUE_MILLIS))
+		loadTrack(skeletonAss())
+		assertTrue(visibleWidth() > 0, "a valid replacement did not render")
+		loadTrack("")
+		assertFalse(hasTrack(), "a cleared track remained active")
 	} finally {
 		release()
 	}
+	assertFalse(hasTrack(), "a released renderer retained its track")
 }
 
 private fun AssRenderer.visibleWidth(): Int =
