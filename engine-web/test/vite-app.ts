@@ -12,6 +12,7 @@ function checkPixels(expected: 'left' | 'right' | 'empty', time: number) {
 		throw Error('Missing subtitle surface');
 
 	const width = canvas.width / 2;
+
 	const visible = (x: number) => {
 		const pixels = context.getImageData(x, 0, width, canvas.height);
 
@@ -24,7 +25,11 @@ function checkPixels(expected: 'left' | 'right' | 'empty', time: number) {
 
 async function checkTiming(engine: TrackRenderer, layer: MaskCompositor) {
 	const sample = async (mediaTimeMs: number, rate: number, discontinuity: number) => {
-		const frame = await engine.render({ mediaTimeMs, rate, discontinuity });
+		const frame = await engine.render({
+			mediaTimeMs,
+			rate,
+			discontinuity,
+		});
 
 		layer.paint(frame);
 	};
