@@ -349,8 +349,33 @@ jobs:
             native/build/dist/*.zip
             native/build/dist/*.zip.sha256
           if-no-files-found: error
+
+  # The packaging host has both SDKs but lacks the tvOS simulator runtime.
+  # Use the same image as the player's Apple subtitle tests.
+  apple-simulators:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: libass-*
+          merge-multiple: true
+          path: native/build/dist
       - name: Exercise the Apple libass bindings on both simulators
         run: |
+          . native/versions.env
+          python3 native/scripts/stage.py --version "$LIBASS_PAYLOAD_VERSION" --verify-checksums
           bash gradlew --no-daemon --continue \
             :engine-kmp:iosSimulatorArm64Test --tests 'tv.nomercy.player.video.ass.AppleAssRenderGateTest' \
             :engine-kmp:tvosSimulatorArm64Test --tests 'tv.nomercy.player.video.ass.AppleAssRenderGateTest'
@@ -378,7 +403,7 @@ jobs:
   # builds; a tag is what ships.
   publish:
     timeout-minutes: 7200
-    needs: [checks, packages]
+    needs: [checks, packages, apple-simulators]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
