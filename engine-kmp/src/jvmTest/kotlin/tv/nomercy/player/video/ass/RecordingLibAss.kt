@@ -42,7 +42,7 @@ internal class RecordingLibAss(
 	override fun assReadMemory(
 		library: Pointer,
 		buf: ByteArray,
-		bufSize: Int,
+		bufSize: SizeT,
 		codepage: String?,
 	): Pointer? {
 		history += PARSE_TRACK

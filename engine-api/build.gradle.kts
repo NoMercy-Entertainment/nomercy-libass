@@ -6,6 +6,7 @@
 //  SPDX-License-Identifier: Apache-2.0
 // -----------------------------------------------------------------------------
 
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -27,6 +28,7 @@ kotlin {
 			compileTaskProvider.configure { compilerOptions.jvmTarget.set(JvmTarget.JVM_21) }
 		}
 	}
+	@OptIn(ExperimentalWasmDsl::class)
 	wasmJs { browser() }
 	iosArm64()
 	iosSimulatorArm64()

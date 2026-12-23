@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 internal const val GATE_WIDTH = 1920
 internal const val GATE_HEIGHT = 1080
 
-private const val CUE_START_MS = 1_000L
+internal const val CUE_START_MS = 1_000L
 private const val CUE_END_MS = 5_000L
 
 private fun AssRenderer.withCue(check: AssRenderer.() -> Unit) {
@@ -73,3 +73,29 @@ internal fun AssRenderer.verifyReleased() {
 	withCue { assertNotNull(render(INSIDE_CUE_MILLIS)) }
 	assertEquals(null, render(INSIDE_CUE_MILLIS))
 }
+
+// Creation installs the bundled face on Apple. The JNA test supplies a font
+// explicitly because its bundled fallback is read from a file.
+internal fun AssRenderer.verifyNativeBindings(attachment: ByteArray? = null) {
+	try {
+		if (attachment != null) addFont("DejaVu Sans.ttf", attachment)
+		loadTrack(skeletonAss("DejaVu Sans"))
+		storageSize(GATE_WIDTH, GATE_HEIGHT)
+		frameSize(GATE_WIDTH, GATE_HEIGHT)
+		val original = visibleWidth()
+		fontScale(2.0)
+		assertTrue(visibleWidth() > original, "font scale did not reach libass")
+		clearFonts()
+		fontScale(1.0)
+		assertTrue(visibleWidth() > 0, "the track did not survive the font reset")
+		assertTrue(assertNotNull(render(CUE_END_MS)).images.isEmpty())
+	} finally {
+		release()
+	}
+}
+
+private fun AssRenderer.visibleWidth(): Int =
+	assertNotNull(render(INSIDE_CUE_MILLIS))
+		.images
+		.filter { image -> image.pixels.any { it.toInt() != 0 } }
+		.maxOf { it.width }

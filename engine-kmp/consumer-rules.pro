@@ -9,6 +9,9 @@
 # of them finding it again is one too many.
 -keep interface tv.nomercy.player.video.ass.LibAss { *; }
 
+# JNA creates NativeMapped arguments through their no-argument constructor.
+-keepclassmembers class tv.nomercy.player.video.ass.SizeT { public <init>(); }
+
 # Structure maps FIELDS by name and order, both read reflectively.
 -keep class tv.nomercy.player.video.ass.AssImageStruct { *; }
 -keep class * extends com.sun.jna.Structure { *; }

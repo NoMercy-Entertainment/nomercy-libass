@@ -21,7 +21,6 @@ internal const val SMALL_WIDTH = 320
 internal const val SMALL_HEIGHT = 180
 internal const val PREVIEW_WIDTH = 640
 internal const val PREVIEW_HEIGHT = 360
-internal const val CUE_START_MS = 1000L
 internal const val TWO_SECONDS_MS = 2000L
 internal const val THREE_SECONDS_MS = 3000L
 internal const val END_MS = 5000L

@@ -11,6 +11,7 @@ package tv.nomercy.player.video.ass.bench
 import com.sun.jna.Pointer
 import tv.nomercy.player.video.ass.FONT_PROVIDER_NONE
 import tv.nomercy.player.video.ass.LibAss
+import tv.nomercy.player.video.ass.SizeT
 import java.io.File
 
 /** One isolated native render per probe, including cleanup on failed inputs. */
@@ -45,7 +46,7 @@ private fun LibAss.withRenderer(
 	val renderer = assRendererInit(library) ?: error("ass_renderer_init")
 	try {
 		assSetFonts(renderer, null, "sans-serif", FONT_PROVIDER_NONE, null, 1)
-		val track = assReadMemory(library, script, script.size, null) ?: error("ass_read_memory")
+		val track = assReadMemory(library, script, SizeT(script.size), null) ?: error("ass_read_memory")
 		try {
 			run(ProbeSession(this, renderer, track))
 		} finally {

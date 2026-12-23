@@ -105,7 +105,7 @@ internal class GroupedMasks private constructor(
 			var complete = false
 			try {
 				for (script in plan.scripts) {
-					val track = lib.assReadMemory(library, script, script.size, null) ?: return null
+					val track = lib.assReadMemory(library, script, SizeT(script.size), null) ?: return null
 					masks.tracks.add(track)
 					val target = lib.assRendererInit(library) ?: return null
 					masks.renderers.add(target)

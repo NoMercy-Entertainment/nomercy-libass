@@ -119,7 +119,7 @@ class RejectedScriptBlanksTheRendererTest {
 					"assReadMemory" -> {
 						reads++
 						if (exhausted) throw OutOfMemoryError("ass_read_memory")
-						val script = String(args[1] as ByteArray, 0, args[2] as Int)
+						val script = String(args[1] as ByteArray, 0, (args[2] as SizeT).toInt())
 						if (script in accepts) Pointer(TRACK) else null
 					}
 					"assRenderFrame" -> null

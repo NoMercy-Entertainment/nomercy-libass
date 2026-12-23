@@ -9,10 +9,21 @@
 package tv.nomercy.player.video.ass
 
 import com.sun.jna.FunctionMapper
+import com.sun.jna.IntegerType
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
+
+// ass_read_memory takes size_t, including on 64-bit Windows where C long is 32 bits.
+// JNA also constructs an empty instance to discover the native argument type.
+internal class SizeT(
+	bytes: Int = 0,
+) : IntegerType(Native.SIZE_T_SIZE, bytes.toLong(), true) {
+	override fun toByte(): Byte = toInt().toByte()
+
+	override fun toShort(): Short = toInt().toShort()
+}
 
 // libass's C API, only the calls this renderer makes.
 //
@@ -61,7 +72,7 @@ internal interface LibAss : LibAssSettings {
 	fun assReadMemory(
 		library: Pointer,
 		buf: ByteArray,
-		bufSize: Int,
+		bufSize: SizeT,
 		codepage: String?,
 	): Pointer?
 

@@ -47,7 +47,7 @@ internal class NativeAssTrack(
 
 	private fun parse(content: ByteArray): Pointer? =
 		runCatching {
-			lib.assReadMemory(library, content, content.size, null)
+			lib.assReadMemory(library, content, SizeT(content.size), null)
 		}.getOrElse { failure ->
 			// A JNA argument failure rejects this track. VM errors, in
 			// particular OOM, must reach the engine's failure handler.

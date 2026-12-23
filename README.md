@@ -73,6 +73,20 @@ Marker SD override, 998 distinct timestamps in total. A control removes the
 regular face to verify that the reference changes. This checks mask geometry,
 colour and coverage at the source timestamps. Test playback timing separately.
 
+## Native binding tests
+
+The JVM and Android suites run `NativeBindingTest` against the packaged libass.
+It checks the size of the script length argument and records each JNA call during
+a real render, font reset and teardown. A newly bound function must also be exercised.
+On macOS, stage the Apple XCFramework and use the iOS and tvOS simulator runtimes
+to exercise the cinterop path with the same cue.
+
+```sh
+./gradlew :engine-kmp:jvmTest --tests 'tv.nomercy.player.video.ass.NativeBindingTest'
+./gradlew :engine-kmp:connectedAndroidDeviceTest
+./gradlew :engine-kmp:iosSimulatorArm64Test :engine-kmp:tvosSimulatorArm64Test
+```
+
 ## Compare frames
 
 On an Android emulator or device, run `./gradlew :engine-kmp:connectedAndroidDeviceTest` to check the packaged native library and compare the same sequences against `conformance/cases/masks.sha256`.

@@ -21,6 +21,9 @@ class AppleAssRenderGateTest {
 		)
 
 	@Test
+	fun nativeBindingRendersAndResetsTheFontLibrary() = renderer().verifyNativeBindings()
+
+	@Test
 	fun oneCueRasterizesVisiblePixelsAtItsOwnTimestamp() = renderer().verifyVisibleCue()
 
 	@Test

@@ -349,6 +349,26 @@ jobs:
             native/build/dist/*.zip
             native/build/dist/*.zip.sha256
           if-no-files-found: error
+      - name: Exercise the Apple libass bindings on both simulators
+        run: |
+          bash gradlew --no-daemon --continue \
+            :engine-kmp:iosSimulatorArm64Test --tests 'tv.nomercy.player.video.ass.AppleAssRenderGateTest' \
+            :engine-kmp:tvosSimulatorArm64Test --tests 'tv.nomercy.player.video.ass.AppleAssRenderGateTest'
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          for platform in ("iosSimulatorArm64", "tvosSimulatorArm64"):
+              folder = Path("engine-kmp/build/test-results") / (platform + "Test")
+              cases = [case for report in folder.glob("TEST-*.xml")
+                       for case in ET.parse(report).iter("testcase")]
+              name = "nativeBindingRendersAndResetsTheFontLibrary"
+              if not any(name in case.attrib["name"] for case in cases):
+                  raise SystemExit(f"Missing {platform} binding test")
+              if any(case.find(tag) is not None for case in cases for tag in ("failure", "error", "skipped")):
+                  raise SystemExit(f"Unsuccessful {platform} rendering test")
+              print(f"PASS {platform} {name} ({len(cases)} rendering tests)")
+          PY
 
   # One release carrying every surface, so a consumer cannot pick up a desktop
   # build from one version and an Android build from another.
