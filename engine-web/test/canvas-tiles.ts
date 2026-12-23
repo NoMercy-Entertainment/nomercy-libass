@@ -190,6 +190,8 @@ export async function checkCanvasTiles(page: Page) {
 			check(100, 100, '255,0,0,255');
 			overlay.paint(held);
 			check(100, 100, '255,0,0,255');
+			overlay.paint({ ...held, reason: 'surface-too-small' });
+			check(100, 100, '0,0,0,0');
 
 			const split = {
 				...frame,

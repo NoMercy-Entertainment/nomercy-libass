@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { chromium, type Browser } from 'playwright';
 import { build, createServer, preview } from 'vite';
 
@@ -33,6 +33,18 @@ async function install(root: string) {
 	await writeFile(join(root, 'index.html'), '<!doctype html><body><script type="module" src="./main.ts"></script>');
 	await mkdir(join(root, 'public'));
 	await copyFile('../conformance/cases/fallback-size.ass', join(root, 'public/sample.ass'));
+}
+
+async function compileAlone(root: string) {
+	// Vite strips types. Check the installed declarations with no ambient player or Node types.
+	const config = 'compile-alone.json';
+
+	await copyFile('../contract/cases/lifecycle/' + config, join(root, config));
+
+	execFileSync(process.execPath, [resolve('node_modules/typescript/bin/tsc'), '-p', config],
+		{ cwd: root, stdio: 'inherit' });
+
+	console.log('contract/cases/lifecycle/compile-alone passed');
 }
 
 function requested(seen: Set<string>, production: boolean) {
@@ -157,6 +169,7 @@ const root = await mkdtemp(prefix);
 
 try {
 	await install(root);
+	await compileAlone(root);
 	const browser = await chromium.launch();
 
 	try {

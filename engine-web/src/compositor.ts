@@ -68,7 +68,15 @@ export class MaskCompositor {
 	}
 
 	paint(frame: RenderedFrame): void {
-		if (frame.kind === 'unchanged' || frame.kind === 'held') return;
+		if (frame.kind === 'unchanged') return;
+
+		if (frame.kind === 'held') {
+			if (frame.reason === 'surface-too-small' && this.last.length) {
+				this.clear();
+			}
+
+			return;
+		}
 
 		this.last = frame.kind === 'frame'
 			? frame.images

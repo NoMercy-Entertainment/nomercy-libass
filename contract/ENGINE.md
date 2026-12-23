@@ -10,7 +10,7 @@ The type declarations are in [TypeScript](../engine-web/src/contract.ts) and
 1. Give the engine a fetch function that applies the player's URL and authentication policy. The Kotlin engine also takes a platform renderer. Confine Kotlin calls to a single dispatcher.
 2. Call `setSurface` with video geometry, density, physical screen bounds and source dimensions. Update it when any of these changes. Supply a positive font scale.
 3. Call `loadTrack` with a stable identifier and either text or a URL. A track can carry a manifest URL and direct font URLs. A newer load supersedes the older token and cancels outstanding subtitle and font requests for that selection. Call `clearTrack` when selection is disabled or becomes a different format.
-4. Call `render` with media time in milliseconds, playback rate and a discontinuity counter. Increase the counter on seeks. Ignore stale tokens and generations. Replace the overlay on a frame, keep it on unchanged and clear on empty. A held result means the engine could not draw on the current surface.
+4. Call `render` with media time in milliseconds, playback rate and a discontinuity counter. Increase the counter on seeks. Ignore stale tokens and generations. Replace the overlay on a frame, keep it on unchanged and clear on empty. For a held result, clear the overlay on `surface-too-small` and keep the last frame on `engine-restarting`.
 5. Call `close` on disposal. Closing the engine also cancels outstanding `fontsFor` calls. The closed engine ignores setters and cannot load another track.
 
 When a frame rate limit applies, the renderer divides the difference between supplied media times by the playback rate. It allows `scheduleToleranceMs` (1 ms by default) for rounding so a 33 ms step can meet a 30 fps target. A cue change or forced redraw always takes priority. The player supplies every timestamp.
@@ -55,7 +55,9 @@ The app can use the engine without copying files or setting `workerUrl`.
 For self-hosting, point `workerUrl` at `renderer.js` and place its four companion files in the same folder.
 The engine sets `v` to the package version on all five URLs and keeps the host's other query parameters.
 Run `npm run test:package` in `engine-web` after staging the worker and building the package.
-The test draws subtitles in Chromium in development and production, changes the installed worker
+The [compile-alone case](cases/lifecycle/compile-alone.json) first type-checks the test app and the installed
+declarations in an empty project with only the packed engine and browser types.
+The test then draws subtitles in Chromium in development and production, changes the installed worker
 in a temporary app, rebuilds and checks which URL Chromium fetched.
 
 ## Shared inputs and gaps
