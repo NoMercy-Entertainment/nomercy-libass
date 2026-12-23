@@ -1,0 +1,195 @@
+// -----------------------------------------------------------------------------
+//  Copyright (c) NoMercy Entertainment
+//
+//  Licensed under the Apache License, Version 2.0. See LICENSE for details.
+//
+//  SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
+package tv.nomercy.libass
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import tv.nomercy.player.video.ass.ByteTrackRenderer
+import tv.nomercy.player.video.ass.assHeader
+import tv.nomercy.player.video.ass.fonts.TwoTierFontCache
+import tv.nomercy.player.video.ass.looksLikeAssScript
+import tv.nomercy.player.video.subtitles.AssRenderer
+import tv.nomercy.player.video.subtitles.TtfNameParser
+
+/** Confine calls to one dispatcher. Fetches may suspend and be superseded. */
+public class LibassEngine(
+	private val native: AssRenderer,
+	cache: TwoTierFontCache? = null,
+	fetch: RendererFetch,
+) : TrackRenderer {
+	private val listeners = mutableSetOf<(RendererError) -> Unit>()
+	private val assets = Assets(fetch, cache, ::report)
+	private val output = FrameOutput(native)
+	private var installed = false
+	private var clearBeforeUse = false
+
+	@kotlin.concurrent.Volatile
+	public var loadedFonts: List<String> = emptyList()
+		private set
+
+	private fun install(bytes: ByteArray) {
+		if (native is ByteTrackRenderer) {
+			native.loadTrackBytes(bytes)
+		} else {
+			native.loadTrack(bytes.decodeToString())
+		}
+	}
+
+	// A font can arrive while the first subtitle fetch is suspended. Clear
+	// the previous selection before the first native write, only once.
+	private fun prepareFonts() {
+		if (!clearBeforeUse) return
+		native.clearFonts()
+		clearBeforeUse = false
+	}
+
+	public fun addFontLate(
+		file: String,
+		data: ByteArray,
+	) {
+		checkOpen()
+		val name = TtfNameParser.extractFontName(data, TtfNameParser.fallbackNameFor(file))
+		prepareFonts()
+		native.addFont(name, data)
+		loadedFonts = loadedFonts + file
+		fontCount++
+		output.invalidate()
+	}
+
+	private var token = 0L
+	private var status = RendererState.Idle
+	private var model: Boundaries? = null
+	private var fontCount = 0
+
+	private fun report(error: RendererError) {
+		listeners.toList().forEach { it(error) }
+	}
+
+	override fun on(handler: (RendererError) -> Unit): () -> Unit {
+		listeners += handler
+		return { listeners.remove(handler) }
+	}
+
+	override fun stats(): RendererStats = RendererStats(token, output.generation, fontCount, output.frames)
+
+	override fun state(): RendererState = status
+
+	override suspend fun clearTrack() {
+		reset(blank = true)
+	}
+
+	private fun reset(blank: Boolean) {
+		if (status == RendererState.Closed) return
+		token++
+		output.invalidate()
+		model = null
+		fontCount = 0
+		status = RendererState.Idle
+		loadedFonts = emptyList()
+		installed = false
+		clearBeforeUse = false
+		if (blank) {
+			native.clearFonts()
+			native.loadTrack("")
+		}
+	}
+
+	override suspend fun close() {
+		if (status == RendererState.Closed) return
+		clearTrack()
+		status = RendererState.Closed
+		assets.close()
+		native.release()
+		listeners.clear()
+	}
+
+	private fun checkOpen() {
+		if (status == RendererState.Closed) throw RendererError(Failure.ENGINE_CLOSED)
+	}
+
+	override suspend fun fontsFor(track: TrackInput): List<AssetRef> {
+		checkOpen()
+		return assets.resolve(track).refs
+	}
+
+	override suspend fun loadTrack(track: TrackInput): LoadResult {
+		checkOpen()
+		val replacing = installed
+		reset(blank = replacing)
+		clearBeforeUse = !replacing
+		val current = token
+		status = RendererState.Loading
+		return runCatching { load(track, current) }.getOrElse { cause -> fail(current, cause) }
+	}
+
+	private suspend fun load(
+		track: TrackInput,
+		current: Long,
+	): LoadResult {
+		val resolved = assets.resolve(track) { bytes -> installTrack(current, bytes) }
+		assets.load(resolved.refs, attach = { name, bytes ->
+			native.addFont(name, bytes)
+			fontCount++
+			output.invalidate()
+		}) { current == token }
+		currentCoroutineContext().ensureActive()
+		requireCurrent(current)
+		loadedFonts = loadedFonts + assets.files
+		return LoadResult(token, model?.events ?: 0, fontCount)
+	}
+
+	private fun requireCurrent(current: Long) {
+		if (current != token) throw RendererError(Failure.TRACK_SUPERSEDED)
+	}
+
+	private fun installTrack(
+		current: Long,
+		bytes: ByteArray,
+	) {
+		requireCurrent(current)
+		if (!looksLikeAssScript(bytes.assHeader())) throw RendererError(Failure.TRACK_INVALID)
+		prepareFonts()
+		installed = true
+		install(bytes)
+		if (!native.hasTrack()) throw RendererError(Failure.TRACK_INVALID)
+		model = Boundaries(bytes.assLines())
+		// Native drawing can start while manifest and font I/O suspend.
+		status = RendererState.Ready
+	}
+
+	private fun fail(
+		current: Long,
+		cause: Throwable,
+	): Nothing {
+		if (cause is CancellationException) {
+			if (token == current) reset(blank = installed || fontCount > 0)
+			report(RendererError(Failure.TRACK_ABORTED, cause))
+			throw cause
+		}
+		val error = cause.asRendererError(current != token)
+		if (token == current) {
+			if (installed || fontCount > 0) reset(blank = true)
+			clearBeforeUse = false
+			status = RendererState.Failed
+		}
+		report(error)
+		throw error
+	}
+
+	override fun setSurface(surface: Surface) = output.setSurface(surface)
+
+	override fun setFontScale(scale: Double) = output.setFontScale(scale)
+
+	override fun setPlan(ranges: List<PlannedRange>) = output.setPlan(ranges)
+
+	override fun setTargetFps(fps: Double?) = output.setTargetFps(fps)
+
+	override suspend fun render(time: PresentationTime): RenderedFrame = output.render(token, model, time)
+}

@@ -1,7 +1,7 @@
 # Subtitle engine interface
 
 The two entry points are [createLibassEngine](../engine-web/src/engine.ts) and
-[LibassEngine](../engine-kmp/src/commonMain/kotlin/tv/nomercy/libass/TrackRenderer.kt).
+[LibassEngine](../engine-kmp/src/commonMain/kotlin/tv/nomercy/libass/LibassEngine.kt).
 The type declarations are in [TypeScript](../engine-web/src/contract.ts) and
 [Kotlin](../engine-kmp/src/commonMain/kotlin/tv/nomercy/libass/Contract.kt).
 
