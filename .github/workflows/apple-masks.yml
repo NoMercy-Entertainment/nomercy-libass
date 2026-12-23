@@ -10,6 +10,7 @@ on:
       - 'native/scripts/build-target.sh'
       - 'native/versions.env'
       - 'contract/cases/timing/**'
+      - 'conformance/cases/memory/**'
       - 'engine-api/**'
       - 'engine-kmp/build.gradle.kts'
       - 'engine-kmp/src/commonMain/**'
@@ -55,6 +56,7 @@ jobs:
             --tests 'tv.nomercy.libass.AssetFailureTest' \
             --tests 'tv.nomercy.libass.FallbackSizeTest' \
             --tests 'tv.nomercy.libass.FrameTimingTest' \
+            --tests 'tv.nomercy.libass.MaskBudgetTest' \
             --tests 'tv.nomercy.libass.CappedCueChangeTest' \
             --tests 'tv.nomercy.player.video.ass.JvmAssRenderGateTest'
       - name: Confirm every native cue test ran
@@ -72,6 +74,7 @@ jobs:
               "tv.nomercy.libass.AssetFailureTest",
               "tv.nomercy.libass.FallbackSizeTest",
               "tv.nomercy.libass.FrameTimingTest",
+              "tv.nomercy.libass.MaskBudgetTest",
               "tv.nomercy.libass.CueBoundaryReplayTest",
               "tv.nomercy.libass.CappedCueChangeTest",
           )
@@ -97,6 +100,10 @@ jobs:
               "boundaryIndexReadsReorderedTimesWithoutSplittingTheDrawing",
               "rateLimitCannotKeepAnOldCueOrMissItsErase",
               "aBusyRendererCannotKeepThePreviousCueOrConsumeThePausedRetry",
+              "realMasksShrinkAtTheBoundaryWithoutChangingPresentationTime",
+              "exhaustionClearsTheOldCueOnceAndAllowsTheNextLoad",
+              "busyRetryClearsTheOldCueAndCanRenderTheSamePausedTime",
+              "recoveryWaitsAFullWindowBetweenSteps",
               "unchangedNativeResultKeepsTheCueOnlyWhileItsTrackAndIntervalAreCurrent",
               "smallSurfaceReportsOnceAndThePausedMaskReturnsAtTheMinimum",
               "sameTimeSkipsNativeWorkUntilSeekOrInvalidation",
