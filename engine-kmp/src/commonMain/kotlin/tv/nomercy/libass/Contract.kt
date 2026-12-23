@@ -106,6 +106,7 @@ public sealed interface RenderedFrame {
 		override val nextChangeAtMs: Long?,
 		val images: List<SubtitleImage>,
 		val waitingLines: Int,
+		val rasterSize: Size? = null,
 	) : RenderedFrame
 
 	public data class Empty(

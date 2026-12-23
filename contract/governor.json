@@ -1,4 +1,7 @@
 {
+  "stepUpWindowMs": 5000,
+  "reducedSizePercent": 75,
+  "minimumSizePercent": 50,
   "minSurfacePx": 16,
   "maxFontBytes": 67108864,
   "maxFrameMaskBytes": 33554432,

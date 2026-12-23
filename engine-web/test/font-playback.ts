@@ -1,3 +1,4 @@
+import { checkMaskBudget } from './mask-budget.ts';
 import { checkStraightAlpha } from './straight-alpha.ts';
 import { checkMatrixColor } from './matrix-color.ts';
 import { checkWorkerStartup, serve } from './worker-startup.ts';
@@ -155,6 +156,7 @@ try {
 		await measure(page, fixture);
 		await checkFallbackSize(page);
 		await checkMatrixColor(page);
+		await checkMaskBudget(page);
 		await checkCanvasTiles(page);
 		await checkStraightAlpha(page, false);
 		await checkOverlayTransitions(page);

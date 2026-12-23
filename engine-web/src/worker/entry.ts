@@ -1,4 +1,5 @@
 import type { Command, Reply, WorkerFiles, WorkerRequest } from './protocol.js';
+import { FrameLimitError } from './masks.js';
 import { Native, type Module } from './native.js';
 
 declare function importScripts(url: string): void;
@@ -107,6 +108,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
 
 		postMessage(reply, transfer);
 	} catch (error) {
+		if (command.kind === 'render' && error instanceof FrameLimitError) {
+			postMessage({ id, overBudget: true }, []);
+
+			return;
+		}
+
 		postMessage({ id, error: String(error) }, []);
 	}
 };

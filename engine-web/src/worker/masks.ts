@@ -4,6 +4,10 @@ import type { SubtitleImage } from '../contract.js';
 import type { Module } from './module.js';
 import type { Command } from './protocol.js';
 
+export class FrameLimitError extends Error {
+	constructor() { super('Frame over budget'); }
+}
+
 export interface Prepared {
 	time: number;
 	head: number;
@@ -48,8 +52,11 @@ export function masks(view: DataView, pointer: number, remaining: number,
 
 		remaining -= width * height;
 
-		if (remaining < 0 || stride < width)
-			throw Error('Frame over budget');
+		if (stride < width)
+			throw Error('Invalid mask stride');
+
+		if (remaining < 0)
+			throw new FrameLimitError();
 
 		const pixels = new Uint8Array(width * height);
 

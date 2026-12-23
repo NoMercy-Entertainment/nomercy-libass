@@ -9,6 +9,7 @@
 package tv.nomercy.libass
 
 import tv.nomercy.player.video.ass.busyFrame
+import tv.nomercy.player.video.subtitles.AssFrame
 import tv.nomercy.player.video.subtitles.AssRenderer
 import kotlin.math.roundToInt
 
@@ -17,6 +18,8 @@ private const val MILLIS_PER_SECOND = 1000
 internal class FrameOutput(
 	private val native: AssRenderer,
 	private val report: (RendererError) -> Unit,
+	private val diagnostic: (String) -> Unit,
+	private val budget: MaskBudget = MaskBudget(),
 ) {
 	var generation = 0L
 		private set
@@ -79,10 +82,15 @@ internal class FrameOutput(
 		hiddenToken = null
 		convertColor = tv601 && target.sourceMatrix == VideoMatrix.Bt709 && target.sourceRange == VideoRange.Tv
 		native.storageSize(target.sourceVideo.width, target.sourceVideo.height)
-		native.frameSize(size.width, size.height)
+		budget.configure(token, size)
+		setRaster(budget.raster ?: size)
 		native.fontScale(scale)
 		configureSurface = false
 		return true
+	}
+
+	private fun setRaster(size: Size) {
+		native.frameSize(size.width, size.height)
 	}
 
 	private fun Surface.maskSize(): Size? {
@@ -150,32 +158,46 @@ internal class FrameOutput(
 			pixels = pixels.copyOf(),
 		)
 
+	private fun accepted(
+		token: Long,
+		next: Long?,
+		redraw: Boolean,
+		frame: AssFrame,
+	): RenderedFrame {
+		previousBoundary = next
+		frames++
+		return when {
+			!redraw && !frame.changed -> RenderedFrame.Unchanged(token, generation, next)
+			frame.images.isEmpty() -> RenderedFrame.Empty(token, generation, next)
+			else -> RenderedFrame.Frame(token, generation, next, frame.images.map { it.snapshot() }, 0, budget.raster)
+		}
+	}
+
 	private fun draw(
 		token: Long,
 		time: PresentationTime,
 		next: Long?,
 		force: Boolean,
 	): RenderedFrame {
-		val frame = native.render(time.mediaTimeMs)
-		if (frame == null || frame === busyFrame) {
-			return missed(token, next, force, frame === busyFrame)
-		}
-		previous = time
-		previousBoundary = next
-		frames++
-		return when {
-			!force && !frame.changed -> RenderedFrame.Unchanged(token, generation, next)
-			frame.images.isEmpty() -> RenderedFrame.Empty(token, generation, next)
-			else -> {
-				val bytes = frame.images.sumOf { it.pixels.size.toLong() }
-				if (bytes > Defaults.MAX_FRAME_MASK_BYTES) {
-					// A rejected mask was never painted. Force a retry at the same timestamp.
-					previous = null
-					throw RendererError(Failure.ENGINE_OUT_OF_MEMORY)
-				}
-				val images = frame.images.map { it.snapshot() }
-				RenderedFrame.Frame(token, generation, next, images, 0)
+		val recovered = budget.recover(force || next != previousBoundary)
+		recovered?.let(::setRaster)
+		var redraw = force || recovered != null
+		var notified = false
+		while (true) {
+			val frame = native.render(time.mediaTimeMs)
+			if (frame == null || frame === busyFrame) {
+				return missed(token, next, redraw, frame === busyFrame)
 			}
+			if (frame.images.sumOf { it.pixels.size.toLong() } <= budget.limit) {
+				previous = time
+				return accepted(token, next, redraw, frame)
+			}
+			previous = null
+			if (!notified) diagnostic("memory/frame-over-cap")
+			notified = true
+			if (!budget.reduce()) throw RendererError(Failure.ENGINE_OUT_OF_MEMORY)
+			setRaster(checkNotNull(budget.raster))
+			redraw = true
 		}
 	}
 }

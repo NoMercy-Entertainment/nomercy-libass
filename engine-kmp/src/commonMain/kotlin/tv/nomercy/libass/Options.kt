@@ -10,6 +10,9 @@
 package tv.nomercy.libass
 
 internal object Defaults {
+	const val STEP_UP_WINDOW_MS: Int = 5000
+	const val REDUCED_SIZE_PERCENT: Int = 75
+	const val MINIMUM_SIZE_PERCENT: Int = 50
 	const val MIN_SURFACE_PX: Int = 16
 	const val MAX_FONT_BYTES: Int = 67108864
 	const val MAX_FRAME_MASK_BYTES: Int = 33554432

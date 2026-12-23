@@ -55,6 +55,7 @@ export type Reply = {
 	canvas?: CanvasPixels;
 	error?: string;
 	unavailable?: true;
+	overBudget?: true;
 };
 
 function image(value: unknown): value is SubtitleImage {
@@ -82,8 +83,10 @@ function canvas(value: unknown): value is CanvasPixels {
 export function valid(value: unknown): value is Reply {
 	return typeof value === 'object' && value !== null &&
 		'id' in value && typeof value.id === 'number' &&
-		(!('canvas' in value) || ('images' in value && canvas(value.canvas))) &&
-		(!('error' in value) || typeof value.error === 'string') &&
-		(!('unavailable' in value) || (value.unavailable === true && 'error' in value && !('images' in value))) &&
-		(!('images' in value) || (Array.isArray(value.images) && value.images.every(image)));
+		(!('overBudget' in value) || (value.overBudget === true &&
+			!('images' in value) && !('error' in value))) &&
+			(!('canvas' in value) || ('images' in value && canvas(value.canvas))) &&
+			(!('error' in value) || typeof value.error === 'string') &&
+			(!('unavailable' in value) || (value.unavailable === true && 'error' in value && !('images' in value))) &&
+			(!('images' in value) || (Array.isArray(value.images) && value.images.every(image)));
 }

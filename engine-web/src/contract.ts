@@ -66,6 +66,8 @@ type FrameBase = {
 interface MaskFrame extends FrameBase {
 	kind: 'frame';
 	images: readonly SubtitleImage[];
+	// Mask coordinates when the backing raster is smaller than the display surface.
+	rasterSize?: Surface['screen'];
 	// Lines left out because a font is pending (9.5).
 	waitingLines: number;
 }

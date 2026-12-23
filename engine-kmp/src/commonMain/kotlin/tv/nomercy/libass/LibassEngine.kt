@@ -29,7 +29,7 @@ public class LibassEngine(
 	private var unknownMatrix = false
 	private val listeners = mutableSetOf<(RendererError) -> Unit>()
 	private val assets = Assets(fetch, cache, ::report)
-	private val output = FrameOutput(native, ::report)
+	private val output = FrameOutput(native, ::report, { onDiagnostic?.invoke(it) })
 	private val loads = PendingFetches()
 	private val inspections = PendingFetches()
 	private var installed = false
@@ -220,5 +220,14 @@ public class LibassEngine(
 
 	override fun setTargetFps(fps: Double?): Unit = configure { it.setTargetFps(fps) }
 
-	override suspend fun render(time: PresentationTime): RenderedFrame = output.render(token, model, time)
+	override suspend fun render(time: PresentationTime): RenderedFrame =
+		runCatching { output.render(token, model, time) }.getOrElse { cause ->
+			val error = cause.asRendererError(superseded = false)
+			if (error.failure != Failure.ENGINE_OUT_OF_MEMORY) throw cause
+			reset(blank = true)
+			status = RendererState.Failed
+			val empty = RenderedFrame.Empty(token, output.generation, null)
+			report(error)
+			empty
+		}
 }

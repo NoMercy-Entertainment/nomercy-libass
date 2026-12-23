@@ -1,0 +1,63 @@
+// -----------------------------------------------------------------------------
+//  Copyright (c) NoMercy Entertainment
+//
+//  Licensed under the Apache License, Version 2.0. See LICENSE for details.
+//
+//  SPDX-License-Identifier: Apache-2.0
+// -----------------------------------------------------------------------------
+
+package tv.nomercy.libass
+
+import kotlin.math.roundToInt
+import kotlin.time.TimeSource
+
+private const val FULL = 100
+
+/** Only the raster changes under pressure. Storage geometry and the ASS font scale stay fixed. */
+internal class MaskBudget(
+	val limit: Int = Defaults.MAX_FRAME_MASK_BYTES,
+	private val clock: TimeSource = TimeSource.Monotonic,
+) {
+	private var token = -1L
+	private var percent = FULL
+	private var changed = clock.markNow()
+	private var full = Size(0, 0)
+
+	var raster: Size? = null
+		private set
+
+	fun configure(
+		current: Long,
+		size: Size,
+	) {
+		if (current != token) {
+			token = current
+			percent = FULL
+		}
+		full = size
+		raster = scaled()
+	}
+
+	private fun scaled(): Size? {
+		if (percent == FULL) return null
+		val factor = percent.toDouble() / FULL
+		return Size((full.width * factor).roundToInt(), (full.height * factor).roundToInt())
+	}
+
+	fun reduce(): Boolean {
+		if (percent <= Defaults.MINIMUM_SIZE_PERCENT) return false
+		percent = if (percent == FULL) Defaults.REDUCED_SIZE_PERCENT else Defaults.MINIMUM_SIZE_PERCENT
+		changed = clock.markNow()
+		raster = scaled()
+		return true
+	}
+
+	fun recover(allowed: Boolean = true): Size? {
+		if (!allowed || percent == FULL) return null
+		if (changed.elapsedNow().inWholeMilliseconds < Defaults.STEP_UP_WINDOW_MS) return null
+		percent = if (percent == Defaults.MINIMUM_SIZE_PERCENT) Defaults.REDUCED_SIZE_PERCENT else FULL
+		changed = clock.markNow()
+		raster = scaled()
+		return raster ?: full
+	}
+}

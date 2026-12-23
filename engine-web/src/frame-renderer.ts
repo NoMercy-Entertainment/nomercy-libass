@@ -2,6 +2,7 @@ import type { PresentationTime, RenderedFrame } from './contract.js';
 import type { EngineContext } from './engine-context.js';
 import type { Reply } from './worker/protocol.js';
 import { frameSize, nextBoundary } from './frame.js';
+import { MaskBudget } from './mask-budget.js';
 import { RendererError } from './options.js';
 import { canvasFrames } from './canvas-painter.js';
 
@@ -9,6 +10,7 @@ type Size = ReturnType<typeof frameSize>;
 type FrameId = Pick<RenderedFrame, 'token' | 'generation' | 'nextChangeAtMs'>;
 
 export class FrameRenderer {
+	private readonly budget = new MaskBudget();
 	private hiddenToken: number | undefined;
 	private active: Promise<RenderedFrame> | undefined;
 
@@ -70,10 +72,10 @@ export class FrameRenderer {
 	private async draw(time: PresentationTime, force: boolean, base: FrameId, size: Size,
 		source: import('./contract.js').Surface['sourceVideo']): Promise<RenderedFrame> {
 		const convert = this.ctx.tv601 && source.matrix === 'bt709' && source.range === 'tv';
-		let reply;
+		let attempt;
 
 		try {
-			reply = await this.ctx.bridge.send({
+			attempt = await this.budget.draw(this.ctx, base, {
 				kind: 'render',
 				time: time.mediaTimeMs,
 				...size,
@@ -89,7 +91,7 @@ export class FrameRenderer {
 			if (this.ctx.token !== base.token || this.ctx.generation !== base.generation)
 				return { ...base, kind: 'unchanged' };
 
-			// A rejected mask (for example over budget) may already be the
+			// A rejected mask may already be the
 			// worker's comparison frame, even though it never reached the player.
 			this.ctx.dirty = true;
 			throw error;
@@ -98,6 +100,11 @@ export class FrameRenderer {
 		if (this.ctx.token !== base.token || this.ctx.generation !== base.generation)
 			return { ...base, kind: 'unchanged' };
 
+		if (!attempt)
+			return { ...base, kind: 'empty' };
+
+		const { reply, rasterSize } = attempt;
+
 		this.ctx.previous = time;
 		this.ctx.dirty = false;
 		this.ctx.frames++;
@@ -105,10 +112,10 @@ export class FrameRenderer {
 
 		if (!this.ctx.fps && time.rate === 1 && next !== undefined &&
 			next > time.mediaTimeMs && next - time.mediaTimeMs < 250) {
-			this.prepare(next, base, size, convert);
+			this.prepare(next, base, rasterSize ?? size, convert);
 		}
 
-		return this.result(reply, base, next);
+		return this.result(reply, base, next, rasterSize);
 	}
 
 	private prepare(next: number, base: FrameId, size: Size, convert: boolean) {
@@ -140,7 +147,8 @@ export class FrameRenderer {
 		});
 	}
 
-	private result(reply: Reply, base: FrameId, next: number | undefined): RenderedFrame {
+	private result(reply: Reply, base: FrameId, next: number | undefined,
+		rasterSize?: Size): RenderedFrame {
 		if (!reply.images)
 			return { ...base, kind: 'unchanged' };
 
@@ -158,6 +166,7 @@ export class FrameRenderer {
 			...base,
 			kind: 'frame',
 			images: reply.images,
+			...(rasterSize && { rasterSize }),
 			waitingLines: 0,
 		};
 	}

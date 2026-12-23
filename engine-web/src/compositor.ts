@@ -6,6 +6,7 @@ import { gpu, type Painter } from './webgl-painter.js';
 export class MaskCompositor {
 	private canvas = document.createElement('canvas');
 	private painter: Painter;
+	private full: Surface['screen'] | undefined;
 	private last: readonly SubtitleImage[] = [];
 
 	private recover = (): void => {
@@ -56,6 +57,8 @@ export class MaskCompositor {
 		const { width, height } = frameSize(surface);
 		const rect = surface.videoRect;
 
+		this.last = [];
+		this.full = { width, height };
 		this.canvas.width = width;
 		this.canvas.height = height;
 
@@ -76,6 +79,15 @@ export class MaskCompositor {
 			}
 
 			return;
+		}
+
+		if (frame.kind === 'frame') {
+			const size = frame.rasterSize ?? this.full;
+
+			if (size && (this.canvas.width !== size.width || this.canvas.height !== size.height)) {
+				this.canvas.width = size.width;
+				this.canvas.height = size.height;
+			}
 		}
 
 		this.last = frame.kind === 'frame'
