@@ -7,3 +7,4 @@ Dockerfile* text eol=lf
 *.ttf binary
 *.ass text eol=lf
 *.sha256 text eol=lf
+engine-kmp/NOTICE-fonts.md text eol=lf
