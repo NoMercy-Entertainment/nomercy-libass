@@ -124,6 +124,9 @@ public interface AssRenderer {
 	 */
 	public fun fontScale(scale: Double): Unit = Unit
 
+	/** Width of a pixel for its height: 0 stretches letters with the picture, 1 keeps their own shape. */
+	public fun pixelAspect(aspect: Double): Unit = Unit
+
 	public fun release()
 }
 

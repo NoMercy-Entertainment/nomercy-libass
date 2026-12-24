@@ -27,6 +27,7 @@ internal class NativeAssGeometry(
 	private var storageHeight: Int = 0
 	private var hostStorage: Boolean = false
 	private var fontScale: Double = 1.0
+	var pixelAspect: Double = 0.0
 
 	fun prime(header: String) {
 		if (hostStorage) return
@@ -84,6 +85,7 @@ internal class NativeAssGeometry(
 		val storedHeight: Int = if (storageHeight > 0) storageHeight else height
 		lib.assSetStorageSize(target, storedWidth, storedHeight)
 		lib.assSetFrameSize(target, width, height)
+		lib.assSetPixelAspect(target, pixelAspect)
 	}
 
 	fun applyFontScale(target: Pointer) {

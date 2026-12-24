@@ -13,6 +13,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import libass.ASS_Renderer
 import libass.ass_set_font_scale
 import libass.ass_set_frame_size
+import libass.ass_set_pixel_aspect
 import libass.ass_set_selective_style_override_enabled
 import libass.ass_set_storage_size
 import tv.nomercy.player.video.ass.render.RenderGeometry
@@ -29,6 +30,7 @@ internal class AppleAssGeometry {
 	private var storageHeight: Int = 0
 	private var hostStorage: Boolean = false
 	var fontScale: Double = 1.0
+	var pixelAspect: Double = 0.0
 
 	fun prime(header: String) {
 		// Primed from the script, because one title ships tracks authored in
@@ -87,6 +89,7 @@ internal class AppleAssGeometry {
 		val storedHeight: Int = if (storageHeight > 0) storageHeight else height
 		ass_set_storage_size(target, storedWidth, storedHeight)
 		ass_set_frame_size(target, width, height)
+		ass_set_pixel_aspect(target, pixelAspect)
 	}
 
 	fun applyFontScale(target: CPointer<ASS_Renderer>) {

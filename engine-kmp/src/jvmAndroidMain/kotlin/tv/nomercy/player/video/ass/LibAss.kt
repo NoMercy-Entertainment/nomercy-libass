@@ -131,6 +131,11 @@ internal interface LibAssSettings : Library {
 		h: Int,
 	)
 
+	fun assSetPixelAspect(
+		renderer: Pointer,
+		par: Double,
+	)
+
 	fun assSetFontScale(
 		renderer: Pointer,
 		fontScale: Double,

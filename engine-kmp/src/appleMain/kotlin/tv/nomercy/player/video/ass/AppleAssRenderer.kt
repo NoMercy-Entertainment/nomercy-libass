@@ -114,6 +114,12 @@ internal class AppleAssRenderer(
 		renderer?.let(geometry::applyFontScale)
 	}
 
+	override fun pixelAspect(aspect: Double) {
+		if (released) return
+		geometry.pixelAspect = aspect
+		renderer?.let(geometry::applySize)
+	}
+
 	override fun frameSize(
 		width: Int,
 		height: Int,
