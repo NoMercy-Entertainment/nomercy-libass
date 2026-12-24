@@ -34,25 +34,23 @@ class TightCoverageTest {
 
 	@Test
 	fun aPaddedRunComesOutWithEveryRowAtItsOwnColumns() {
-		// Width 5, height 3, stride 8: column value is x + 1, padding is 99.
-		val padded = ByteArray(8 * 3) { index -> if (index % 8 < 5) (index % 8 + 1).toByte() else 99 }
-
-		val tight: ByteArray? = tightCoverage(run(5, 3, 8, padded))
-
-		assertContentEquals(
-			ByteArray(15) { index -> (index % 5 + 1).toByte() },
-			tight,
-		)
+		assertPaddingIsDropped(size = 8 * 3)
 	}
 
 	@Test
 	fun aLastRowThatStopsAtTheWidthStillCopies() {
 		// libass allocates stride * (h - 1) + w bytes: the last row is not padded.
-		val padded = ByteArray(8 * 2 + 5) { index -> if (index % 8 < 5) (index % 8 + 1).toByte() else 99 }
+		assertPaddingIsDropped(size = 8 * 2 + 5)
+	}
 
-		val tight: ByteArray? = tightCoverage(run(5, 3, 8, padded))
+	// Width 5, height 3, stride 8: column value is x + 1, padding is 99.
+	private fun assertPaddingIsDropped(size: Int) {
+		val padded = ByteArray(size) { index -> if (index % 8 < 5) (index % 8 + 1).toByte() else 99 }
 
-		assertContentEquals(ByteArray(15) { index -> (index % 5 + 1).toByte() }, tight)
+		assertContentEquals(
+			ByteArray(15) { index -> (index % 5 + 1).toByte() },
+			tightCoverage(run(5, 3, 8, padded)),
+		)
 	}
 
 	@Test

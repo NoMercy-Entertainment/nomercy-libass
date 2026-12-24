@@ -11,6 +11,7 @@ package tv.nomercy.libass
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import tv.nomercy.player.video.ass.NativeAvailability
@@ -88,24 +89,21 @@ class ErrorCatalogueTest {
 			it.loadTrack(local.copy(fonts = FontSources("fonts.json")))
 		}
 
-	private suspend fun TestScope.late(): Failure? {
-		val engine = LibassEngine(RecordingRenderer()) { _, _ -> awaitCancellation() }
-		val failures = mutableListOf<Failure>()
-		engine.on { failures += it.failure }
-		val load = async { runCatching { engine.loadTrack(local.copy(fonts = FontSources(urls = listOf("a.ttf")))) } }
-		testScheduler.advanceTimeBy(Defaults.MAX_FONT_WAIT_MS.toLong())
-		testScheduler.runCurrent()
-		val first = failures.firstOrNull()
-		load.cancel()
-		engine.close()
-		return first
-	}
+	private fun stalled() = LibassEngine(RecordingRenderer()) { _, _ -> awaitCancellation() }
+
+	private suspend fun TestScope.late(): Failure? =
+		reported(stalled()) { engine ->
+			val load = async { engine.loadTrack(local.copy(fonts = FontSources(urls = listOf("a.ttf")))) }
+			testScheduler.advanceTimeBy(Defaults.MAX_FONT_WAIT_MS.toLong())
+			testScheduler.runCurrent()
+			load.cancel()
+		}
 
 	private suspend fun invalid(): Failure? =
 		thrown(offline()) { it.loadTrack(local.copy(source = TrackSource.Text("plain text"))) }
 
 	private suspend fun TestScope.superseded(): Failure? {
-		val engine = LibassEngine(RecordingRenderer()) { _, _ -> awaitCancellation() }
+		val engine = stalled()
 		val old = async { thrownBy { engine.loadTrack(TrackInput("cue", TrackSource.Url("cue.ass"))) } }
 		testScheduler.runCurrent()
 		engine.loadTrack(local)
@@ -117,17 +115,12 @@ class ErrorCatalogueTest {
 	private suspend fun thrownBy(act: suspend () -> Unit): Failure? =
 		(runCatching { act() }.exceptionOrNull() as? RendererError)?.failure
 
-	private suspend fun TestScope.aborted(): Failure? {
-		val engine = LibassEngine(RecordingRenderer()) { _, _ -> awaitCancellation() }
-		val failures = mutableListOf<Failure>()
-		engine.on { failures += it.failure }
-		val load = async { engine.loadTrack(TrackInput("cue", TrackSource.Url("cue.ass"))) }
-		testScheduler.runCurrent()
-		load.cancel()
-		load.join()
-		engine.close()
-		return failures.firstOrNull()
-	}
+	private suspend fun TestScope.aborted(): Failure? =
+		reported(stalled()) { engine ->
+			val load = async { engine.loadTrack(TrackInput("cue", TrackSource.Url("cue.ass"))) }
+			testScheduler.runCurrent()
+			load.cancelAndJoin()
+		}
 
 	private suspend fun closed(): Failure? =
 		thrown(offline()) {
@@ -138,7 +131,13 @@ class ErrorCatalogueTest {
 	private suspend fun outOfMemory(): Failure? {
 		val limits = LibassEngineOptions(GovernorOptions(maxFrameMaskBytes = 1))
 		val engine = LibassEngine(SizedMasks(), options = limits) { _, _ -> error("Unexpected fetch") }
-		val size = Size(100, 100)
+		return drawn(engine, Size(100, 100))
+	}
+
+	private suspend fun drawn(
+		engine: LibassEngine,
+		size: Size,
+	): Failure? {
 		engine.setSurface(Surface(size, 1.0, size, size))
 		return reported(engine) {
 			it.loadTrack(local)
@@ -152,13 +151,5 @@ class ErrorCatalogueTest {
 		return availability.error?.failure
 	}
 
-	private suspend fun tooSmall(): Failure? {
-		val engine = offline()
-		val size = Size(8, 8)
-		engine.setSurface(Surface(size, 1.0, size, size))
-		return reported(engine) {
-			it.loadTrack(local)
-			it.render(PresentationTime(2000, 0.0, 0))
-		}
-	}
+	private suspend fun tooSmall(): Failure? = drawn(offline(), Size(8, 8))
 }

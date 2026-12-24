@@ -2,6 +2,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import { createLibassEngine } from '../src/engine.js';
 import type { GovernorOptions } from '../src/contract.js';
 import type { Command, Reply } from '../src/worker/protocol.js';
+import { testSurface } from './surface.js';
 
 export const workers: FakeWorker[] = [];
 
@@ -66,19 +67,8 @@ export async function ready(text = track.source.text, governor: GovernorOptions 
 			...governor,
 		},
 	});
-	const size = { width: 320, height: 180 };
 
-	engine.setSurface({
-		videoRect: {
-			x: 0,
-			y: 0,
-			...size,
-		},
-		density: 1,
-		screen: size,
-		sourceVideo: { ...size, pixelAspect: 1 },
-	});
-
+	engine.setSurface(testSurface(320, 180));
 	await engine.loadTrack({ ...track, source: { ...track.source, text } });
 
 	return engine;

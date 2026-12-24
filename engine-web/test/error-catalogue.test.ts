@@ -4,6 +4,7 @@ import { createLibassEngine } from '../src/engine.js';
 import type { LibassEngineOptions, TrackInput, TrackRenderer } from '../src/contract.js';
 import type { RendererError } from '../src/options.js';
 import { faults, time, track } from './fake-worker.js';
+import { testSurface } from './surface.js';
 
 const bytesOf = (text: string) => new TextEncoder().encode(text);
 const linked: TrackInput = { id: 'linked', source: { kind: 'url', url: 'cue.ass' } };
@@ -107,19 +108,7 @@ function unavailable() {
 }
 
 const tooSmall = () => reported({ governor: { minSurfacePx: 32 } }, async (engine) => {
-	const size = { width: 8, height: 8 };
-
-	engine.setSurface({
-		videoRect: {
-			x: 0,
-			y: 0,
-			...size,
-		},
-		density: 1,
-		screen: size,
-		sourceVideo: { ...size, pixelAspect: 1 },
-	});
-
+	engine.setSurface(testSurface(8, 8));
 	await engine.loadTrack(track);
 	await engine.render(time);
 });

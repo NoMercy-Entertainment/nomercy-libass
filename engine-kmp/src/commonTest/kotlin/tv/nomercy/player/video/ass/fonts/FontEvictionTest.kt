@@ -8,6 +8,7 @@
 
 package tv.nomercy.player.video.ass.fonts
 
+import okio.Path
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 import kotlin.test.Test
@@ -18,6 +19,13 @@ import kotlin.test.assertTrue
 class FontEvictionTest {
 	private val fs = FakeFileSystem()
 	private val cache = TwoTierFontCache(fs, "/cache".toPath())
+
+	private fun writtenFile(name: String): Path {
+		val file = "/cache/fonts/$name".toPath()
+		fs.createDirectories(requireNotNull(file.parent))
+		fs.write(file) { write(fontCacheBytes(3)) }
+		return file
+	}
 
 	@Test
 	fun expiringAnAliasKeepsTheSharedFileUntilTheLastAliasExpires() {
@@ -72,9 +80,7 @@ class FontEvictionTest {
 
 	@Test
 	fun anAdoptedFontSurvivesEvictionBeforeRegistration() {
-		val orphan = "/cache/fonts/${"a".repeat(SHA256_HEX)}.ttf".toPath()
-		fs.createDirectories(requireNotNull(orphan.parent))
-		fs.write(orphan) { write(fontCacheBytes(3)) }
+		val orphan = writtenFile("${"a".repeat(SHA256_HEX)}.ttf")
 		cache.adoptOrphans()
 
 		cache.evictStale(nowMs = THIRTY_ONE_DAYS_MS)
@@ -101,9 +107,7 @@ class FontEvictionTest {
 		// The font was written and the process died before the index reached
 		// disk. Deleting it throws away something already downloaded and makes
 		// the next play fetch it again; adopting it costs one name parse.
-		val orphan = "/cache/fonts/${"a".repeat(SHA256_HEX)}.ttf".toPath()
-		fs.createDirectories(requireNotNull(orphan.parent))
-		fs.write(orphan) { write(fontCacheBytes(3)) }
+		val orphan = writtenFile("${"a".repeat(SHA256_HEX)}.ttf")
 
 		cache.adoptOrphans()
 
@@ -116,9 +120,7 @@ class FontEvictionTest {
 		// The cache directory is not necessarily only ours, and a file that does
 		// not look like something this class wrote is not this class's to adopt
 		// or to delete.
-		val stranger = "/cache/fonts/notes.txt".toPath()
-		fs.createDirectories(requireNotNull(stranger.parent))
-		fs.write(stranger) { write(fontCacheBytes(4)) }
+		val stranger = writtenFile("notes.txt")
 
 		cache.adoptOrphans()
 

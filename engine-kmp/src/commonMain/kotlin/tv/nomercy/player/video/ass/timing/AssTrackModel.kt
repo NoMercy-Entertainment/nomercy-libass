@@ -111,11 +111,7 @@ public class AssTrackModel private constructor(
 			val values: List<String> = line.substringAfter(':').split(',').map { it.trim() }
 			if (values.isEmpty()) return null
 
-			fun at(field: String): String? =
-				format
-					.indexOfFirst { it.equals(field, ignoreCase = true) }
-					.takeIf { it >= 0 && it < values.size }
-					?.let(values::get)
+			fun at(field: String): String? = values.named(field, format)
 
 			return AssStyle(
 				name = at("Name") ?: values.firstOrNull().orEmpty(),
@@ -141,11 +137,7 @@ public class AssTrackModel private constructor(
 			val values: List<String> = body.split(',', limit = textField + 1).map { it.trim() }
 			if (values.size <= textField) return null
 
-			fun at(field: String): String? =
-				format
-					.indexOfFirst { it.equals(field, ignoreCase = true) }
-					.takeIf { it >= 0 && it < values.size }
-					?.let(values::get)
+			fun at(field: String): String? = values.named(field, format)
 
 			val start = at("Start")?.let(::parseTime)
 			val end = at("End")?.let(::parseTime)
@@ -161,6 +153,11 @@ public class AssTrackModel private constructor(
 				isDynamic = movingEffect(at("Effect")) || DYNAMIC.containsMatchIn(text),
 			)
 		}
+
+		private fun List<String>.named(
+			field: String,
+			format: List<String>,
+		): String? = getOrNull(format.indexOfFirst { it.equals(field, ignoreCase = true) })
 
 		private fun movingEffect(effect: String?): Boolean =
 			effect?.substringBefore(';')?.trim()?.lowercase() in MOVING_EFFECTS

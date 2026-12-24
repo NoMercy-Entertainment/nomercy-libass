@@ -51,5 +51,7 @@ done < <(find "$REPO/contract/cases" "$REPO/conformance/cases" "$SRC/libass-test
 [ "$index" -gt 0 ] || { echo "no seed scripts found" >&2; exit 2; }
 echo "fuzz: $index seed scripts, $SECONDS_TO_RUN seconds"
 
-"$OUT/fuzz" -max_total_time="$SECONDS_TO_RUN" -timeout=60 -max_len=65536 -print_final_stats=1 \
-    -artifact_prefix="$OUT/crashes/" "$OUT/corpus" "$OUT/seeds"
+# 2560 MB is the limit OSS-Fuzz gives libass. One script with a tiny PlayResX
+# peaks at 2300 MB under AddressSanitizer and frees it again, so 2048 is too low.
+"$OUT/fuzz" -max_total_time="$SECONDS_TO_RUN" -timeout=60 -rss_limit_mb=2560 -max_len=65536 \
+    -print_final_stats=1 -artifact_prefix="$OUT/crashes/" "$OUT/corpus" "$OUT/seeds"
