@@ -103,11 +103,14 @@ internal class NativeAssRenderer(
 			renderer?.let(geometry::applyFontScale)
 		}
 
-	override fun pixelAspect(aspect: Double): Unit =
+	override fun pictureSize(
+		width: Int,
+		height: Int,
+	): Unit =
 		locked {
 			if (released) return
 			invalidate()
-			geometry.pixelAspect = aspect
+			geometry.picture = AssSize(width, height)
 			renderer?.let(geometry::applySize)
 		}
 

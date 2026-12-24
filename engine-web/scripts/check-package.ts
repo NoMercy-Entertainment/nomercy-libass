@@ -31,7 +31,10 @@ for (const name of required) {
 if (payload.version === version) {
 	const glue = readFileSync('dist/worker/nomercy-libass-worker.js', 'utf8');
 
-	for (const method of ['_ass_set_font_scale', '_ass_set_pixel_aspect']) {
+	const methods = ['_ass_set_font_scale', '_ass_set_pixel_aspect', '_ass_set_margins',
+		'_ass_set_use_margins'];
+
+	for (const method of methods) {
 		if (!glue.includes(method))
 			throw Error('Missing native Wasm export ' + method);
 	}

@@ -63,6 +63,15 @@ internal class MaskBudget(
 	}
 }
 
+/** The cropped picture in the pixels of a raster, which can be smaller than the screen. */
+internal fun Surface.pictureAt(raster: Size): Size? =
+	picture?.let {
+		Size(
+			(it.width.toDouble() * raster.width / videoRect.width).roundToInt(),
+			(it.height.toDouble() * raster.height / videoRect.height).roundToInt(),
+		)
+	}
+
 internal fun Surface.maskSize(minimumPx: Int): Size? {
 	val width = videoRect.width * density
 	val height = videoRect.height * density

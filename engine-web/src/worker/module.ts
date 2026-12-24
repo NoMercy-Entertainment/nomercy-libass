@@ -14,6 +14,9 @@ export interface Module {
 	_ass_set_frame_size(renderer: number, width: number, height: number): void;
 	_ass_set_storage_size(renderer: number, width: number, height: number): void;
 	_ass_set_pixel_aspect?(renderer: number, aspect: number): void;
+	_ass_set_margins?(renderer: number, top: number, bottom: number,
+		left: number, right: number): void;
+	_ass_set_use_margins?(renderer: number, use: number): void;
 	_ass_set_font_scale?(renderer: number, scale: number): void;
 	_ass_render_frame(renderer: number, track: number, time: bigint, changed: number): number;
 	ccall(name: string, result: null, types: string[], args: (string | number)[]): void;

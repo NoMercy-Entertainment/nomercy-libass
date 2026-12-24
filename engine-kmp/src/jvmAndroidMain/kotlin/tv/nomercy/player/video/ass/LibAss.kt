@@ -131,9 +131,17 @@ internal interface LibAssSettings : Library {
 		h: Int,
 	)
 
-	fun assSetPixelAspect(
+	fun assSetMargins(
 		renderer: Pointer,
-		par: Double,
+		top: Int,
+		bottom: Int = top,
+		left: Int,
+		right: Int = left,
+	)
+
+	fun assSetUseMargins(
+		renderer: Pointer,
+		use: Int,
 	)
 
 	fun assSetFontScale(

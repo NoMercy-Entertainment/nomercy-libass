@@ -41,6 +41,14 @@ After five seconds at a reduced size the engine can try one step up at a cue bou
 forced redraw. If even the smallest frame exceeds the limit, the engine reports
 `libass:engine/out-of-memory` (7109) and the caller must clear the layer.
 
+## A cropped picture
+
+When the player zooms the video and cuts off its edges, `videoRect` is the part on screen.
+Pass the full painted size as `picture`, in the same unit as `videoRect`. The visible part is
+its middle. Signs then follow the zoomed picture, and dialogue keeps its own size and stays
+inside the screen. Leave `picture` out when the whole video is visible. The native
+`AssRenderer` has the same option as `pictureSize(width, height)`, where zero means not cropped.
+
 ## Subtitle colour
 
 Supply the source matrix and range with the surface when known. On web use

@@ -92,6 +92,8 @@ internal class FrameOutput(
 	}
 
 	private fun setRaster(size: Size) {
+		val picture = surface?.pictureAt(size) ?: Size(0, 0)
+		native.pictureSize(picture.width, picture.height)
 		native.frameSize(size.width, size.height)
 	}
 

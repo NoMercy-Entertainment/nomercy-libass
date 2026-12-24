@@ -88,6 +88,12 @@ public object RenderGeometry {
 		return width to height
 	}
 
+	// The margin on each side of a cropped picture: negative outside the frame, zero when it all fits.
+	public fun cropMargin(
+		frame: Int,
+		picture: Int,
+	): Int = min(0, (frame - picture) / 2)
+
 	// The size to give libass before the real video size is known.
 	//
 	// An .ass script declares the resolution it was authored against, and every

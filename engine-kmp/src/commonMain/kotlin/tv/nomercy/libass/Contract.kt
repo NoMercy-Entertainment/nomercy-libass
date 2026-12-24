@@ -59,6 +59,7 @@ public data class Surface(
 	val sourceVideo: Size,
 	val sourceMatrix: VideoMatrix? = null,
 	val sourceRange: VideoRange? = null,
+	val picture: Size? = null, // full size of a cropped picture, videoRect shows its middle
 )
 
 public data class PlannedRange(

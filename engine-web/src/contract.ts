@@ -44,6 +44,7 @@ export type PresentationTime = {
 
 export type Surface = {
 	videoRect: Rect; // CSS or dp pixels inside the player box
+	picture?: { width: number; height: number }; // full size of a cropped picture, videoRect shows its middle
 	density: number; // physical pixels per CSS or dp pixel
 	screen: { width: number; height: number }; // physical pixels of the display (hard maximum, 10.3)
 	sourceVideo: {

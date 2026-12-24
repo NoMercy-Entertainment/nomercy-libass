@@ -41,6 +41,8 @@ export type Command =
 		sourceWidth: number;
 		sourceHeight: number;
 		aspect: number;
+		zoomX: number;
+		zoomY: number;
 		scale: number;
 		limit: number;
 		force: boolean;

@@ -27,7 +27,7 @@ internal class NativeAssGeometry(
 	private var storageHeight: Int = 0
 	private var hostStorage: Boolean = false
 	private var fontScale: Double = 1.0
-	var pixelAspect: Double = 0.0
+	var picture: AssSize = AssSize(0, 0)
 
 	fun prime(header: String) {
 		if (hostStorage) return
@@ -85,7 +85,15 @@ internal class NativeAssGeometry(
 		val storedHeight: Int = if (storageHeight > 0) storageHeight else height
 		lib.assSetStorageSize(target, storedWidth, storedHeight)
 		lib.assSetFrameSize(target, width, height)
-		lib.assSetPixelAspect(target, pixelAspect)
+		applyCrop(target)
+	}
+
+	// Negative margins tell libass how much of the picture lies outside the frame.
+	private fun applyCrop(target: Pointer) {
+		val vertical = RenderGeometry.cropMargin(height, picture.height)
+		val horizontal = RenderGeometry.cropMargin(width, picture.width)
+		lib.assSetMargins(target, top = vertical, left = horizontal)
+		lib.assSetUseMargins(target, if (vertical < 0 || horizontal < 0) 1 else 0)
 	}
 
 	fun applyFontScale(target: Pointer) {

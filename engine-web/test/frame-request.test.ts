@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { ahead, faults, ready, time, workerAt, workers } from './fake-worker.js';
+import { testSurface } from './surface.js';
 
 it('prepares only the next indexed playing sample and counts only requested renders', async () => {
 	const engine = await ahead();
@@ -109,6 +110,21 @@ it('watches a hung preparation without holding the current picture', async () =>
 	expect(retry.mock.calls[0]?.[0].command).toMatchObject({ kind: 'render', force: true });
 	await engine.close();
 	expect(vi.getTimerCount()).toBe(0);
+});
+
+it('sends how much larger a cropped picture is than the part on screen', async () => {
+	const engine = await ready();
+	const post = vi.spyOn(workerAt(0), 'postMessage');
+	const surface = testSurface(320, 180);
+
+	engine.setSurface({ ...surface, picture: { width: 320, height: 225 } });
+	await engine.render(time);
+	expect(post.mock.lastCall?.[0].command).toMatchObject({ zoomX: 1, zoomY: 1.25 });
+
+	engine.setSurface(surface);
+	await engine.render(time);
+	expect(post.mock.lastCall?.[0].command).toMatchObject({ zoomX: 1, zoomY: 1 });
+	await engine.close();
 });
 
 it('serializes renders and drops requests still queued at the time of a clear', async () => {

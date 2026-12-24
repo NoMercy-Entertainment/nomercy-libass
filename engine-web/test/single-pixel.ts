@@ -51,6 +51,8 @@ export const sample = {
 	sourceWidth: 640,
 	sourceHeight: 360,
 	aspect: 1,
+	zoomX: 1,
+	zoomY: 1,
 	scale: 1,
 	limit: 1,
 	force: false,
@@ -62,12 +64,20 @@ export const raster = {
 	limit: 5,
 };
 
+function recordedCalls() {
+	return {
+		freeTrack: vi.fn<(handle: number) => void>(),
+		freeRenderer: vi.fn<(handle: number) => void>(),
+		freeLibrary: vi.fn<(handle: number) => void>(),
+		margins: vi.fn<(renderer: number, ...sides: number[]) => void>(),
+		useMargins: vi.fn<(renderer: number, use: number) => void>(),
+	};
+}
+
 export function worker(colour = 0) {
 	const { heap, draw } = singlePixel(colour);
 	const noop = () => {};
-	const freeTrack = vi.fn<(handle: number) => void>();
-	const freeRenderer = vi.fn<(handle: number) => void>();
-	const freeLibrary = vi.fn<(handle: number) => void>();
+	const calls = recordedCalls();
 	let handle = 1;
 	const native = new Native({
 		HEAPU8: heap,
@@ -75,14 +85,16 @@ export function worker(colour = 0) {
 		_malloc: () => 256,
 		_free: noop,
 		_ass_library_init: () => 1,
-		_ass_library_done: freeLibrary,
+		_ass_library_done: calls.freeLibrary,
 		_ass_renderer_init: () => ++handle,
-		_ass_renderer_done: freeRenderer,
+		_ass_renderer_done: calls.freeRenderer,
 		_ass_read_memory: () => ++handle,
-		_ass_free_track: freeTrack,
+		_ass_free_track: calls.freeTrack,
 		_ass_set_cache_limits: noop,
 		_ass_set_frame_size: noop,
 		_ass_set_storage_size: noop,
+		_ass_set_margins: calls.margins,
+		_ass_set_use_margins: calls.useMargins,
 		_ass_set_font_scale: noop,
 		ccall: noop,
 		_ass_render_frame: draw,
@@ -96,8 +108,6 @@ export function worker(colour = 0) {
 		draw,
 		first,
 		heap,
-		freeTrack,
-		freeRenderer,
-		freeLibrary,
+		...calls,
 	};
 }

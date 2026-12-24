@@ -65,6 +65,14 @@ it('discards the native list across a forced render, font change or track replac
 	expect(draw).toHaveBeenCalledTimes(7);
 });
 
+const outdated = [
+	{ time: 4 },
+	{ force: true },
+	{ width: 320 },
+	{ zoomY: 1.25 },
+	{ limit: 4 },
+];
+
 it('delivers prepared pixels only for the requested sample and canvas', () => {
 	const { native } = worker();
 	const plan = { ...raster, truncate: true };
@@ -87,7 +95,7 @@ it('delivers prepared pixels only for the requested sample and canvas', () => {
 		bytes: new Uint8ClampedArray([0, 0, 0, 2]),
 	});
 
-	for (const change of [{ time: 4 }, { force: true }, { width: 320 }, { limit: 4 }]) {
+	for (const change of outdated) {
 		native.prepare(0, plan);
 		const frame = native.render({
 			...sample,
@@ -100,6 +108,21 @@ it('delivers prepared pixels only for the requested sample and canvas', () => {
 	}
 
 	expect(receive).toHaveBeenCalledOnce();
+});
+
+it('tells libass which part of a cropped picture lies outside the frame', () => {
+	const { native, margins, useMargins } = worker();
+
+	native.render({ ...sample, zoomY: 1.25 });
+	expect(margins.mock.lastCall?.slice(1)).toEqual([-45, -45, 0, 0]);
+	expect(useMargins.mock.lastCall?.[1]).toBe(1);
+
+	native.render({ ...sample, zoomX: 1.5 });
+	expect(margins.mock.lastCall?.slice(1)).toEqual([0, 0, -160, -160]);
+
+	native.render(sample);
+	expect(margins.mock.lastCall?.slice(1)).toEqual([0, 0, 0, 0]);
+	expect(useMargins.mock.lastCall?.[1]).toBe(0);
 });
 
 it('applies the current byte limit when collecting a prepared list', () => {

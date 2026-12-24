@@ -82,6 +82,16 @@ export class AssTrack {
 			throw Error('Invalid script');
 	}
 
+	// Negative margins tell libass how much of the picture lies outside the frame.
+	private crop({ width, height, zoomX, zoomY }: Request) {
+		const { api, renderer } = this;
+		const vertical = Math.min(0, Math.round(height * (1 - zoomY) / 2));
+		const horizontal = Math.min(0, Math.round(width * (1 - zoomX) / 2));
+
+		api._ass_set_margins?.(renderer, vertical, vertical, horizontal, horizontal);
+		api._ass_set_use_margins?.(renderer, Number(vertical < 0 || horizontal < 0));
+	}
+
 	private configure(input: Request) {
 		const { api, renderer } = this;
 
@@ -91,6 +101,7 @@ export class AssTrack {
 		input.width, input.sourceHeight || input.height);
 
 		api._ass_set_pixel_aspect?.(renderer, input.aspect);
+		this.crop(input);
 
 		if (api._ass_set_font_scale) {
 			api._ass_set_font_scale(renderer, input.scale);

@@ -29,7 +29,7 @@ mkdir -p "$DIST"
 # The C entry points the wrapper's worker bridge calls. Exported by name because
 # emscripten drops anything it cannot prove is reachable, and a library linked
 # with its API stripped fails at the first call with no symbol and no clue.
-EXPORTS='["_ass_library_init","_ass_library_done","_ass_renderer_init","_ass_renderer_done","_ass_set_frame_size","_ass_set_storage_size","_ass_set_fonts","_ass_set_extract_fonts","_ass_set_pixel_aspect","_ass_set_font_scale","_ass_set_cache_limits","_ass_add_font","_ass_clear_fonts","_ass_read_memory","_ass_free_track","_ass_render_frame","_malloc","_free"]'
+EXPORTS='["_ass_library_init","_ass_library_done","_ass_renderer_init","_ass_renderer_done","_ass_set_frame_size","_ass_set_storage_size","_ass_set_fonts","_ass_set_extract_fonts","_ass_set_pixel_aspect","_ass_set_margins","_ass_set_use_margins","_ass_set_font_scale","_ass_set_cache_limits","_ass_add_font","_ass_clear_fonts","_ass_read_memory","_ass_free_track","_ass_render_frame","_malloc","_free"]'
 
 # Optimisation shortens Wasm import names. Check the exact inputs while the
 # original symbols are still available, in addition to the packaged module.

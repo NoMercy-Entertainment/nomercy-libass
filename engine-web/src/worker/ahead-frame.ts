@@ -12,6 +12,7 @@ export function matches(ready: Request, input: Request) {
 	return !input.force && ready.time === Math.round(input.time) &&
 		ready.width === input.width && ready.height === input.height &&
 		ready.sourceWidth === input.sourceWidth && ready.sourceHeight === input.sourceHeight &&
+		ready.zoomX === input.zoomX && ready.zoomY === input.zoomY &&
 		ready.aspect === input.aspect && ready.scale === input.scale &&
 		!!ready.convert === !!input.convert && ready.limit <= input.limit;
 }

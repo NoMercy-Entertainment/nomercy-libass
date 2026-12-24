@@ -1,4 +1,4 @@
-import type { PresentationTime, RenderedFrame } from './contract.js';
+import type { PresentationTime, RenderedFrame, Surface } from './contract.js';
 import type { EngineContext } from './engine-context.js';
 import type { Reply } from './worker/protocol.js';
 import { frameSize, nextBoundary } from './frame.js';
@@ -66,12 +66,12 @@ export class FrameRenderer {
 			nextBoundary(this.ctx.boundaries, previous.mediaTimeMs) === nextChangeAtMs)
 			return { ...base, kind: 'unchanged' };
 
-		return this.draw(time, force, base, size, surface.sourceVideo);
+		return this.draw(time, force, base, size, surface);
 	}
 
 	private async draw(time: PresentationTime, force: boolean, base: FrameId, size: Size,
-		source: import('./contract.js').Surface['sourceVideo']): Promise<RenderedFrame> {
-		const command = this.command(time, force, size, source);
+		surface: Surface): Promise<RenderedFrame> {
+		const command = this.command(time, force, size, surface);
 		let attempt;
 
 		try {
@@ -109,7 +109,7 @@ export class FrameRenderer {
 	}
 
 	private command(time: PresentationTime, force: boolean, size: Size,
-		source: import('./contract.js').Surface['sourceVideo']) {
+		{ sourceVideo: source, videoRect, picture = videoRect }: Surface) {
 		return {
 			kind: 'render' as const,
 			...(this.ctx.collisions && { ahead: true }),
@@ -118,6 +118,8 @@ export class FrameRenderer {
 			sourceWidth: source.width,
 			sourceHeight: source.height,
 			aspect: source.pixelAspect,
+			zoomX: picture.width / videoRect.width,
+			zoomY: picture.height / videoRect.height,
 			convert: this.ctx.tv601 && source.matrix === 'bt709' && source.range === 'tv',
 			scale: this.ctx.scale,
 			limit: this.ctx.limits.maxFrameMaskBytes,
