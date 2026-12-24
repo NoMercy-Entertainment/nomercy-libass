@@ -17,6 +17,7 @@ private const val FULL = 100
 internal class MaskBudget(
 	val limit: Int = Defaults.MAX_FRAME_MASK_BYTES,
 	private val clock: TimeSource = TimeSource.Monotonic,
+	private val limits: GovernorOptions = GovernorOptions(),
 ) {
 	private var token = -1L
 	private var percent = FULL
@@ -45,8 +46,8 @@ internal class MaskBudget(
 	}
 
 	fun reduce(): Boolean {
-		if (percent <= Defaults.MINIMUM_SIZE_PERCENT) return false
-		percent = if (percent == FULL) Defaults.REDUCED_SIZE_PERCENT else Defaults.MINIMUM_SIZE_PERCENT
+		if (percent <= limits.minimumSizePercent) return false
+		percent = if (percent == FULL) limits.reducedSizePercent else limits.minimumSizePercent
 		changed = clock.markNow()
 		raster = scaled()
 		return true
@@ -54,20 +55,20 @@ internal class MaskBudget(
 
 	fun recover(allowed: Boolean = true): Size? {
 		if (!allowed || percent == FULL) return null
-		if (changed.elapsedNow().inWholeMilliseconds < Defaults.STEP_UP_WINDOW_MS) return null
-		percent = if (percent == Defaults.MINIMUM_SIZE_PERCENT) Defaults.REDUCED_SIZE_PERCENT else FULL
+		if (changed.elapsedNow().inWholeMilliseconds < limits.stepUpWindowMs) return null
+		percent = if (percent == limits.minimumSizePercent) limits.reducedSizePercent else FULL
 		changed = clock.markNow()
 		raster = scaled()
 		return raster ?: full
 	}
 }
 
-internal fun Surface.maskSize(): Size? {
+internal fun Surface.maskSize(minimumPx: Int): Size? {
 	val width = videoRect.width * density
 	val height = videoRect.height * density
 	if (width <= 0 || height <= 0) return null
 	val ratio = minOf(1.0, screen.width / width, screen.height / height)
 	val w = (width * ratio).roundToInt()
 	val h = (height * ratio).roundToInt()
-	return if (minOf(w, h) < Defaults.MIN_SURFACE_PX) null else Size(w, h)
+	return if (minOf(w, h) < minimumPx) null else Size(w, h)
 }

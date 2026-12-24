@@ -52,6 +52,7 @@ internal class Assets(
 	private val fetch: RendererFetch,
 	private val disk: TwoTierFontCache? = null,
 	private val position: FontPosition = FontPosition(),
+	private val limits: GovernorOptions = GovernorOptions(),
 	private val report: (RendererError) -> Unit,
 ) {
 	private val cache = linkedMapOf<String, ByteArray>()
@@ -70,7 +71,7 @@ internal class Assets(
 		data: ByteArray,
 	) {
 		size -= cache.remove(url)?.size ?: 0
-		while (size > Defaults.MAX_FONT_BYTES - data.size) {
+		while (size > limits.maxFontBytes - data.size) {
 			val oldest = cache.keys.first()
 			size -= checkNotNull(cache.remove(oldest)).size
 		}
@@ -103,7 +104,7 @@ internal class Assets(
 	}
 
 	private suspend fun warnIfLate(active: () -> Boolean) {
-		delay(Defaults.MAX_FONT_WAIT_MS.toLong())
+		delay(limits.maxFontWaitMs.toLong())
 		if (active()) report(RendererError(Failure.FONT_LATE))
 	}
 
@@ -127,7 +128,7 @@ internal class Assets(
 				// Direct files can load without the manifest, so a slow one only holds them until the font limit.
 				val json =
 					when {
-						direct.isNotEmpty() -> withTimeoutOrNull(Defaults.MAX_FONT_WAIT_MS.toLong()) { list.await() }
+						direct.isNotEmpty() -> withTimeoutOrNull(limits.maxFontWaitMs.toLong()) { list.await() }
 						wanted.isNotEmpty() -> list.await()
 						else -> null
 					}
@@ -214,7 +215,8 @@ internal class Assets(
 		active: () -> Boolean,
 	): List<Pair<String, ByteArray>> =
 		coroutineScope {
-			val batch = FontBatch(active, report, attach, if (disk == null) ::remember else null)
+			val keep = if (disk == null) ::remember else null
+			val batch = FontBatch(active, report, attach, keep, limits.maxFontBytes)
 			val fonts = refs.filter { it.kind == AssetKind.Font }
 			val queue = order?.queue(fonts) ?: fonts.iterator()
 			val workers = List(minOf(fonts.size, fontConcurrency())) { async { consume(queue, batch) } }

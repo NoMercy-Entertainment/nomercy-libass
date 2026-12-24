@@ -23,6 +23,12 @@ contribution floor(destination × (255 − source alpha) / 255). Draw in list or
 The browser GPU implementation copies only the affected destination rectangle before applying each mask.
 The next event boundary can wake an idle renderer. Animated cues still need intermediate samples.
 
+## Settings
+
+Both engines take `governor` and `fontTiming`, with defaults from [governor.json](governor.json). A value in
+`fontTiming` wins. Kotlin passes them as `LibassEngineOptions` and offers only the limits it reads. It has
+no `maxConcurrentDownloads`: the platform decides that number.
+
 ## Mask size and memory limits
 
 If the masks exceed the frame budget, the engine emits `memory/frame-over-cap` and retries

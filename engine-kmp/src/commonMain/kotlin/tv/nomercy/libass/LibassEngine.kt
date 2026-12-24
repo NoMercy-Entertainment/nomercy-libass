@@ -22,14 +22,23 @@ import tv.nomercy.player.video.subtitles.TtfNameParser
 public class LibassEngine(
 	private val native: AssRenderer,
 	cache: TwoTierFontCache? = null,
+	options: LibassEngineOptions = LibassEngineOptions(),
 	fetch: RendererFetch,
 ) : TrackRenderer {
 	/** Optional informational notices. Missing metadata is never a rendering failure. */
 	public var onDiagnostic: ((String) -> Unit)? = null
 	private var unknownMatrix = false
 	private val listeners = mutableSetOf<(RendererError) -> Unit>()
-	private val output = FrameOutput(native, ::report, { onDiagnostic?.invoke(it) })
-	private val assets = Assets(fetch, cache, output.fontPosition, ::report)
+	private val limits = options.limits()
+	private val output =
+		FrameOutput(
+			native,
+			::report,
+			{ onDiagnostic?.invoke(it) },
+			MaskBudget(limits.maxFrameMaskBytes, limits = limits),
+			limits,
+		)
+	private val assets = Assets(fetch, cache, output.fontPosition, limits, ::report)
 	private val loads = PendingFetches()
 	private val inspections = PendingFetches()
 	private var installed = false
@@ -60,7 +69,7 @@ public class LibassEngine(
 		data: ByteArray,
 	) {
 		checkOpen()
-		if (data.size > Defaults.MAX_FONT_BYTES) return report(RendererError(Failure.FONT_UNREADABLE))
+		if (data.size > limits.maxFontBytes) return report(RendererError(Failure.FONT_UNREADABLE))
 		val name = TtfNameParser.extractFontName(data, TtfNameParser.fallbackNameFor(file))
 		prepareFonts()
 		native.addFont(name, data)

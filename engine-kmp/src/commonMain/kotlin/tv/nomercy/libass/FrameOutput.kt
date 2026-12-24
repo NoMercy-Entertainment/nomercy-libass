@@ -19,6 +19,7 @@ internal class FrameOutput(
 	private val report: (RendererError) -> Unit,
 	private val diagnostic: (String) -> Unit,
 	private val budget: MaskBudget = MaskBudget(),
+	private val limits: GovernorOptions = GovernorOptions(),
 ) {
 	var generation = 0L
 		private set
@@ -33,7 +34,7 @@ internal class FrameOutput(
 	private var paused = false
 	private var previousBoundary: Long? = null
 	private var targetFps: Double? = null
-	val fontPosition = FontPosition()
+	val fontPosition = FontPosition(limits)
 
 	fun invalidate() {
 		generation++
@@ -72,7 +73,7 @@ internal class FrameOutput(
 		tv601: Boolean,
 	): Boolean {
 		val target = surface ?: return false
-		val size = target.maskSize()
+		val size = target.maskSize(limits.minSurfacePx)
 		if (size == null) {
 			if (hiddenToken != token) {
 				hiddenToken = token
@@ -124,7 +125,7 @@ internal class FrameOutput(
 		if (time.mediaTimeMs == last.mediaTimeMs) return true
 		val cap = targetFps ?: return false
 		val elapsed = time.mediaTimeMs - last.mediaTimeMs
-		val interval = (MILLIS_PER_SECOND / cap - Defaults.SCHEDULE_TOLERANCE_MS) * time.rate
+		val interval = (MILLIS_PER_SECOND / cap - limits.scheduleToleranceMs) * time.rate
 		return time.rate > 0 && elapsed >= 0 && elapsed < interval && previousBoundary == next
 	}
 

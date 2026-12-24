@@ -12,7 +12,9 @@ import tv.nomercy.player.video.subtitles.AssFontNames
 
 private val STYLE_RESET = Regex("""\\r([^\\}]+)""")
 
-internal class FontPosition {
+internal class FontPosition(
+	private val limits: GovernorOptions = GovernorOptions(),
+) {
 	var at = 0L
 	var plan: List<PlannedRange> = emptyList()
 
@@ -31,8 +33,8 @@ internal class FontPosition {
 		val lead = start - at
 		return when {
 			skipped -> Long.MAX_VALUE
-			lead <= Defaults.BLOCKING_WINDOW_MS -> lead - Defaults.BLOCKING_WINDOW_MS - 1
-			lead < Defaults.PREFETCH_LEAD_MS -> lead
+			lead <= limits.blockingWindowMs -> lead - limits.blockingWindowMs - 1
+			lead < limits.prefetchLeadMs -> lead
 			else -> Long.MAX_VALUE
 		}
 	}
