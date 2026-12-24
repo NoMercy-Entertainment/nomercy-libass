@@ -182,8 +182,15 @@ internal class Assets(
 		val given = fonts.urls.filter { url -> listed[fontFileKey(url)]?.let(::needed) ?: true }
 		val added = files.filter { (url, families) -> needed(families) && fontFileKey(url) !in provided }.keys
 		val selected = given + added
-		if (named) selected.forEach { url -> listed[fontFileKey(url)]?.let { order?.candidate(url, it) } }
+		if (named) order?.candidates(selected, listed)
 		return selected
+	}
+
+	private fun FontOrder.candidates(
+		urls: List<String>,
+		listed: Map<String, List<String>>,
+	) {
+		for (url in urls) listed[fontFileKey(url)]?.let { candidate(url, it) }
 	}
 
 	private suspend fun read(
