@@ -478,5 +478,20 @@ jobs:
         with:
           name: npm
           path: npm
+      # npm trusts a workflow only for a package that exists, so the first
+      # version is published by hand. A rerun then accepts the same bytes.
       - name: Publish the tested tarball via npm trusted publishing
-        run: npm publish npm/*.tgz --provenance --access public --tag next
+        run: |
+          tarball="$(ls npm/*.tgz)"
+          package="$(tar -xOf "$tarball" package/package.json |
+            node -p 'const { name, version } = JSON.parse(require("fs").readFileSync(0, "utf8")); name + "@" + version')"
+          published="$(npm view "$package" dist.integrity 2>/dev/null || true)"
+          if [[ -z "$published" ]]; then
+            npm publish "$tarball" --provenance --access public --tag next
+            exit
+          fi
+          if [[ "$published" != "sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w0)" ]]; then
+            echo "::error::$package is on npm with other contents than this release."
+            exit 1
+          fi
+          echo "$package is on npm with the same contents."
