@@ -74,4 +74,10 @@ fetch fribidi "$FRIBIDI_VERSION" "$FRIBIDI_SHA256" \
 fetch harfbuzz "$HARFBUZZ_VERSION" "$HARFBUZZ_SHA256" \
     "https://github.com/harfbuzz/harfbuzz/releases/download/$HARFBUZZ_VERSION/harfbuzz-$HARFBUZZ_VERSION.tar.xz"
 
+# Only the fuzzer reads the samples, so no other build downloads them.
+if [ "${1:-}" = samples ]; then
+    fetch libass-tests "$LIBASS_TESTS_COMMIT" "$LIBASS_TESTS_SHA256" \
+        "https://github.com/libass/libass-tests/archive/$LIBASS_TESTS_COMMIT.tar.gz"
+fi
+
 echo "sources in $SRC"
