@@ -15,15 +15,10 @@ val pins =
 	java.util.Properties().apply {
 		file("native/versions.env").inputStream().use { load(it) }
 	}
-val release =
-	listOf("LIBASS_VERSION", "LIBASS_REVISION")
-		.map { pins.getProperty(it) }
-		.filter { it.isNotBlank() }
-		.joinToString("-")
 
 subprojects {
 	group = "tv.nomercy"
-	version = release
+	version = pins.getProperty("LIBASS_PAYLOAD_VERSION")
 	pluginManager.withPlugin("maven-publish") {
 		val key = providers.gradleProperty("signingInMemoryKey").orNull
 		if (!key.isNullOrBlank()) {

@@ -1,7 +1,7 @@
 # NoMercy libass
 
 This is the working tree for the subtitle engine migration in [issue 10](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/10).
-The candidate version is `0.17.5-3`. See [migration status](MIGRATION.md) for what has run locally and what still needs hardware or a release build.
+The candidate version is `0.18.0`, built from libass 0.17.5. See [migration status](MIGRATION.md) for what has run locally and what still needs hardware or a release build.
 
 | Directory | Responsibility |
 | --- | --- |
@@ -29,7 +29,7 @@ Staging checks SHA-256 digests in [bootstrap.json](native/bootstrap.json) and ex
 Pass `--archives PATH` for a local cache. Release 2 supports the Windows/Linux, Android and web checks.
 The new Apple targets require the merged static library from the candidate build.
 
-For all seven newly built archives use `python3 native/scripts/stage.py --version 0.17.5-3`.
+For all seven newly built archives use `python3 native/scripts/stage.py --version 0.18.0`.
 On a host without Xcode, add `--without-apple` to stage six targets for development.
 The local metadata lists only the targets staged in that run.
 That mode reads locally built archives under `native/build/dist`. Only use artifacts from the same trusted build.
@@ -48,7 +48,7 @@ Ninja and pkg-config installed, build the worker from this checkout.
   bash scripts/build-wasm-worker.sh
   bash scripts/package.sh wasm wasm
 )
-python3 native/scripts/stage.py --wasm-only --version 0.17.5-3
+python3 native/scripts/stage.py --wasm-only --version 0.18.0
 (cd engine-web && npm run build && node scripts/check-package.ts)
 ```
 
@@ -134,8 +134,8 @@ A channel error above one fails the check. For a different libass build, set `LI
 
 - `cd engine-web && npm pack` creates the npm archive. Keep every file under `dist/worker` together when serving the worker.
 - `./gradlew publishAllPublicationsToStagingRepository` writes Maven artifacts to `build/maven` locally. Run this on macOS to include the Apple engine targets.
-- `python3 native/scripts/swift-package.py 0.17.5-3` validates the merged XCFramework and creates the SwiftPM zip and its checksum.
-  With just the Apple build available, put `libass-0.17.5-3-apple.tar.gz` in `native/build/dist` and add `--from-archive`. This leaves the staged runtime untouched.
+- `python3 native/scripts/swift-package.py 0.18.0` validates the merged XCFramework and creates the SwiftPM zip and its checksum.
+  With just the Apple build available, put `libass-0.18.0-apple.tar.gz` in `native/build/dist` and add `--from-archive`. This leaves the staged runtime untouched.
   The Apple CI job checks both simulator builds and uploads the verified zip and checksum as the `swift` artifact.
 - The tag workflow is configured to attach archives to a GitHub release after the build and comparison jobs. It stages signed Maven files for the NoMercy mirror and uses npm trusted publishing with the `next` dist-tag on a pushed version tag. Signing keys, mirror registration, npm trust and a release rehearsal still need verification.
 
