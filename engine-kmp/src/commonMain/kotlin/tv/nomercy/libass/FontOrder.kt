@@ -134,7 +134,7 @@ internal class FontOrder(
 					val order = compareByDescending<Int> { priority(refs[it].url, ranks) }.thenByDescending { it }
 					pending.sortWith(order)
 				}
-				yield(refs[pending.removeLast()])
+				yield(refs[pending.removeAt(pending.lastIndex)])
 			}
 		}
 	}
