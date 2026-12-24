@@ -111,9 +111,7 @@ def main() -> None:
             verify_checksum(archive)
         entries = inspect(archive, target)
         if target.startswith("android-"):
-            required = {"libass.so"}
-            if args.version:
-                required.add("libnm_ass_surface.so")
+            required = {"libass.so", "libnm_ass_surface.so"}
             if not required.issubset(path.name for path in entries):
                 raise ValueError(f"Incomplete {target} payload, expected {sorted(required)}")
         archives[target] = (archive, entries)
@@ -150,11 +148,7 @@ def main() -> None:
         return
     RUNTIME.mkdir(parents=True, exist_ok=True)
     (RUNTIME / "payload.json").write_text(json.dumps(metadata) + "\n")
-    manifest = RUNTIME / "android.sha256"
-    if args.version:
-        manifest.write_text("\n".join(checksums) + "\n")
-    else:
-        shutil.copyfile(ROOT / "engine-kmp/libass-android.sha256", manifest)
+    (RUNTIME / "android.sha256").write_text("\n".join(checksums) + "\n")
 
 
 if __name__ == "__main__":

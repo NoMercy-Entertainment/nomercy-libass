@@ -1,9 +1,9 @@
 {
-  "libass-0.17.5-2-android-arm64-v8a.tar.gz": "f7d285ceac785be82b62a1fc8f92b59f62664285a13e89879205acf9ba41a35a",
-  "libass-0.17.5-2-android-armeabi-v7a.tar.gz": "81a3c683e224fbf10d3f5d8cf08c7a1827e37cfe91b9a1448f2f37fdf783417c",
-  "libass-0.17.5-2-android-x86_64.tar.gz": "805d855fe543736a74a5e6ebe7cb8153297a14c932c217d6e02c8289a3ea7bac",
-  "libass-0.17.5-2-apple.tar.gz": "3c73b35b14b1777b8760215efc90f97e4814387288ef1072e2a19d0cbd1ffc49",
-  "libass-0.17.5-2-linux-x64.tar.gz": "4c4b1610c6c56296bab651b786ab5732f16fbd5e78b5072e263b0581a694e799",
-  "libass-0.17.5-2-wasm.tar.gz": "57e7b1b6774f4350602ed2fcb7889b6d80dd2e6f0732cf8d6c8a4f713d9d7cc4",
-  "libass-0.17.5-2-windows-x64.tar.gz": "6455ef19489e89059eb0eb84dd71007a9067f29a9a510e3c129b730706b00170"
+  "libass-0.18.0-android-arm64-v8a.tar.gz": "7ff41f3281b4e92c08cd767aed94ce76b363e8c268dc846c0c492c35f6bee6b2",
+  "libass-0.18.0-android-armeabi-v7a.tar.gz": "be758528262569b1a1afec53a2b13250dd60ca2ed77b191fb12d60f64dff91c1",
+  "libass-0.18.0-android-x86_64.tar.gz": "d121f7e96bae2aa4e3299f115ca1901991ff12249a443f78d37ec99d532a7d27",
+  "libass-0.18.0-apple.tar.gz": "4643ebe3ad8651970a1f275a5fd21e23088945b7cbc9f6e6b3fe24a1105c81ba",
+  "libass-0.18.0-linux-x64.tar.gz": "c9c5944464efebf140bc9256769056af706c699cf7eec87c24a2ded54d8a9169",
+  "libass-0.18.0-wasm.tar.gz": "f6e92a4b585a90db3a98bc2562dacfe4ac45bacac87dc552b51a2a3612dfd58d",
+  "libass-0.18.0-windows-x64.tar.gz": "e80458de142785ec1cc4936e3544554dd64e1382c08b2096008f7d7f61905e19"
 }

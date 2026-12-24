@@ -482,7 +482,8 @@ jobs:
       # version is published by hand. A rerun then accepts the same bytes.
       - name: Publish the tested tarball via npm trusted publishing
         run: |
-          tarball="$(ls npm/*.tgz)"
+          # Without ./ npm reads the path as a GitHub repository name.
+          tarball="$(ls ./npm/*.tgz)"
           package="$(tar -xOf "$tarball" package/package.json |
             node -p 'const { name, version } = JSON.parse(require("fs").readFileSync(0, "utf8")); name + "@" + version')"
           published="$(npm view "$package" dist.integrity 2>/dev/null || true)"

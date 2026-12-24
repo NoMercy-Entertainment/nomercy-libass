@@ -37,7 +37,7 @@ class NativeLibraryAlignmentTest {
 
 	// The same prebuilt came from a local build rather than the nomercy-libass
 	// release, which is how the 4 KB linking slipped in. Every file has to be the
-	// exact release file libass-android.sha256 names.
+	// exact file from the archive that native/scripts/stage.py checked.
 	@Test
 	fun everyLibraryIsTheReleaseFileTheManifestNames() {
 		val expected =

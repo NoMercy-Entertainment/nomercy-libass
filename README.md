@@ -43,19 +43,16 @@ node --experimental-strip-types contract/generate.ts
 python3 contract/debt.py
 ```
 
-Staging checks SHA-256 digests in [bootstrap.json](native/bootstrap.json) and extracts release 2 into ignored directories.
-Pass `--archives PATH` for a local cache. Release 2 supports the Windows/Linux, Android and web checks.
-The new Apple targets require the merged static library from the candidate build.
+Staging downloads release 0.18.0, checks the SHA-256 digests in [bootstrap.json](native/bootstrap.json) and extracts the files into ignored directories.
+Pass `--archives PATH` for a local cache.
 
 For all seven newly built archives use `python3 native/scripts/stage.py --version 0.18.0`.
 On a host without Xcode, add `--without-apple` to stage six targets for development.
 The local metadata lists only the targets staged in that run.
 That mode reads locally built archives under `native/build/dist`. Only use artifacts from the same trusted build.
 
-The release 2 bootstrap worker lacks native pixel aspect and font scaling.
-Use the candidate worker for the full rendering checks, including inline
-ASS sizes and animated overrides. With the pinned Emscripten SDK, Meson,
-Ninja and pkg-config installed, build the worker from this checkout.
+After a change to the native sources or the worker, build the worker from this checkout.
+It needs the pinned Emscripten SDK, Meson, Ninja and pkg-config.
 
 ```sh
 (
