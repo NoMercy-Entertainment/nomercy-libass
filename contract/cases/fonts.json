@@ -19,6 +19,7 @@
   {
     "script": "[V4 Styles]\r\nStyle: Default,Arial,22\r\nStyle: Italic,Fira,13\nStyle: Sign,Fira,11",
     "names": [
+      "Arial",
       "Fira"
     ],
     "manifest": {
@@ -40,7 +41,7 @@
   {
     "script": "[Events]\nComment: {\\fn@Vertical\\b1}title\nDialogue: {\\fn@Vertical}x",
     "names": [
-      "@Vertical"
+      "Vertical"
     ],
     "manifest": {
       "Alias": "one.otf",

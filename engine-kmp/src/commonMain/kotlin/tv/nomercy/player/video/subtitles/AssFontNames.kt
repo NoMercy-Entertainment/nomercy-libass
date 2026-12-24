@@ -100,11 +100,6 @@ public object AssFontNames {
 	private fun isEventLine(line: String): Boolean =
 		line.startsWith("Dialogue:", ignoreCase = true) || line.startsWith("Comment:", ignoreCase = true)
 
-	// Arial is skipped on purpose. It is libass's own fallback and every player
-	// already has it, so fetching it costs a request that can only return what
-	// was going to be used anyway.
-	private fun keep(candidate: String): String? {
-		val name: String = candidate.trim()
-		return if (name.isEmpty() || name == "Arial") null else name
-	}
+	// A leading @ asks libass for vertical text in that same font.
+	private fun keep(candidate: String): String? = candidate.trim().removePrefix("@").ifEmpty { null }
 }

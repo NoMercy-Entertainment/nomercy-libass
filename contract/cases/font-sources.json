@@ -111,6 +111,171 @@
       ]
     },
     {
+      "description": "skip direct files the manifest lists under another family",
+      "manifest": [
+        {
+          "file": "fonts/used.ttf",
+          "family": [
+            "Display"
+          ]
+        },
+        {
+          "file": "fonts/unused.ttf",
+          "family": [
+            "Other"
+          ]
+        }
+      ],
+      "direct": [
+        "fonts/unused.ttf",
+        "fonts/used.ttf"
+      ],
+      "expected": [
+        "fonts/used.ttf"
+      ]
+    },
+    {
+      "description": "match direct files by decoded path in any letter case",
+      "manifest": [
+        {
+          "file": "fonts/Écran Sign [v1].TTF",
+          "family": [
+            "Display"
+          ]
+        },
+        {
+          "file": "fonts/Other Face.ttf",
+          "family": [
+            "Other"
+          ]
+        }
+      ],
+      "direct": [
+        "fonts/%C3%89cran%20sign%20%5Bv1%5D.ttf",
+        "fonts/Other%20Face.ttf?v=2"
+      ],
+      "expected": [
+        "fonts/%C3%89cran%20sign%20%5Bv1%5D.ttf"
+      ]
+    },
+    {
+      "description": "read a percent sign that encodes nothing as plain text",
+      "manifest": [
+        {
+          "file": "100%.ttf",
+          "family": [
+            "Display"
+          ]
+        },
+        {
+          "file": "50%.ttf",
+          "family": [
+            "Other"
+          ]
+        }
+      ],
+      "direct": [
+        "100%25.ttf",
+        "50%.ttf"
+      ],
+      "expected": [
+        "100%25.ttf"
+      ]
+    },
+    {
+      "description": "decode the folder when the file name has a plain percent sign",
+      "manifest": [
+        {
+          "file": "My%20Show/100% pure.ttf",
+          "family": [
+            "Other"
+          ]
+        }
+      ],
+      "direct": [
+        "My%20Show/100%25%20pure.ttf"
+      ],
+      "expected": []
+    },
+    {
+      "description": "read families only from an entry that names its file",
+      "manifest": [
+        {
+          "regular": "other.ttf",
+          "family": [
+            "Other"
+          ]
+        }
+      ],
+      "expected": [
+        "other.ttf"
+      ]
+    },
+    {
+      "description": "keep direct files the manifest does not list and add named files only it lists",
+      "manifest": [
+        {
+          "file": "listed.ttf",
+          "family": [
+            "Display"
+          ]
+        },
+        {
+          "file": "unused.ttf",
+          "family": [
+            "Other"
+          ]
+        }
+      ],
+      "direct": [
+        "extra.ttf",
+        "unused.ttf"
+      ],
+      "expected": [
+        "extra.ttf",
+        "listed.ttf"
+      ]
+    },
+    {
+      "description": "keep every direct file when a family is unknown",
+      "manifest": [
+        {
+          "file": "other.ttf",
+          "family": [
+            "Other"
+          ]
+        },
+        "unread.ttf"
+      ],
+      "direct": [
+        "other.ttf",
+        "unread.ttf"
+      ],
+      "expected": [
+        "other.ttf",
+        "unread.ttf"
+      ]
+    },
+    {
+      "description": "keep every direct version of a named file",
+      "manifest": [
+        {
+          "file": "font.ttf",
+          "family": [
+            "Display"
+          ]
+        }
+      ],
+      "direct": [
+        "font.ttf?v=1",
+        "font.ttf?v=2"
+      ],
+      "expected": [
+        "font.ttf?v=1",
+        "font.ttf?v=2"
+      ]
+    },
+    {
       "description": "ignore non-font paths with a font extension only in the query or fragment",
       "manifest": [
         "poster.png?file=display.ttf",

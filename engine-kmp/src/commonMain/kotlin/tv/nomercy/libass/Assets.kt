@@ -15,10 +15,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import tv.nomercy.player.video.ass.fonts.TwoTierFontCache
 import tv.nomercy.player.video.subtitles.AssFontNames
 import tv.nomercy.player.video.subtitles.FontManifest
+import tv.nomercy.player.video.subtitles.fontFileKey
 
 private const val SCAN_BATCH = 512
 private const val LF = 10
@@ -112,23 +114,27 @@ internal class Assets(
 	): ResolvedTrack =
 		coroutineScope {
 			val refs = mutableListOf<AssetRef>()
-			val manifest = track.fonts.manifestUrl?.takeIf { track.fonts.urls.isEmpty() }
+			val direct = track.fonts.urls
 			val list =
-				manifest?.let {
+				track.fonts.manifestUrl?.let {
 					async(start = CoroutineStart.UNDISPATCHED) { read(it, Failure.FONT_MANIFEST_INVALID) }
 				}
 			val bytes = subtitle(track.source, refs)
 			ready(bytes)
-			val urls = track.fonts.urls.toMutableSet()
-			if (manifest != null && list != null) {
+			var urls = direct
+			if (list != null) {
 				val wanted = scan(bytes, order)
-				if (wanted.isNotEmpty()) {
-					list.await()?.let { urls += selectFonts(manifest, it.decodeToString(), wanted, order) }
-				} else {
-					list.cancel()
-				}
+				// Direct files can load without the manifest, so a slow one only holds them until the font limit.
+				val json =
+					when {
+						direct.isNotEmpty() -> withTimeoutOrNull(Defaults.MAX_FONT_WAIT_MS.toLong()) { list.await() }
+						wanted.isNotEmpty() -> list.await()
+						else -> null
+					}
+				list.cancel()
+				json?.let { urls = selectFonts(track.fonts, it.decodeToString(), wanted, order) }
 			}
-			ResolvedTrack(refs + urls.map { AssetRef(it, AssetKind.Font) })
+			ResolvedTrack(refs + urls.distinct().map { AssetRef(it, AssetKind.Font) })
 		}
 
 	private suspend fun subtitle(
@@ -157,23 +163,26 @@ internal class Assets(
 	}
 
 	private fun selectFonts(
-		url: String,
+		fonts: FontSources,
 		json: String,
 		wanted: Set<String>,
 		order: FontOrder?,
-	): Collection<String> {
-		val files = FontManifest.files(json, url)
+	): List<String> {
+		val files = FontManifest.files(json, fonts.manifestUrl.orEmpty())
 		if (files == null) {
 			report(RendererError(Failure.FONT_MANIFEST_INVALID))
-			return emptyList()
+			return fonts.urls
 		}
-		if (files.values.any { it.isEmpty() }) return files.keys
-		val selected = mutableListOf<String>()
-		for ((path, names) in files) {
-			if (names.none { it.lowercase() in wanted }) continue
-			order?.candidate(path, names)
-			selected += path
-		}
+		val named = files.values.none { it.isEmpty() }
+
+		fun needed(families: List<String>) = !named || families.any { it.lowercase() in wanted }
+
+		val listed = files.entries.groupBy({ fontFileKey(it.key) }, { it.value }).mapValues { it.value.flatten() }
+		val provided = fonts.urls.mapTo(mutableSetOf(), ::fontFileKey)
+		val given = fonts.urls.filter { url -> listed[fontFileKey(url)]?.let(::needed) ?: true }
+		val added = files.filter { (url, families) -> needed(families) && fontFileKey(url) !in provided }.keys
+		val selected = given + added
+		if (named) selected.forEach { url -> listed[fontFileKey(url)]?.let { order?.candidate(url, it) } }
 		return selected
 	}
 

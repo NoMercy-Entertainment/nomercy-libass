@@ -3,9 +3,21 @@ import { assFontNames, collectFonts } from './ass-font-names.js';
 
 const keys = ['url', 'file', 'file_name', 'path', 'href'];
 const extension = /\.(?:ttf|otf|woff2?|ttc|eot)$/iu;
+const encodedBytes = /(?:%[\da-f]{2})+/giu;
 
 function pathOf(url: string) {
 	return url.replace(/[?#].*$/u, '');
+}
+
+function percentDecoded(run: string) {
+	const bytes = run.slice(1).split('%').map((pair) => Number.parseInt(pair, 16));
+
+	return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+// The server encodes direct addresses, not the names inside the manifest. Letter case can differ too.
+function fileKey(url: string) {
+	return pathOf(url).replace(encodedBytes, percentDecoded).toLowerCase();
 }
 
 export type ManifestValue = string | number | null | boolean | ManifestValue[] |
@@ -49,38 +61,65 @@ export function manifestUrls(value: ManifestValue, url: string, script: string,
 }
 
 export function parseManifest(value: ManifestValue, url: string) {
-	const fonts = entries(value).filter((font) => extension.test(pathOf(font.path)));
-
-	if (!fonts.length && !(Array.isArray(value) && !value.length))
-		throw Error('Invalid font manifest');
-
-	const named = Array.isArray(value) && fonts.every((font) => font.family.length > 0);
 	const location = pathOf(url);
 	const base = location.slice(0, location.lastIndexOf('/') + 1);
 	const resolve = (path: string) =>
 		/^https?:\/\//iu.test(path)
 			? path
 			: base + path.replace(/^\//u, '');
-	const listed = new Set(fonts.map(({ path }) => resolve(path)));
+	const fonts = entries(value).filter((font) => extension.test(pathOf(font.path)))
+		.map(({ path, family }) => ({ path: resolve(path), family }));
 
-	const select = (names: string[], direct: readonly string[] = [], order?: FontOrder) => {
+	if (!fonts.length && !(Array.isArray(value) && !value.length))
+		throw Error('Invalid font manifest');
+
+	const named = Array.isArray(value) && fonts.every((font) => font.family.length > 0);
+
+	return { named, select: selector(fonts, named) };
+}
+
+function familiesByFile(fonts: readonly Candidate[]) {
+	const listed = new Map<string, string[]>();
+
+	for (const { path, family } of fonts) {
+		const key = fileKey(path);
+		const known = listed.get(key);
+
+		listed.set(key, known
+			? known.concat(family)
+			: family);
+	}
+
+	return listed;
+}
+
+function selector(fonts: readonly Candidate[], named: boolean) {
+	const listed = familiesByFile(fonts);
+
+	return (names: string[], direct: readonly string[] = [], order?: FontOrder) => {
 		const required = new Set(names.map((name) => name.toLowerCase()));
-		const needed = (name: string) => required.has(name.toLowerCase());
-		const selected = fonts.filter((font) => !named || font.family.some(needed))
-			.map(({ path, family }) => {
-				const file = resolve(path);
+		const needed = (families: string[]) =>
+			!named || families.some((name) => required.has(name.toLowerCase()));
+		const provided = new Set(direct.map(fileKey));
+		const given = direct.filter((url) => {
+			const families = listed.get(fileKey(url));
 
-				if (named) {
-					order?.candidate(file, family);
-				}
+			return !families || needed(families);
+		});
+		const added = fonts.filter(({ path, family }) =>
+			needed(family) && !provided.has(fileKey(path))).map(({ path }) => path);
+		const selected = given.concat(added);
 
-				return file;
-			});
+		for (const url of selected) {
+			const families = listed.get(fileKey(url));
 
-		return direct.filter((path) => !listed.has(path)).concat(selected);
+			if (named && families) {
+				order?.candidate(url, families);
+			}
+		}
+
+		return selected;
 	};
-
-	return { named, select };
 }
 
 export async function selectFiles(catalog: ReturnType<typeof parseManifest>,

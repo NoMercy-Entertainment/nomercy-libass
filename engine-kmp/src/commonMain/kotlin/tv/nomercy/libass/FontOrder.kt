@@ -137,8 +137,9 @@ internal class FontOrder(
 		}
 	}
 
+	// Files without families have no timing. Keep them ahead of prefetch, as on web.
 	private fun priority(
 		url: String,
 		ranks: Map<String, Long>,
-	): Long = families[url].orEmpty().minOfOrNull { ranks[it] ?: Long.MAX_VALUE } ?: Long.MAX_VALUE
+	): Long = families[url]?.minOfOrNull { ranks[it] ?: Long.MAX_VALUE } ?: 0L
 }

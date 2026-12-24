@@ -30,13 +30,9 @@ function sectionOf(line: string): Section | null {
 	return null;
 }
 
-// Arial is libass's own fallback, so fetching it can only return what would be used anyway.
+// A leading @ asks libass for vertical text in that same font.
 function keep(candidate: string | undefined): string | null {
-	const name = candidate?.trim();
-
-	return !name || name === 'Arial'
-		? null
-		: name;
+	return candidate?.trim().replace(/^@/u, '') || null;
 }
 
 function fontsIn(line: string, section: Section): string[] {

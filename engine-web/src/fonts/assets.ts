@@ -72,6 +72,35 @@ export class Assets {
 		return catalog;
 	}
 
+	// Direct files can load without the manifest, so a slow one only holds them until the font limit.
+	private async listed(catalog: ReturnType<Assets['catalog']>, direct: readonly string[] | undefined,
+		signal: AbortSignal) {
+		if (!direct?.length || signal.aborted)
+			return catalog;
+
+		const { fontTiming, governor } = this.options;
+		const limit = fontTiming?.maxFontWaitMs ?? governor?.maxFontWaitMs ??
+			ENGINE_DEFAULTS.maxFontWaitMs;
+		let stop = () => {};
+		const expired = new Promise<undefined>((resolve) => {
+			const timer = setTimeout(resolve, limit, undefined);
+
+			stop = () => {
+				clearTimeout(timer);
+				resolve(undefined);
+			};
+		});
+
+		signal.addEventListener('abort', stop, { once: true });
+
+		try {
+			return await Promise.race([catalog, expired]);
+		} finally {
+			stop();
+			signal.removeEventListener('abort', stop);
+		}
+	}
+
 	async start(track: TrackInput, signal: AbortSignal) {
 		const { source, fonts } = track;
 		const manifest = fonts?.manifestUrl;
@@ -84,8 +113,11 @@ export class Assets {
 			? source.text
 			: new TextDecoder().decode(await subtitle);
 
-		const references = async (order?: FontOrder) =>
-			this.references(track, text, signal, await catalog, order);
+		const references = async (order?: FontOrder) => {
+			const entries = await this.listed(catalog, fonts?.urls, signal);
+
+			return this.references(track, text, signal, entries, order);
+		};
 
 		return {
 			text,

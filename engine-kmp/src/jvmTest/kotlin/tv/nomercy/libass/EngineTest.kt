@@ -11,6 +11,7 @@ package tv.nomercy.libass
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import tv.nomercy.player.video.ass.AssPlatformContext
 import tv.nomercy.player.video.ass.AssRenderers
@@ -102,12 +103,29 @@ class EngineTest {
 	}
 
 	@Test
-	fun embeddedFilesSupersedeTheManifest() =
+	fun directFilesSurviveAnUnreadableManifest() =
 		runTest {
-			val assets = Assets({ _, _ -> error("Unexpected fetch") }) { throw it }
 			val fonts = FontSources("/fonts.json", listOf(FONT_PATH, FONT_PATH))
-			val track = TrackInput("id", TrackSource.Text("[Script Info]"), fonts)
+			val track = TrackInput("id", TrackSource.Text("[V4+ Styles]\nStyle: Default,Named,20"), fonts)
+			val answers = listOf<() -> ByteArray>({ error("offline") }, { "not json".encodeToByteArray() })
+			for (answer in answers) {
+				val reported = mutableListOf<Failure>()
+				val assets = Assets({ _, _ -> answer() }) { reported += it.failure }
+				assertEquals(listOf(AssetRef(FONT_PATH, AssetKind.Font)), assets.resolve(track).refs)
+				assertEquals(listOf(Failure.FONT_MANIFEST_INVALID), reported)
+			}
+		}
+
+	@OptIn(ExperimentalCoroutinesApi::class)
+	@Test
+	fun aSilentManifestHoldsDirectFilesOnlyUntilTheFontLimit() =
+		runTest {
+			val fonts = FontSources("/fonts.json", listOf(FONT_PATH))
+			val track = TrackInput("id", TrackSource.Text("[V4+ Styles]\nStyle: Default,Named,20"), fonts)
+			val assets = Assets({ _, _ -> awaitCancellation() }) { throw it }
+
 			assertEquals(listOf(AssetRef(FONT_PATH, AssetKind.Font)), assets.resolve(track).refs)
+			assertEquals(Defaults.MAX_FONT_WAIT_MS.toLong(), testScheduler.currentTime)
 		}
 
 	@Test

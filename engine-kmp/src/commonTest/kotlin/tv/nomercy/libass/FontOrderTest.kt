@@ -15,6 +15,7 @@ import tv.nomercy.player.video.ass.fontWithNames
 import tv.nomercy.player.video.ass.fonts.RecordingRenderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class FontOrderTest {
 	private val script =
@@ -57,17 +58,28 @@ class FontOrderTest {
 		}
 
 	@Test
-	fun embeddedFilesSkipTheManifestEvenWithNamedStyles() =
+	fun directFilesDownloadInFirstUseOrderAndSkipUnusedFaces() =
 		runTest {
-			val engine =
-				LibassEngine(RecordingRenderer()) { url, _ ->
-					calls += url
-					fontWithNames("Intro", "Intro")
-				}
+			val files = faces + "Unused"
+			val engine = engine(files)
 			try {
-				val sources = FontSources("/fonts.json", listOf("/Intro.ttf", "/Intro.ttf"))
-				assertEquals(1, engine.loadTrack(input.copy(fonts = sources)).fontsNow)
-				assertEquals(listOf("/Intro.ttf"), calls)
+				val sources = FontSources("/fonts.json", files.map { "/$it.ttf" })
+				assertEquals(faces.size, engine.loadTrack(input.copy(fonts = sources)).fontsNow)
+				assertEquals(listOf("Intro", "Dialogue", "Script", "Signs", "Credits"), calls)
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun aDirectFileTheManifestDoesNotListLoadsAfterTheFirstCuesAndBeforeLaterOnes() =
+		runTest {
+			val engine = engine()
+			try {
+				val sources = FontSources("/fonts.json", listOf("/Unlisted.ttf"))
+				engine.loadTrack(input.copy(fonts = sources))
+				assertEquals("Intro", calls.first())
+				assertTrue(calls.indexOf("Unlisted") < calls.indexOf("Credits"), "$calls")
 			} finally {
 				engine.close()
 			}

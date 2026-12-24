@@ -135,6 +135,51 @@ it.each([
 	await engine.close();
 });
 
+it.each(['unreadable', 'silent'])('downloads every direct font when the manifest is %s', async (manifest) => {
+	const slow = pendingFont();
+	const requested: string[] = [];
+	const engine = await createLibassEngine({
+		fetch: async (url) => {
+			if (url === 'fonts.json') {
+				return manifest === 'silent'
+					? slow.bytes
+					: new TextEncoder().encode('{}');
+			}
+
+			requested.push(url);
+
+			throw Error('404');
+		},
+		fontTiming: { maxFontWaitMs: 40 },
+	});
+
+	await engine.loadTrack({ ...track, fonts: { manifestUrl: 'fonts.json', urls: ['one.ttf', 'two.ttf'] } });
+	await vi.advanceTimersByTimeAsync(40);
+	expect(requested).toEqual(['one.ttf', 'two.ttf']);
+	expect(vi.getTimerCount()).toBe(0);
+	await engine.close();
+});
+
+it('stops waiting for a silent manifest when the track is cleared', async () => {
+	const slow = pendingFont();
+	const requested: string[] = [];
+	const engine = await createLibassEngine({
+		fetch: async (url) => {
+			requested.push(url);
+
+			return slow.bytes;
+		},
+		fontTiming: { maxFontWaitMs: 40 },
+	});
+
+	await engine.loadTrack({ ...track, fonts: { manifestUrl: 'fonts.json', urls: ['one.ttf'] } });
+	await engine.clearTrack();
+	expect(vi.getTimerCount()).toBe(0);
+	await vi.advanceTimersByTimeAsync(100);
+	expect(requested).toEqual(['fonts.json']);
+	await engine.close();
+});
+
 it('applies the per-file limit to a face cached by another renderer', async () => {
 	const face = new Uint8Array(await readFile('../native/fonts/default.ttf'));
 	const storage = memoryStorage(face.length);

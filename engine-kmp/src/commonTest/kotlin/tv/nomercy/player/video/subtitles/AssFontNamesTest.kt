@@ -56,10 +56,8 @@ class AssFontNamesTest {
 	}
 
 	@Test
-	fun arialIsSkippedBecauseEveryRendererAlreadyHasIt() {
-		// Fetching it costs a request that can only return what libass was going
-		// to fall back to anyway.
-		assertTrue(!AssFontNames.parse(SUBTITLE).contains("Arial"))
+	fun arialCountsBecauseTheBundledFallbackIsAnotherTypeface() {
+		assertTrue(AssFontNames.parse(SUBTITLE).contains("Arial"))
 	}
 
 	@Test
@@ -79,7 +77,7 @@ class AssFontNamesTest {
 		// Stable output matters: the fetch order decides which font is available
 		// first, and a set with arbitrary iteration makes that irreproducible.
 		assertEquals(
-			listOf("Roboto Condensed", "Bebas Neue", "Noto Sans JP", "Comment Only"),
+			listOf("Roboto Condensed", "Bebas Neue", "Arial", "Noto Sans JP", "Comment Only"),
 			AssFontNames.parse(SUBTITLE),
 		)
 	}

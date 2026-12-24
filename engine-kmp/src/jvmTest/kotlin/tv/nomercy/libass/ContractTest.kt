@@ -79,7 +79,8 @@ class ContractTest {
 				val row = case.jsonObject
 
 				val expected = row.getValue("expected").jsonArray.map { base + it.jsonPrimitive.content }
-				val fonts = FontSources(manifest)
+				val direct = row["direct"]?.jsonArray.orEmpty().map { base + it.jsonPrimitive.content }
+				val fonts = FontSources(manifest, direct)
 				val assets =
 					Assets({ url, _ ->
 						assertEquals(manifest, url)

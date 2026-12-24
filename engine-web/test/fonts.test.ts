@@ -26,7 +26,7 @@ test.each(sources.locations)('resolve $file from $manifest', ({ manifest, file, 
 	expect(manifestUrls([file], manifest, sources.script)).toEqual([expected]);
 });
 
-test.each(sources.cases)('shared selection $description', async ({ manifest, expected }) => {
+test.each(sources.cases)('shared selection $description', async ({ manifest, direct, expected }) => {
 	const base = 'https://example.org/files/';
 	const engine = await createLibassEngine({
 		fetch: async (url) => {
@@ -40,7 +40,10 @@ test.each(sources.cases)('shared selection $description', async ({ manifest, exp
 		const refs = await engine.fontsFor({
 			id: 'one',
 			source: { kind: 'text', text: sources.script },
-			fonts: { manifestUrl: base + 'fonts.json' },
+			fonts: {
+				manifestUrl: base + 'fonts.json',
+				urls: direct?.map((url) => base + url) ?? [],
+			},
 		});
 
 		expect(refs.map((ref) => ref.url)).toEqual(expected.map((url) => base + url));

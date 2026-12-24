@@ -85,7 +85,7 @@ public object FontManifest {
 	}
 
 	private fun familyNamesOf(obj: JsonObject?): List<String> =
-		(obj?.get("family") as? JsonArray)
+		(obj?.takeIf { pathOfEntry(it) != null }?.get("family") as? JsonArray)
 			?.mapNotNull { name -> (name as? JsonPrimitive)?.takeIf { it.isString }?.content }
 			.orEmpty()
 
@@ -97,18 +97,16 @@ public object FontManifest {
 			is JsonObject -> pathsInObject(element)
 		}
 
-	private fun pathsInObject(obj: JsonObject): List<String> {
-		// An object naming its path under one of the known keys is one entry.
-		val direct: List<String> =
-			PATH_KEYS.mapNotNull { key ->
-				(obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
-			}
-		if (direct.isNotEmpty()) return listOf(direct.first())
+	// An object naming its path under one of the known keys is one entry.
+	private fun pathOfEntry(obj: JsonObject): String? =
+		PATH_KEYS.firstNotNullOfOrNull { key ->
+			(obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+		}
 
-		// Otherwise it is a container: a map of name to path, or an object with
-		// the real list nested somewhere inside.
-		return obj.values.flatMap(::pathsIn)
-	}
+	// Otherwise it is a container: a map of name to path, or an object with
+	// the real list nested somewhere inside.
+	private fun pathsInObject(obj: JsonObject): List<String> =
+		pathOfEntry(obj)?.let(::listOf) ?: obj.values.flatMap(::pathsIn)
 
 	// Filtered by extension because a manifest carries more than fonts —
 	// stylesheets, thumbnails, the subtitle itself — and handing libass a PNG
