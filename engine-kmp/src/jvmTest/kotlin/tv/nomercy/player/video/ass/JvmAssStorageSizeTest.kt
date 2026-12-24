@@ -40,6 +40,22 @@ class JvmAssStorageSizeTest {
 	}
 
 	@Test
+	fun theNextTrackReplacesTheResolutionOfTheLastOne() {
+		val renderer: AssRenderer = LibassRequirement.rendererOrSkip() ?: return
+		val smaller = skeletonAss().replace("PlayResX: 1920", "PlayResX: 640").replace("PlayResY: 1080", "PlayResY: 480")
+		try {
+			renderer.frameSize(640, 360)
+			renderer.loadTrack(smaller)
+			assertEquals(AssSize(640, 480), renderer.storageSize())
+
+			renderer.loadTrack(skeletonAss())
+			assertEquals(AssSize(1920, 1080), renderer.storageSize())
+		} finally {
+			renderer.release()
+		}
+	}
+
+	@Test
 	fun aHostThatKnowsTheVideoSizeOutranksTheScript() {
 		// And keeps outranking it. A track loaded afterwards must not quietly
 		// take the answer back to its own guess.
