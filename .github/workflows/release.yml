@@ -455,6 +455,8 @@ jobs:
             maven/*
             packages/*.zip
             packages/*.sha256
+            LICENSE
+            THIRD-PARTY-NOTICES.md
           fail_on_unmatched_files: true
 
   npm:

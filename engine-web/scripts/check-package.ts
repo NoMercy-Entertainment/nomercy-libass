@@ -49,3 +49,5 @@ if (payload.version !== version) {
 }
 
 copyFileSync('../engine-kmp/NOTICE-fonts.md', 'dist/NOTICE-fonts.md');
+copyFileSync('../LICENSE', 'dist/LICENSE');
+copyFileSync('../THIRD-PARTY-NOTICES.md', 'dist/THIRD-PARTY-NOTICES.md');

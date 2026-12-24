@@ -1,7 +1,25 @@
 # NoMercy libass
 
-This is the working tree for the subtitle engine migration in [issue 10](https://github.com/NoMercy-Entertainment/nomercy-libass/issues/10).
-The candidate version is `0.18.0`, built from libass 0.17.5. See [migration status](MIGRATION.md) for what has run locally and what still needs hardware or a release build.
+Draws styled ASS and SSA subtitles the same way on the web, Android, desktop, iOS and tvOS.
+Every platform runs libass 0.17.5, built here from one set of pinned sources.
+
+The library draws subtitles and nothing else. The video belongs to the player, which passes in the time of the frame on screen.
+
+## Packages
+
+| Package | For |
+| --- | --- |
+| [`@nomercy-entertainment/nomercy-libass`](engine-web/README.md) | Browsers |
+| `tv.nomercy:engine-kmp` | Kotlin on Android, desktop JVM, iOS and tvOS |
+| `tv.nomercy:engine-api` | The Kotlin types and blending code for a player UI |
+| `NoMercyLibass-<version>.zip` | Swift Package Manager |
+| `libass-<version>-<platform>.tar.gz` | The libraries alone, one archive per platform |
+
+The archives and the Swift package are on the [releases page](https://github.com/NoMercy-Entertainment/nomercy-libass/releases).
+The Maven packages are in `https://repo.nomercy.tv/maven`.
+Coming from 0.17.5-2? Read [MIGRATION.md](MIGRATION.md).
+
+## Repository layout
 
 | Directory | Responsibility |
 | --- | --- |
@@ -137,8 +155,12 @@ A channel error above one fails the check. For a different libass build, set `LI
 - `python3 native/scripts/swift-package.py 0.18.0` validates the merged XCFramework and creates the SwiftPM zip and its checksum.
   With just the Apple build available, put `libass-0.18.0-apple.tar.gz` in `native/build/dist` and add `--from-archive`. This leaves the staged runtime untouched.
   The Apple CI job checks both simulator builds and uploads the verified zip and checksum as the `swift` artifact.
-- The tag workflow is configured to attach archives to a GitHub release after the build and comparison jobs. It stages signed Maven files for the NoMercy mirror and uses npm trusted publishing with the `next` dist-tag on a pushed version tag. Signing keys, mirror registration, npm trust and a release rehearsal still need verification.
+- A pushed version tag runs [release.yml](.github/workflows/release.yml). After every build and comparison passes, it attaches the archives and signed Maven files to a GitHub release and publishes the npm package with the `next` dist-tag. Start the workflow by hand to rehearse; that publishes nothing.
 
 Use `python3 contract/debt.py --workspace` with sibling checkouts of both players and both apps.
 The duplicate scan uses jscpd with a 40-token minimum. It includes tests and migrated reference tools.
 `--record` accepts a lower count and rejects increases. Review each baseline change.
+
+## License
+
+[Apache License 2.0](LICENSE). The compiled files contain other software and fonts, listed with their licenses in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

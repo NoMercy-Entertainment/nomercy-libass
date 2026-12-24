@@ -35,6 +35,17 @@ async function install(root: string) {
 	await copyFile('../conformance/cases/fallback-size.ass', join(root, 'public/sample.ass'));
 }
 
+async function checkNotices(root: string) {
+	const folder = join(root, 'node_modules/@nomercy-entertainment/nomercy-libass');
+
+	for (const name of ['README.md', 'dist/LICENSE', 'dist/THIRD-PARTY-NOTICES.md']) {
+		const text = await readFile(join(folder, name), 'utf8');
+
+		if (!text.includes('Apache License'))
+			throw Error('Missing license text in ' + name);
+	}
+}
+
 async function compileAlone(root: string) {
 	// Vite strips types. Check the installed declarations with no ambient player or Node types.
 	const config = 'compile-alone.json';
@@ -173,6 +184,7 @@ const root = await mkdtemp(prefix);
 
 try {
 	await install(root);
+	await checkNotices(root);
 	await compileAlone(root);
 	const browser = await chromium.launch();
 
