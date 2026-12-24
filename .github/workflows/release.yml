@@ -246,10 +246,7 @@ jobs:
         working-directory: .
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
+      - uses: NoMercy-CI-Mirrors/jdk@v21
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -309,10 +306,7 @@ jobs:
         working-directory: .
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
+      - uses: NoMercy-CI-Mirrors/jdk@v21
       - uses: actions/download-artifact@v8.0.1
         with:
           pattern: libass-*
@@ -377,10 +371,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
+      - uses: NoMercy-CI-Mirrors/jdk@v21
       - uses: actions/download-artifact@v8.0.1
         with:
           pattern: libass-*
