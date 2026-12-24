@@ -89,7 +89,7 @@ def main() -> None:
     archives = {}
     versions = set()
     for name, digest in pinned.items():
-        match = re.fullmatch(r"libass-(\d+\.\d+\.\d+-\d+)-(.+)\.tar\.gz", name)
+        match = re.fullmatch(r"libass-(\d+\.\d+\.\d+(?:-\d+)?)-(.+)\.tar\.gz", name)
         if not match:
             raise ValueError(name)
         bootstrap, target = match.groups()

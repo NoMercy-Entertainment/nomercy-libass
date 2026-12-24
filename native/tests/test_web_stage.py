@@ -129,6 +129,18 @@ class WebStage(unittest.TestCase):
         self.assertFalse((self.native / "build/runtime").exists())
         self.assertEqual((self.worker / "renderer.js").read_bytes(), b"built separately")
 
+    def test_a_pinned_release_without_a_build_suffix_is_staged(self):
+        (self.native / "bootstrap.json").write_text(json.dumps({
+            "libass-0.18.0-android-x86_64.tar.gz": "unused",
+            "libass-0.18.0-wasm.tar.gz": "unused",
+        }))
+        self.build()
+        run = self.stage()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        meta = json.loads((self.worker / "payload.json").read_text())
+        self.assertEqual(meta["version"], "1.0.0-2")
+        self.assertEqual(meta["targets"], ["wasm"])
+
     def test_rejects_font_only_archive_that_bundlers_merge_with_the_font(self):
         self.build(b"fixture font")
         self.assertNotEqual(self.stage().returncode, 0)

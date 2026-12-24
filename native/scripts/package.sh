@@ -66,7 +66,6 @@ esac
 
 [ -n "$(find "$STAGE" -type f -print -quit)" ] || { echo "nothing to package for $TARGET" >&2; exit 1; }
 
-# Include the revision so the archive and tag agree.
 ARCHIVE="$DIST/libass-$LIBASS_PAYLOAD_VERSION-$PLATFORM.tar.gz"
 python3 "$ROOT/scripts/archive.py" "$STAGE" "$ARCHIVE"
 bash "$ROOT/scripts/verify-artifact.sh" "$PLATFORM" "$ARCHIVE"
