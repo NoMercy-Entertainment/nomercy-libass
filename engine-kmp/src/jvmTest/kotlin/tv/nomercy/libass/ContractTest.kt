@@ -14,10 +14,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import tv.nomercy.player.video.ass.AssPlatformContext
-import tv.nomercy.player.video.ass.AssRenderers
-import tv.nomercy.player.video.subtitles.AssFontNames
-import tv.nomercy.player.video.subtitles.FontManifest
+import tv.nomercy.libass.AssFontNames
+import tv.nomercy.libass.AssPlatformContext
+import tv.nomercy.libass.AssRenderers
+import tv.nomercy.libass.FontManifest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -37,7 +37,7 @@ class ContractTest {
 					.getDecoder()
 					.decode(row.getValue("bytes").jsonPrimitive.content)
 			val actual =
-				tv.nomercy.player.video.subtitles.TtfNameParser
+				tv.nomercy.libass.TtfNameParser
 					.extractFontNames(bytes, "")
 			val expected = row.getValue("names").jsonArray.map { it.jsonPrimitive.content }
 			assertEquals(expected, actual.filter { it.isNotBlank() }.map { it.lowercase() })

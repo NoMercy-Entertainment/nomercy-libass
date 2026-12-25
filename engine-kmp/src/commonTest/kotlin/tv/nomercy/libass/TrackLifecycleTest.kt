@@ -16,8 +16,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import tv.nomercy.player.video.ass.fonts.RecordingRenderer
-import tv.nomercy.player.video.ass.skeletonAss
+import tv.nomercy.libass.fonts.RecordingRenderer
+import tv.nomercy.libass.skeletonAss
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

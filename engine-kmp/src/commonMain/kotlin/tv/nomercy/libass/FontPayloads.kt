@@ -8,7 +8,7 @@
 
 package tv.nomercy.libass
 
-import tv.nomercy.player.video.subtitles.fontPayloadLength
+import tv.nomercy.libass.fontPayloadLength
 
 // Track the accepted bytes without copying them. Family names are not unique
 // across variants, weights, or versions of a font.

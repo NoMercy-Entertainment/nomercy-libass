@@ -9,8 +9,8 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.test.runTest
-import tv.nomercy.player.video.ass.createRenderer
-import tv.nomercy.player.video.ass.recordingBinding
+import tv.nomercy.libass.createRenderer
+import tv.nomercy.libass.recordingBinding
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit.SECONDS

@@ -18,7 +18,7 @@ import tarfile
 from pathlib import Path
 
 PACKAGE = 'tv.nomercy.libass.test'
-TEST = 'tv.nomercy.player.video.ass.EpisodeProfileTest'
+TEST = 'tv.nomercy.libass.EpisodeProfileTest'
 # Opening, moving sign and quiet scene, including the reported trace positions.
 SPANS = ((52000, 95200), (118400, 121270), (200000, 235000))
 SCENE = ((118409, 155781),)

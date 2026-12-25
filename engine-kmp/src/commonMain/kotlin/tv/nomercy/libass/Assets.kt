@@ -17,10 +17,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
-import tv.nomercy.player.video.ass.fonts.TwoTierFontCache
-import tv.nomercy.player.video.subtitles.AssFontNames
-import tv.nomercy.player.video.subtitles.FontManifest
-import tv.nomercy.player.video.subtitles.fontFileKey
+import tv.nomercy.libass.AssFontNames
+import tv.nomercy.libass.FontManifest
+import tv.nomercy.libass.fontFileKey
+import tv.nomercy.libass.fonts.TwoTierFontCache
 
 private const val SCAN_BATCH = 512
 private const val LF = 10

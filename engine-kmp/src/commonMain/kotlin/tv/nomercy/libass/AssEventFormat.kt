@@ -8,7 +8,7 @@
 
 package tv.nomercy.libass
 
-import tv.nomercy.player.video.ass.timing.AssTrackModel
+import tv.nomercy.libass.timing.AssTrackModel
 
 // Read individual fields without splitting a potentially large vector drawing.
 internal class AssEventFormat {

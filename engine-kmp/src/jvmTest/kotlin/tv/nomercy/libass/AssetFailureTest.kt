@@ -11,7 +11,7 @@ package tv.nomercy.libass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
-import tv.nomercy.player.video.ass.skeletonAss
+import tv.nomercy.libass.skeletonAss
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

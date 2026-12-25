@@ -45,22 +45,22 @@ jobs:
           NOMERCY_REQUIRE_LIBASS: '1'
         run: |
           bash gradlew :engine-kmp:jvmTest --info --no-daemon \
-            --tests 'tv.nomercy.player.video.ass.AssRenderersTest' \
-            --tests 'tv.nomercy.player.video.ass.NativeBindingTest' \
+            --tests 'tv.nomercy.libass.AssRenderersTest' \
+            --tests 'tv.nomercy.libass.NativeBindingTest' \
             --tests 'tv.nomercy.libass.MaskTest' \
             --tests 'tv.nomercy.libass.CueBoundaryReplayTest' \
             --tests 'tv.nomercy.libass.TrackLifecycleTest' \
             --tests 'tv.nomercy.libass.TrackStateTest' \
             --tests 'tv.nomercy.libass.FontOrderTest' \
             --tests 'tv.nomercy.libass.EngineTest' \
-            --tests 'tv.nomercy.player.video.ass.InFlightFontTest' \
-            --tests 'tv.nomercy.player.video.ass.FontPayloadsTest' \
+            --tests 'tv.nomercy.libass.InFlightFontTest' \
+            --tests 'tv.nomercy.libass.FontPayloadsTest' \
             --tests 'tv.nomercy.libass.AssetFailureTest' \
             --tests 'tv.nomercy.libass.FallbackSizeTest' \
             --tests 'tv.nomercy.libass.FrameTimingTest' \
             --tests 'tv.nomercy.libass.MaskBudgetTest' \
             --tests 'tv.nomercy.libass.CappedCueChangeTest' \
-            --tests 'tv.nomercy.player.video.ass.JvmAssRenderGateTest'
+            --tests 'tv.nomercy.libass.JvmAssRenderGateTest'
       - name: Confirm every native cue test ran
         working-directory: engine-kmp/build/test-results/jvmTest
         run: |
@@ -68,15 +68,15 @@ jobs:
           import xml.etree.ElementTree as ET
 
           suites = (
-              "tv.nomercy.player.video.ass.AssRenderersTest",
-              "tv.nomercy.player.video.ass.NativeBindingTest",
-              "tv.nomercy.player.video.ass.JvmAssRenderGateTest",
+              "tv.nomercy.libass.AssRenderersTest",
+              "tv.nomercy.libass.NativeBindingTest",
+              "tv.nomercy.libass.JvmAssRenderGateTest",
               "tv.nomercy.libass.TrackLifecycleTest",
               "tv.nomercy.libass.TrackStateTest",
               "tv.nomercy.libass.FontOrderTest",
               "tv.nomercy.libass.EngineTest",
-              "tv.nomercy.player.video.ass.InFlightFontTest",
-              "tv.nomercy.player.video.ass.FontPayloadsTest",
+              "tv.nomercy.libass.InFlightFontTest",
+              "tv.nomercy.libass.FontPayloadsTest",
               "tv.nomercy.libass.AssetFailureTest",
               "tv.nomercy.libass.FallbackSizeTest",
               "tv.nomercy.libass.FrameTimingTest",

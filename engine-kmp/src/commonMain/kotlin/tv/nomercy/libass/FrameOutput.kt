@@ -8,9 +8,9 @@
 
 package tv.nomercy.libass
 
-import tv.nomercy.player.video.ass.busyFrame
-import tv.nomercy.player.video.subtitles.AssFrame
-import tv.nomercy.player.video.subtitles.AssRenderer
+import tv.nomercy.libass.AssFrame
+import tv.nomercy.libass.AssRenderer
+import tv.nomercy.libass.busyFrame
 
 private const val MILLIS_PER_SECOND = 1000
 

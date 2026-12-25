@@ -7,13 +7,13 @@
 # Consumer rules rather than the app's own, because this is the library's
 # contract with R8: any consumer that minifies would meet the same wall, and one
 # of them finding it again is one too many.
--keep interface tv.nomercy.player.video.ass.LibAss { *; }
+-keep interface tv.nomercy.libass.LibAss { *; }
 
 # JNA creates NativeMapped arguments through their no-argument constructor.
--keepclassmembers class tv.nomercy.player.video.ass.SizeT { public <init>(); }
+-keepclassmembers class tv.nomercy.libass.SizeT { public <init>(); }
 
 # Structure maps FIELDS by name and order, both read reflectively.
--keep class tv.nomercy.player.video.ass.AssImageStruct { *; }
+-keep class tv.nomercy.libass.AssImageStruct { *; }
 -keep class * extends com.sun.jna.Structure { *; }
 -keepclassmembers class * extends com.sun.jna.Structure {
     <fields>;
@@ -26,4 +26,4 @@
 -dontwarn java.awt.**
 
 # The SDR compositor uses a statically named JNI entry point.
--keep class tv.nomercy.player.video.ass.DirectAssSurface { native <methods>; }
+-keep class tv.nomercy.libass.DirectAssSurface { native <methods>; }

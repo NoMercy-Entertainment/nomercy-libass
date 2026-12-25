@@ -8,7 +8,7 @@
 
 package tv.nomercy.libass
 
-import tv.nomercy.player.video.subtitles.AssRenderer
+import tv.nomercy.libass.AssRenderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

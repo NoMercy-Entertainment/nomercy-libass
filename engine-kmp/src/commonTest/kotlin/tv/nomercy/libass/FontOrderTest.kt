@@ -11,8 +11,8 @@ package tv.nomercy.libass
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
-import tv.nomercy.player.video.ass.fontWithNames
-import tv.nomercy.player.video.ass.fonts.RecordingRenderer
+import tv.nomercy.libass.fontWithNames
+import tv.nomercy.libass.fonts.RecordingRenderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

@@ -9,7 +9,7 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.test.runTest
-import tv.nomercy.player.video.subtitles.compositeAssFrame
+import tv.nomercy.libass.compositeAssFrame
 import java.io.File
 import java.io.OutputStream
 import java.nio.ByteBuffer

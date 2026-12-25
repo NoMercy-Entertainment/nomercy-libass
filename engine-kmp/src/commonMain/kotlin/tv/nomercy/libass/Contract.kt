@@ -8,7 +8,7 @@
 
 package tv.nomercy.libass
 
-public typealias SubtitleImage = tv.nomercy.player.video.subtitles.AssImage
+public typealias SubtitleImage = tv.nomercy.libass.AssImage
 
 public data class TrackInput(
 	val id: String,

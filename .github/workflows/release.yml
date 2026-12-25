@@ -382,8 +382,8 @@ jobs:
           . native/versions.env
           python3 native/scripts/stage.py --version "$LIBASS_PAYLOAD_VERSION" --verify-checksums
           bash gradlew --no-daemon --continue \
-            :engine-kmp:iosSimulatorArm64Test --tests 'tv.nomercy.player.video.ass.AppleAssRenderGateTest' \
-            :engine-kmp:tvosSimulatorArm64Test --tests 'tv.nomercy.player.video.ass.AppleAssRenderGateTest'
+            :engine-kmp:iosSimulatorArm64Test --tests 'tv.nomercy.libass.AppleAssRenderGateTest' \
+            :engine-kmp:tvosSimulatorArm64Test --tests 'tv.nomercy.libass.AppleAssRenderGateTest'
           python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET

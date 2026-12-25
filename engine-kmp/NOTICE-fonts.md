@@ -23,7 +23,7 @@ image with no fonts installed gets subtitles instead of silence.
 
 ## DejaVu Sans and DejaVu Serif — tests only
 
-`src/jvmTest/resources/tv/nomercy/player/video/ass/TestFaceSans.ttf` and
+`src/jvmTest/resources/tv/nomercy/libass/TestFaceSans.ttf` and
 `TestFaceSerif.ttf` are DejaVu Sans and DejaVu Serif, unmodified, from the
 Debian `fonts-dejavu-core` package, under the Bitstream Vera licence.
 

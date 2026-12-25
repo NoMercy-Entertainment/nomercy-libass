@@ -9,8 +9,8 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.test.runTest
-import tv.nomercy.player.video.subtitles.AssFrame
-import tv.nomercy.player.video.subtitles.AssRenderer
+import tv.nomercy.libass.AssFrame
+import tv.nomercy.libass.AssRenderer
 import kotlin.math.roundToLong
 import kotlin.test.Test
 import kotlin.test.assertEquals

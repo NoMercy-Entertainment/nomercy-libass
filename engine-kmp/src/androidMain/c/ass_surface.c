@@ -233,7 +233,7 @@ static inline int trim(const uint8_t *src, int width, int *left) {
 // Return the clipped sum of mask areas, saturated at one frame. A negative
 // result is an invalid buffer. The accumulation cannot exceed two frames.
 JNIEXPORT jint JNICALL
-Java_tv_nomercy_player_video_ass_DirectAssSurface_composeLayer(
+Java_tv_nomercy_libass_DirectAssSurface_composeLayer(
     JNIEnv *env, jobject self, jlong address, jobject buffer, jobject occupied,
     jint width, jint height, jboolean append) {
     (void) self;
@@ -386,7 +386,7 @@ static size_t blend_row(uint32_t *out, int width, const uint8_t *src, size_t rem
 }
 
 JNIEXPORT jint JNICALL
-Java_tv_nomercy_player_video_ass_DirectAssSurface_packMasks(
+Java_tv_nomercy_libass_DirectAssSurface_packMasks(
     JNIEnv *env, jobject self, jlong address, jobject buffer, jint offset, jint size) {
     (void) self;
     uint8_t *out = region(env, buffer, offset, size);
@@ -425,7 +425,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_packMasks(
 }
 
 JNIEXPORT jboolean JNICALL
-Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
+Java_tv_nomercy_libass_DirectAssSurface_replayMasks(
     JNIEnv *env, jobject self, jobject buffer, jint offset, jint size, jobject rgba, jobject occupied) {
     (void) self;
     const int width = 1920, height = 1080;
@@ -477,7 +477,7 @@ Java_tv_nomercy_player_video_ass_DirectAssSurface_replayMasks(
 // Source and staging are distinct buffers owned by the same surface. Keep
 // the source in place for skipped previews and for clearing the next frame.
 JNIEXPORT jboolean JNICALL
-Java_tv_nomercy_player_video_ass_DirectAssSurface_copyUpload(
+Java_tv_nomercy_libass_DirectAssSurface_copyUpload(
     JNIEnv *env, jobject self, jobject source, jobject target,
     jint offset, jint stride, jint bytes, jint count) {
     (void) self;
@@ -561,7 +561,7 @@ static int update_rows(const uint32_t *pixels, const uint8_t *rows, int width, i
 }
 
 JNIEXPORT jboolean JNICALL
-Java_tv_nomercy_player_video_ass_DirectAssSurface_updateRows(
+Java_tv_nomercy_libass_DirectAssSurface_updateRows(
     JNIEnv *env, jobject self, jobject source, jobject occupied, jint width, jint height,
     jobject snapshot, jboolean valid) {
     (void) self;

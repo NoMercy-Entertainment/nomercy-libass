@@ -11,12 +11,12 @@ package tv.nomercy.libass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import tv.nomercy.player.video.ass.ByteTrackRenderer
-import tv.nomercy.player.video.ass.assHeader
-import tv.nomercy.player.video.ass.fonts.TwoTierFontCache
-import tv.nomercy.player.video.ass.looksLikeAssScript
-import tv.nomercy.player.video.subtitles.AssRenderer
-import tv.nomercy.player.video.subtitles.TtfNameParser
+import tv.nomercy.libass.AssRenderer
+import tv.nomercy.libass.ByteTrackRenderer
+import tv.nomercy.libass.TtfNameParser
+import tv.nomercy.libass.assHeader
+import tv.nomercy.libass.fonts.TwoTierFontCache
+import tv.nomercy.libass.looksLikeAssScript
 
 /** Confine calls to one dispatcher. Fetches may suspend and be superseded. */
 public class LibassEngine(

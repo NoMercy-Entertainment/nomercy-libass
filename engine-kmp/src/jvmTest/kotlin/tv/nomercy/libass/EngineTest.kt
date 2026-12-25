@@ -13,10 +13,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
-import tv.nomercy.player.video.ass.AssPlatformContext
-import tv.nomercy.player.video.ass.AssRenderers
-import tv.nomercy.player.video.ass.FallbackFamily
-import tv.nomercy.player.video.ass.fontWithNames
+import tv.nomercy.libass.AssPlatformContext
+import tv.nomercy.libass.AssRenderers
+import tv.nomercy.libass.FallbackFamily
+import tv.nomercy.libass.fontWithNames
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

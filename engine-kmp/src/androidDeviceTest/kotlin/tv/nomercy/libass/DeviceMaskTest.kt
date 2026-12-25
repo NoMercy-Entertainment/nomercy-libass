@@ -9,7 +9,7 @@
 package tv.nomercy.libass
 
 import kotlinx.coroutines.test.runTest
-import tv.nomercy.player.video.ass.newTestRenderer
+import tv.nomercy.libass.newTestRenderer
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.minutes

@@ -169,7 +169,7 @@ fun registerProbe(
 	tasks.register<JavaExec>(name) {
 		group = "verification"
 		classpath = files(test.output.allOutputs, test.runtimeDependencyFiles)
-		mainClass.set("tv.nomercy.player.video.ass.bench.$entry")
+		mainClass.set("tv.nomercy.libass.bench.$entry")
 		dependsOn("jvmTestClasses")
 		for (arg in names) {
 			val value = providers.gradleProperty("$prefix.$arg").getOrElse(if (arg == "bands") "8" else "")

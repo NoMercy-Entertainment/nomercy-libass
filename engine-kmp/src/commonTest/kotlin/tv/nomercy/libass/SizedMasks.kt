@@ -8,10 +8,10 @@
 
 package tv.nomercy.libass
 
-import tv.nomercy.player.video.ass.fonts.RecordingRenderer
-import tv.nomercy.player.video.subtitles.AssFrame
-import tv.nomercy.player.video.subtitles.AssImage
-import tv.nomercy.player.video.subtitles.AssRenderer
+import tv.nomercy.libass.AssFrame
+import tv.nomercy.libass.AssImage
+import tv.nomercy.libass.AssRenderer
+import tv.nomercy.libass.fonts.RecordingRenderer
 
 /** Draws one mask as large as the raster, so the byte limit sees a real size. */
 internal class SizedMasks(

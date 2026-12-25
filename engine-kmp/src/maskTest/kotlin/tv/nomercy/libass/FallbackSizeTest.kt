@@ -11,7 +11,7 @@ package tv.nomercy.libass
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
-import tv.nomercy.player.video.ass.newTestRenderer
+import tv.nomercy.libass.newTestRenderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -95,7 +95,7 @@ class FallbackSizeTest {
 	}
 
 	private fun addAuthoredFace(engine: LibassEngine) {
-		engine.addFontLate("DejaVuSans.ttf", resource("/tv/nomercy/player/video/ass/TestFaceSans.ttf"))
+		engine.addFontLate("DejaVuSans.ttf", resource("/tv/nomercy/libass/TestFaceSans.ttf"))
 	}
 
 	private suspend fun inkHeight(

@@ -8,7 +8,7 @@
 
 package tv.nomercy.libass
 
-import tv.nomercy.player.video.subtitles.AssFontNames
+import tv.nomercy.libass.AssFontNames
 
 private val STYLE_RESET = Regex("""\\r([^\\}]+)""")
 

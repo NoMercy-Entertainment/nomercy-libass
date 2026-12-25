@@ -8,7 +8,7 @@
 
 package tv.nomercy.libass
 
-import tv.nomercy.player.video.subtitles.TtfNameParser
+import tv.nomercy.libass.TtfNameParser
 
 /** Per-track state shared by fetches confined to the engine dispatcher. */
 internal class FontBatch(

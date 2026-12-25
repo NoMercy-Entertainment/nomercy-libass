@@ -1,6 +1,20 @@
+# Moving to 0.19.0
+
+Only Kotlin code changes. The archives, the npm package and the Swift package work as in 0.18.0.
+
+Every Kotlin class of the engine now lives in `tv.nomercy.libass`. Change your imports:
+
+| Before | Now |
+|---|---|
+| `tv.nomercy.player.video.subtitles.AssRenderer` and the other `Ass…` types | `tv.nomercy.libass.…` |
+| `tv.nomercy.player.video.ass.AssRenderers`, `AssPlatformContext` | `tv.nomercy.libass.…` |
+| `tv.nomercy.player.video.ass.fonts.…` | `tv.nomercy.libass.fonts.…` |
+
+The Maven coordinates stay `tv.nomercy:engine-api` and `tv.nomercy:engine-kmp`. The Android archive's `libnm_ass_surface.so` belongs to the Kotlin engine of the same version: never mix it with another one.
+
 # Moving to 0.18.0
 
-From 0.17.5-2, the last release. Both are built from libass 0.17.5. The version number is now NoMercy's own; `native/versions.env` names the libass version inside.
+From 0.17.5-2, the release before it. Both are built from libass 0.17.5. The version number is now NoMercy's own; `native/versions.env` names the libass version inside.
 
 ## You use the archives
 
