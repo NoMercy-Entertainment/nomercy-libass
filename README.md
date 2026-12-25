@@ -27,7 +27,7 @@ repositories {
 }
 
 dependencies {
-    implementation("tv.nomercy:engine-kmp:0.19.1")
+    implementation("tv.nomercy:engine-kmp:0.19.2")
 }
 ```
 
@@ -61,7 +61,7 @@ python3 contract/debt.py
 Staging downloads release 0.19.0, checks the SHA-256 digests in [bootstrap.json](native/bootstrap.json) and extracts the files into ignored directories.
 Pass `--archives PATH` for a local cache.
 
-For all seven newly built archives use `python3 native/scripts/stage.py --version 0.19.1`.
+For all seven newly built archives use `python3 native/scripts/stage.py --version 0.19.2`.
 On a host without Xcode, add `--without-apple` to stage six targets for development.
 The local metadata lists only the targets staged in that run.
 That mode reads locally built archives under `native/build/dist`. Only use artifacts from the same trusted build.
@@ -78,7 +78,7 @@ It needs the pinned Emscripten SDK, Meson, Ninja and pkg-config.
   bash scripts/build-wasm-worker.sh
   bash scripts/package.sh wasm wasm
 )
-python3 native/scripts/stage.py --wasm-only --version 0.19.1
+python3 native/scripts/stage.py --wasm-only --version 0.19.2
 (cd engine-web && npm run build && node scripts/check-package.ts)
 ```
 
@@ -164,8 +164,8 @@ A channel error above one fails the check. For a different libass build, set `LI
 
 - `cd engine-web && npm pack` creates the npm archive. Keep every file under `dist/worker` together when serving the worker.
 - `./gradlew publishAllPublicationsToStagingRepository` writes Maven artifacts to `build/maven` locally. Run this on macOS to include the Apple engine targets.
-- `python3 native/scripts/swift-package.py 0.19.1` validates the merged XCFramework and creates the SwiftPM zip and its checksum.
-  With just the Apple build available, put `libass-0.19.1-apple.tar.gz` in `native/build/dist` and add `--from-archive`. This leaves the staged runtime untouched.
+- `python3 native/scripts/swift-package.py 0.19.2` validates the merged XCFramework and creates the SwiftPM zip and its checksum.
+  With just the Apple build available, put `libass-0.19.2-apple.tar.gz` in `native/build/dist` and add `--from-archive`. This leaves the staged runtime untouched.
   The Apple CI job checks both simulator builds and uploads the verified zip and checksum as the `swift` artifact.
 - A pushed version tag runs [release.yml](.github/workflows/release.yml). After every build and comparison passes, it attaches the archives and signed Maven files to a GitHub release and publishes the npm package with the `next` dist-tag. Start the workflow by hand to rehearse; that publishes nothing.
 
