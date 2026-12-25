@@ -135,6 +135,8 @@ jobs:
       - name: ndk
         if: matrix.ndk
         id: setup-ndk
+        # A good download takes about 10 minutes; a hung one held v0.19.0 for 37.
+        timeout-minutes: 20
         uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
         with:
           ndk-version: r29
