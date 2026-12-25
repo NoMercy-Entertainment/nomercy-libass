@@ -50,27 +50,35 @@ def common(character):
     return True
 
 
-def missing_characters(path, present, upm, out):
+def line_height(font):
+    return (font['OS/2'].usWinAscent + font['OS/2'].usWinDescent) / font['head'].unitsPerEm
+
+
+def missing_characters(path, present, primary, out):
     # Only what the fallback lacks: a second Latin alphabet would never be drawn.
     add = TTFont(path)
+    # libass sizes a font by its line height, so a face with taller lines is drawn smaller.
+    # Its glyphs keep that size here, where they get the lines of the primary face.
+    upm = primary['head'].unitsPerEm
+    scaled = round(upm * line_height(primary) / line_height(add))
     options = Options(drop_tables=[*Options().drop_tables, *VERTICAL], hinting=False, notdef_outline=True)
     subsetter = Subsetter(options)
     subsetter.populate(unicodes=sorted(filter(common, set(add.getBestCmap()) - present)))
     subsetter.subset(add)
-    if add['head'].unitsPerEm != upm:
-        scale_upem(add, upm)
+    if add['head'].unitsPerEm != scaled:
+        scale_upem(add, scaled)
+    add['head'].unitsPerEm = upm
     add.save(out)
 
 
 def main(base, out, adds):
     primary = TTFont(base, recalcTimestamp=False)
-    upm = primary['head'].unitsPerEm
     present = set(primary.getBestCmap())
     with tempfile.TemporaryDirectory() as folder:
         fonts = [base]
         for index, path in enumerate(adds):
             part = os.path.join(folder, f'{index}.ttf')
-            missing_characters(path, present, upm, part)
+            missing_characters(path, present, primary, part)
             present |= set(TTFont(part).getBestCmap())
             fonts.append(part)
         merged = Merger().merge(fonts)
