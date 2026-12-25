@@ -17,7 +17,22 @@ The library draws subtitles and nothing else. The video belongs to the player, w
 
 The archives and the Swift package are on the [releases page](https://github.com/NoMercy-Entertainment/nomercy-libass/releases).
 The Maven packages are in `https://repo.nomercy.tv/maven`.
-Coming from 0.17.5-2? Read [MIGRATION.md](MIGRATION.md).
+Coming from an older version? Read [MIGRATION.md](MIGRATION.md).
+
+## Use it from Kotlin
+
+```kotlin
+repositories {
+    maven("https://repo.nomercy.tv/maven")
+}
+
+dependencies {
+    implementation("tv.nomercy:engine-kmp:0.19.0")
+}
+```
+
+Every class is in `tv.nomercy.libass`. Using the NoMercy video player? Add its
+[`ass-subtitles` plugin](https://github.com/NoMercy-Entertainment/nomercy-player-kmp/tree/master/packages/video-player) instead, which brings the engine and drives it for you.
 
 ## Repository layout
 
