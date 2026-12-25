@@ -1096,9 +1096,9 @@ obstacle to adoption, that text has been removed.
 
 ---
 
-## Noto Sans Arabic, Hebrew and Thai
+## Noto Sans Arabic, Hebrew, Thai and JP
 
-Merged with Roboto (Apache License 2.0) in the fallback font `default.ttf`. SIL Open Font License 1.1. Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic, https://github.com/notofonts/hebrew, https://github.com/notofonts/thai).
+Merged with Roboto (Apache License 2.0) in the fallback font `default.ttf`. SIL Open Font License 1.1. Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic, https://github.com/notofonts/hebrew, https://github.com/notofonts/thai). Noto Sans JP: Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
 
 ```text
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)

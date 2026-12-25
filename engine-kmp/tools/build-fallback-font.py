@@ -1,20 +1,23 @@
-"""Merge a subtitle fallback font with Noto Arabic, Hebrew and Thai, then report cmap coverage.
+"""Merge the characters a subtitle fallback font lacks from other TrueType fonts, then report cmap coverage.
 
-usage: python build-fallback-font.py BASE.ttf OUT.ttf
+usage: python build-fallback-font.py BASE.ttf OUT.ttf ADD.ttf [ADD.ttf ...]
 """
 import os
 import sys
+import tempfile
 
 from fontTools.merge import Merger
+from fontTools.subset import Options, Subsetter
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.scaleUpem import scale_upem
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ADDS = ['NotoSansArabic-Regular.ttf', 'NotoSansHebrew-Regular.ttf', 'NotoSansThai-Regular.ttf']
 RANGES = {
     'Latin': (0x20, 0x7E), 'Cyrillic': (0x400, 0x4FF), 'Hebrew': (0x5D0, 0x5EA),
     'Arabic': (0x621, 0x64A), 'Thai': (0xE01, 0xE3A), 'Devanagari': (0x905, 0x939),
+    'CJK punctuation': (0x3001, 0x3011), 'Kana': (0x3041, 0x3096), 'Kanji': (0x4E00, 0x9FFF),
 }
+# Vertical metrics exist in the Japanese face only, and the merger needs a table in every font.
+VERTICAL = ['vhea', 'vmtx', 'VORG', 'BASE', 'STAT']
 
 
 def coverage(path):
@@ -36,25 +39,50 @@ def preserve_text_metrics(merged, base):
             setattr(merged[table], field, getattr(base[table], field))
 
 
-def main(base, out):
-    primary = TTFont(base)
+def common(character):
+    # The rare half of the kanji doubles the file, and the web player downloads it.
+    if not 0x3400 <= character <= 0x9FFF:
+        return True
+    try:
+        chr(character).encode('cp932')
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def missing_characters(path, present, upm, out):
+    # Only what the fallback lacks: a second Latin alphabet would never be drawn.
+    add = TTFont(path)
+    options = Options(drop_tables=[*Options().drop_tables, *VERTICAL], hinting=False, notdef_outline=True)
+    subsetter = Subsetter(options)
+    subsetter.populate(unicodes=sorted(filter(common, set(add.getBestCmap()) - present)))
+    subsetter.subset(add)
+    if add['head'].unitsPerEm != upm:
+        scale_upem(add, upm)
+    add.save(out)
+
+
+def main(base, out, adds):
+    primary = TTFont(base, recalcTimestamp=False)
     upm = primary['head'].unitsPerEm
-    fonts = [base]
-    for name in ADDS:
-        add = TTFont(os.path.join(HERE, name))
-        if add['head'].unitsPerEm != upm:
-            scale_upem(add, upm)
-            scaled = os.path.join(HERE, f'{upm}-{name}')
-            add.save(scaled)
-            fonts.append(scaled)
-        else:
-            fonts.append(os.path.join(HERE, name))
-    merged = Merger().merge(fonts)
+    present = set(primary.getBestCmap())
+    with tempfile.TemporaryDirectory() as folder:
+        fonts = [base]
+        for index, path in enumerate(adds):
+            part = os.path.join(folder, f'{index}.ttf')
+            missing_characters(path, present, upm, part)
+            present |= set(TTFont(part).getBestCmap())
+            fonts.append(part)
+        merged = Merger().merge(fonts)
     preserve_text_metrics(merged, primary)
+    # The same input gives the same bytes: keep the date of the base font.
+    merged.recalcTimestamp = False
+    merged['head'].created = primary['head'].created
+    merged['head'].modified = primary['head'].modified
     merged.save(out)
     print('before', coverage(base))
     print('after ', coverage(out), os.path.getsize(out), 'bytes')
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], sys.argv[2])
+    main(sys.argv[1], sys.argv[2], sys.argv[3:])

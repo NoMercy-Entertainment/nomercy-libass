@@ -1,6 +1,7 @@
 import type { Command, Reply, WorkerFiles, WorkerRequest } from './protocol.js';
 import { FrameLimitError } from './masks.js';
 import { Native, type Module } from './native.js';
+import { nativeLog } from './native-log.js';
 
 declare function importScripts(url: string): void;
 
@@ -26,13 +27,7 @@ async function initialize(files?: WorkerFiles) {
 
 			return prefix + name;
 		},
-		printErr(line) {
-			if (/^(?:\[ass\] )?(?:Added subtitle file|libass (?:API|source)|Shaper:|fontselect: .* -> |Using font provider)/iu.test(line)) {
-				console.debug(line);
-			} else {
-				console.error(line);
-			}
-		},
+		printErr: nativeLog(console),
 	});
 	const response = await fetch(files.font);
 

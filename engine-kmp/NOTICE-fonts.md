@@ -4,7 +4,11 @@
 
 `../native/fonts/default.ttf`
 is Roboto Regular (Debian `fonts-roboto-unhinted` package) merged with Noto Sans
-Arabic, Noto Sans Hebrew and Noto Sans Thai Regular. Roboto is licensed under
+Arabic, Noto Sans Hebrew and Noto Sans Thai Regular, and with the characters of
+Noto Sans JP Bold that the others lack: punctuation, kana and the kanji of code
+page 932. Noto Sans JP is copyright 2014-2021 Adobe, with Reserved Font Name
+'Source'. Its base is version 2.004, SHA-256
+`9e4e354e728cfc32e04bbc0bf686c7285a1cf47f64ce2ac27c1d813ad1dc9d63`. Roboto is licensed under
 the Apache License 2.0, the same licence this library ships under. The Noto
 faces are licensed under the SIL Open Font License 1.1. The merge uses the
 fontTools merger, with the Noto faces scaled to 2048 units per em;

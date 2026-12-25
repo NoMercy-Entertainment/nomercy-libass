@@ -36,6 +36,18 @@ class FallbackFontScriptCoverageTest {
 	@Test
 	fun mapsThaiKoKai() = assertMapped(0x0E01, "Thai ko kai")
 
+	@Test
+	fun mapsJapaneseBrackets() {
+		assertMapped(0x3010, "left black lenticular bracket")
+		assertMapped(0x3011, "right black lenticular bracket")
+	}
+
+	@Test
+	fun mapsEveryCharacterOfAJapaneseSongLine() =
+		"芽生える花のように「コーヒー」、強く。".forEach { character ->
+			assertMapped(character.code, "Japanese $character")
+		}
+
 	private fun assertMapped(
 		codePoint: Int,
 		name: String,
