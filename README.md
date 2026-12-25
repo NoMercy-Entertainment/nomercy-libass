@@ -58,7 +58,7 @@ node --experimental-strip-types contract/generate.ts
 python3 contract/debt.py
 ```
 
-Staging downloads release 0.18.0, checks the SHA-256 digests in [bootstrap.json](native/bootstrap.json) and extracts the files into ignored directories.
+Staging downloads release 0.19.0, checks the SHA-256 digests in [bootstrap.json](native/bootstrap.json) and extracts the files into ignored directories.
 Pass `--archives PATH` for a local cache.
 
 For all seven newly built archives use `python3 native/scripts/stage.py --version 0.19.0`.
