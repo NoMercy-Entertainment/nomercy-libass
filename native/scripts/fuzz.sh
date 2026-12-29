@@ -38,8 +38,10 @@ flags=(-g -O1 "$SANITIZE" -I"$headers" -I"$headers/ass" -DASS_FUZZMODE=2)
 clang "${flags[@]}" -c "$SRC/libass/fuzz/fuzz.c" -o "$OUT/fuzz.o"
 clang "${flags[@]}" -DFUZZ_FONT="\"$ROOT/fonts/default.ttf\"" \
     -c "$ROOT/scripts/fuzz-fallback-font.c" -o "$OUT/font.o"
+clang "${flags[@]}" -c "$ROOT/scripts/fuzz-play-res.c" -o "$OUT/play-res.o"
 read -r -a libraries <<< "$(pkg-config --static --libs freetype2 fribidi harfbuzz)"
-clang++ -fsanitize=address,fuzzer -Wl,--wrap=ass_set_fonts "$OUT/fuzz.o" "$OUT/font.o" \
+clang++ -fsanitize=address,fuzzer -Wl,--wrap=ass_set_fonts -Wl,--wrap=ass_read_memory \
+    "$OUT/fuzz.o" "$OUT/font.o" "$OUT/play-res.o" \
     "$library" "${libraries[@]}" -lm -o "$OUT/fuzz"
 
 index=0
@@ -48,18 +50,20 @@ while IFS= read -r -d '' script; do
     cp "$script" "$OUT/seeds/$index.ass"
 done < <(find "$REPO/contract/cases" "$REPO/conformance/cases" "$SRC/libass-tests/crash" \
     -name '*.ass' -print0)
+for script in "$REPO"/conformance/cases/memory/*.bin; do
+    cp "$script" "$OUT/seeds/$(basename "$script")"
+done
 [ "$index" -gt 0 ] || { echo "no seed scripts found" >&2; exit 2; }
 echo "fuzz: $index seed scripts, $SECONDS_TO_RUN seconds"
 
-# Fork mode saves a script that needs too much memory or time and goes on.
-# libass has no bound for a tiny PlayResX yet (issue 13). A crash still fails the run.
+# Fork mode saves a script that needs too much time and goes on. A crash or too much memory fails.
 result=0
-"$OUT/fuzz" -fork=1 -ignore_crashes=0 -ignore_ooms=1 -ignore_timeouts=1 \
+"$OUT/fuzz" -fork=1 -ignore_crashes=0 -ignore_ooms=0 -ignore_timeouts=1 \
     -max_total_time="$SECONDS_TO_RUN" -timeout=60 -rss_limit_mb=2560 -max_len=65536 \
     -artifact_prefix="$OUT/crashes/" "$OUT/corpus" "$OUT/seeds" || result=$?
-# After a full run libFuzzer still exits with 70 for a skipped timeout and 71 for skipped memory.
+# After a full run libFuzzer still exits with 70 for a skipped timeout.
 case "$result" in
     0) ;;
-    70 | 71) echo "fuzz: skipped scripts that need too much time or memory (code $result)" ;;
+    70) echo "fuzz: skipped scripts that need too much time (code $result)" ;;
     *) exit "$result" ;;
 esac
