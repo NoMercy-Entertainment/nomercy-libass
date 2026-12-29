@@ -1,3 +1,15 @@
+# Moving to 0.20.0
+
+A track from a whole text or address works as before. Two things are new:
+
+- **Fonts for more scripts.** The package grows by about 20 MB. A font loads only when a subtitle needs it.
+- **A track in parts.** See [Tracks in parts](README.md#tracks-in-parts).
+
+You need a change in your code only in these cases:
+
+- You list every `TrackSource` kind in a `when` or `switch`: add `Header` (Kotlin) or `'header'` (web).
+- You implement the web `TrackRenderer` interface yourself: add `addEvents`, `dropEventsBefore` and `clearEvents`.
+
 # Moving to 0.19.0
 
 Only Kotlin code changes. The archives, the npm package and the Swift package work as in 0.18.0.
