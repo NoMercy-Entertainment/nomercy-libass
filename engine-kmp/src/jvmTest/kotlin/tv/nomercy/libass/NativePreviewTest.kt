@@ -13,6 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -55,6 +56,36 @@ class NativePreviewTest {
 			worker.shutdownNow()
 			native.release()
 			assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS))
+		}
+	}
+
+	@Test
+	fun aPictureDrawnAheadDoesNotOutliveAChangeOfLines() {
+		val lib = recordingBinding() ?: return
+		val native = lib.createRenderer()
+		val id = Any()
+		val line = TrackEvent(0, 2000, 1000, """0,1,Skeleton,,0,0,0,,{\an7\pos(10,10)\p1}m 0 0 l 70 0 70 70 0 70""")
+		val changes =
+			listOf(
+				{ native.addEvents(listOf(line.copy(number = 1))) },
+				{ native.dropEventsBefore(4000) },
+				{ native.clearEvents() },
+			)
+		try {
+			native.frameSize(640, 360)
+			native.loadHeader(skeletonAss().substringBefore("Dialogue:").encodeToByteArray())
+			for ((index, change) in changes.withIndex()) {
+				native.addEvents(listOf(line))
+				assertTrue(native.drawDirect(id, 2500) {})
+				assertTrue(native.acceptsMasks(id))
+				change()
+				assertFalse(native.acceptsMasks(id), "change $index kept the old owner")
+				var pictures = 0
+				assertTrue(native.drawDirect(id, 2500) { pictures++ })
+				assertEquals(1, pictures, "change $index did not redraw")
+			}
+		} finally {
+			native.release()
 		}
 	}
 
