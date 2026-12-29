@@ -46,6 +46,25 @@ export async function checkOverlays(page: Page, gpu: boolean) {
 	console.log(result, 'overlay transition checks passed');
 }
 
+export async function checkTrackParts(page: Page, names: Iterable<string>) {
+	let equal = 0;
+
+	for (const name of names) {
+		const script = await readFile('../conformance/cases/' + name + '.ass', 'utf8');
+		const frames = await page.evaluate(async (input) => {
+			const path = '/checks/parts-probe.js';
+			const probe: typeof import('./parts-probe.ts') = await import(path);
+
+			return probe.checkParts(input);
+		}, { name, script });
+
+		equal++;
+		console.log('parts', name, frames, 'frames equal the whole file');
+	}
+
+	console.log('parts equal whole:', equal, 'cases');
+}
+
 export async function checkFontAliases(page: Page, script: string) {
 	await page.evaluate(async (text) => {
 		const path = '/checks/font-aliases.js';

@@ -1,5 +1,5 @@
 import { testSurface } from './surface.ts';
-import { checkFallbackSize, checkOverlays } from './browser-checks.ts';
+import { checkFallbackSize, checkOverlays, checkTrackParts } from './browser-checks.ts';
 import { probes } from './browser-probes.ts';
 import { createHash } from 'node:crypto';
 import { createServer, type ServerResponse } from 'node:http';
@@ -58,7 +58,7 @@ async function comparisons() {
 	const surfaces = await readFile(cases + 'surfaces.sha256', 'utf8');
 	const chunks = await readFile(cases + 'chunks.txt', 'utf8');
 	const lines = chunks.trim().split(/\r?\n/u);
-	const names = new Set(lines.map((line) => line.split(' ')[0]));
+	const names = new Set(lines.map((line) => String(line.split(' ')[0])));
 
 	names.add('fallback-size');
 
@@ -83,7 +83,11 @@ async function comparisons() {
 	if (hashes.length !== lines.length || hashes.some((row, i) => !row.startsWith(lines[i] + ' ')))
 		throw Error('Incomplete mask comparison matrix');
 
-	return { hashes, matrices };
+	return {
+		names,
+		hashes,
+		matrices,
+	};
 }
 
 const canvas = process.env.CANVAS === '1';
@@ -133,7 +137,9 @@ try {
 	let checked = 0;
 	let differences = 0;
 
-	const { hashes, matrices } = await comparisons();
+	const { names, hashes, matrices } = await comparisons();
+
+	await checkTrackParts(page, names);
 
 	for (const row of hashes) {
 		const [name, rate, hash] = row.split(' ');

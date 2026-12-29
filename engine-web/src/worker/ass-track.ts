@@ -1,11 +1,15 @@
-import type { Command } from './protocol.js';
+import type { Command, TrackChange } from './protocol.js';
+import type { TrackEvent } from '../contract.js';
+import { HeldEvents } from '../event-track.js';
 import type { Module } from './module.js';
 import { masks } from './masks.js';
 import { withoutTinyPlayRes } from './play-res.js';
 import { scaleAssFontSize } from '../fonts/style-scale.js';
 
 export type Request = Extract<Command, { kind: 'render' }>;
-export type Settings = Pick<Extract<Command, { kind: 'load' }>, 'text' | 'glyphs' | 'megabytes'>;
+
+export type Settings = Pick<Extract<Command, { kind: 'load' }>,
+	'text' | 'glyphs' | 'megabytes' | 'events'>;
 
 export function buffer(api: Module, bytes: Uint8Array, use: (pointer: number) => void): void {
 	const ptr = api._malloc(bytes.length + 1);
@@ -28,8 +32,18 @@ export class AssTrack {
 	private track = 0;
 	private changed = 0;
 	private appliedScale = 1;
+	private readonly script: string;
+	// Only a track in parts holds its lines: a font size change can ask to open it again.
+	private readonly held: HeldEvents | undefined;
 
-	constructor(private api: Module, private library: number, private script: string) {}
+	constructor(private api: Module, private library: number, { text, events }: Settings) {
+		this.script = text;
+
+		if (events) {
+			this.held = new HeldEvents();
+			this.held.add(events);
+		}
+	}
 
 	open(settings: Settings, fallback: string) {
 		this.parse(this.script);
@@ -76,11 +90,52 @@ export class AssTrack {
 		const script = new TextEncoder().encode(withoutTinyPlayRes(text));
 
 		buffer(api, script, (ptr) => {
-			this.track = api._ass_read_memory(this.library, ptr, script.length, 0);
+			if (!this.held) {
+				this.track = api._ass_read_memory(this.library, ptr, script.length, 0);
+
+				return;
+			}
+
+			this.track = api._ass_new_track(this.library);
+
+			if (this.track) {
+				api._ass_process_codec_private(this.track, ptr, script.length);
+			}
 		});
 
 		if (!this.track)
 			throw Error('Invalid script');
+
+		if (this.held) {
+			this.feed(this.held.all());
+		}
+	}
+
+	// libass skips a number it already has and copies the data.
+	private feed(events: readonly TrackEvent[]) {
+		for (const { data, startMs, durationMs } of events) {
+			const bytes = new TextEncoder().encode(data);
+
+			buffer(this.api, bytes, (ptr) =>
+				this.api._ass_process_chunk(this.track, ptr, bytes.length,
+					BigInt(startMs), BigInt(durationMs)));
+		}
+	}
+
+	change(change: TrackChange) {
+		if (!this.held)
+			throw Error('Not a track in parts');
+
+		if (change.kind === 'add-events') {
+			this.held.add(change.events);
+			this.feed(change.events);
+		} else if (change.kind === 'drop-events') {
+			this.held.dropBefore(change.positionMs);
+			this.api._ass_prune_events(this.track, BigInt(change.positionMs));
+		} else {
+			this.held.clear();
+			this.api._ass_flush_events(this.track);
+		}
 	}
 
 	// Negative margins tell libass how much of the picture lies outside the frame.

@@ -109,9 +109,15 @@ export class Assets {
 			: undefined;
 		// Do not await the manifest on the critical path to the first picture.
 		const catalog = this.catalog(manifest, signal);
-		const text = source.kind === 'text'
-			? source.text
-			: new TextDecoder().decode(await subtitle);
+		let text: string;
+
+		if (source.kind === 'url') {
+			text = new TextDecoder().decode(await subtitle);
+		} else {
+			text = source.kind === 'text'
+				? source.text
+				: source.header;
+		}
 
 		const references = async (order?: FontOrder) => {
 			const entries = await this.listed(catalog, fonts?.urls, signal);
@@ -139,9 +145,16 @@ export class Assets {
 			throw new RendererError('libass:track/aborted');
 
 		const direct = fonts?.urls;
-		const urls = new Set<string>(entries
-			? await selectFiles(entries, text, signal, direct, order)
-			: direct);
+		let listed = direct;
+
+		if (entries) {
+			// The lines of a track in parts come later, so every listed font may be asked for.
+			listed = source.kind === 'header'
+				? entries.select(undefined, direct)
+				: await selectFiles(entries, text, signal, direct, order);
+		}
+
+		const urls = new Set<string>(listed);
 
 		this.options.fallbackFonts?.forEach((font) => urls.add(font.url));
 

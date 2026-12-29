@@ -45,7 +45,8 @@ async function initialize(files?: WorkerFiles) {
 	return new Native(api);
 }
 
-function execute(engine: Native, command: Command, id: number): Reply {
+// The commands that change what the engine holds and answer with nothing.
+function apply(engine: Native, command: Command) {
 	if (command.kind === 'load' || command.kind === 'font') {
 		log.fontsChanged();
 	}
@@ -62,9 +63,18 @@ function execute(engine: Native, command: Command, id: number): Reply {
 		engine.clear();
 	}
 
+	if (command.kind === 'add-events' || command.kind === 'drop-events' ||
+		command.kind === 'clear-events') {
+		engine.change(command);
+	}
+
 	if (command.kind === 'prepare') {
 		engine.prepare(command.time, command.canvas);
 	}
+}
+
+function execute(engine: Native, command: Command, id: number): Reply {
+	apply(engine, command);
 
 	const reply: Reply = { id };
 

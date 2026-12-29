@@ -34,6 +34,13 @@ dependencies {
 Every class is in `tv.nomercy.libass`. Using the NoMercy video player? Add its
 [`ass-subtitles` plugin](https://github.com/NoMercy-Entertainment/nomercy-player-kmp/tree/master/packages/video-player) instead, which brings the engine and drives it for you.
 
+## Tracks in parts
+
+A server can give a long subtitle track in time windows. Open the track with `TrackSource.Header(header)`, then call
+`addEvents`, `dropEventsBefore` and `clearEvents`. The player fetches the header and the windows, decides when to feed
+and what to drop. The engine only draws; it never asks a server for anything. Events and errors are the same as on the
+web; see [the web README](engine-web/README.md#tracks-in-parts).
+
 ## Repository layout
 
 | Directory | Responsibility |

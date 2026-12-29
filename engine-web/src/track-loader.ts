@@ -2,7 +2,8 @@ import type { Font, MissingCharacter } from './worker/protocol.js';
 import { FontOrder } from './fonts/font-order.js';
 import { chineseLetter, ScriptFonts, scriptFontUrl, type ScriptFont } from './fonts/script-fonts.js';
 import { usesTv601 } from './subtitle-color.js';
-import type { AssetRef, TrackInput } from './contract.js';
+import type { AssetRef, TrackEvent, TrackInput } from './contract.js';
+import { checkHeader, HeldEvents } from './event-track.js';
 import type { EngineContext } from './engine-context.js';
 import type { WorkerRecovery } from './worker-recovery.js';
 import { RendererError } from './options.js';
@@ -184,14 +185,9 @@ export class TrackLoader {
 		const { text, references, pending } = await this.ctx.assets.start(track, local.signal);
 
 		checkActive(local.signal);
+		const parts = track.source.kind === 'header';
 
-		this.ctx.installed = {
-			kind: 'load',
-			text,
-			fonts: [],
-			glyphs: this.ctx.limits.glyphCacheMax,
-			megabytes: this.ctx.limits.bitmapCacheMegabytes,
-		};
+		this.describe(text, parts);
 
 		await this.worker.install(current, local.signal);
 
@@ -199,6 +195,11 @@ export class TrackLoader {
 
 		this.ctx.tv601 = usesTv601(text);
 		this.ctx.setTimeline(text);
+
+		this.ctx.held = parts
+			? new HeldEvents()
+			: undefined;
+
 		const result = {
 			token: this.ctx.token,
 			events: this.ctx.boundaries.length / 2,
@@ -214,6 +215,21 @@ export class TrackLoader {
 		this.findLetters(current, local.signal, own, { text, language: track.language });
 
 		return result;
+	}
+
+	private describe(text: string, parts: boolean) {
+		if (parts) {
+			checkHeader(text);
+		}
+
+		this.ctx.installed = {
+			kind: 'load',
+			text,
+			fonts: [],
+			glyphs: this.ctx.limits.glyphCacheMax,
+			megabytes: this.ctx.limits.bitmapCacheMegabytes,
+			...(parts && { events: [] }),
+		};
 	}
 
 	private fontFailure(current: number, signal: AbortSignal) {
@@ -254,6 +270,35 @@ export class TrackLoader {
 		);
 		const failed = this.fontFailure(current, signal);
 		const miss = (letter: MissingCharacter) => void fonts.miss(letter).catch(failed);
+		const release = this.holdReports(miss);
+
+		const chinese = (written: string) => {
+			const letter = chineseLetter(written, language);
+
+			if (letter) {
+				miss(letter);
+			}
+		};
+
+		const lines = (events: readonly TrackEvent[]) =>
+			events.map((event) => event.data).join('\n');
+
+		void own.then(() => {
+			if (current !== this.ctx.token) return;
+
+			const early = this.ctx.held?.all();
+
+			chinese(early
+				? text + lines(early)
+				: text);
+
+			this.ctx.added = (events) => chinese(lines(events));
+			release();
+		});
+	}
+
+	// Keeps what libass reports as missing until the returned release runs.
+	private holdReports(miss: (letter: MissingCharacter) => void) {
 		const held: MissingCharacter[] = [];
 		let holding = true;
 
@@ -267,21 +312,13 @@ export class TrackLoader {
 			letters.forEach(miss);
 		};
 
-		void own.then(() => {
-			if (current !== this.ctx.token) return;
-
-			const chinese = chineseLetter(text, language);
-
+		return () => {
 			holding = false;
-
-			if (chinese) {
-				miss(chinese);
-			}
 
 			// A font that arrived redraws the line, and libass reports again what it still lacks.
 			if (!this.ctx.fonts) {
 				held.forEach(miss);
 			}
-		});
+		};
 	}
 }

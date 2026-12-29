@@ -1,7 +1,8 @@
 import type {
 	Lease, LibassEngineOptions, PlannedRange, PresentationTime, RendererEvents,
-	RendererState, Surface,
+	RendererState, Surface, TrackEvent,
 } from './contract.js';
+import type { HeldEvents } from './event-track.js';
 import type { CanvasMode } from './canvas-painter.js';
 import type { Command, MissingCharacter } from './worker/protocol.js';
 import { memoryStorage } from './fonts/memory.js';
@@ -41,6 +42,9 @@ export class EngineContext {
 	private readonly leases = new Map<string, Lease>();
 	installed: Extract<Command, { kind: 'load' }> | undefined;
 	missing: ((letters: MissingCharacter[]) => void) | undefined;
+	// Set for a track that comes in parts: its lines, and who reads the new ones.
+	held: HeldEvents | undefined;
+	added: ((events: readonly TrackEvent[]) => void) | undefined;
 	recovering = false;
 	recovery: Promise<void> | undefined;
 	disabled = false;
@@ -133,6 +137,8 @@ export class EngineContext {
 		this.invalidate();
 		this.installed = undefined;
 		this.missing = undefined;
+		this.held = undefined;
+		this.added = undefined;
 		this.recovery = undefined;
 		this.recovering = false;
 		this.controller?.abort();

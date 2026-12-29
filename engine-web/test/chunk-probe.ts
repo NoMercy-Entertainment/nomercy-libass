@@ -2,7 +2,7 @@ import type { MaskCompositor } from '../src/index.js';
 import type { SubtitleImage, TrackRenderer } from '../src/contract.js';
 import { compare, type Chunk } from './pixel-comparison.js';
 
-async function digest(images: readonly SubtitleImage[]) {
+export async function digest(images: readonly SubtitleImage[]) {
 	const bytes = new Uint8Array(images.reduce((total,
 		image) => total + 20 + image.pixels.length, 0));
 	const view = new DataView(bytes.buffer);

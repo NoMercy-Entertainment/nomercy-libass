@@ -74,6 +74,18 @@ function recordedCalls() {
 	};
 }
 
+// What a track in parts calls on libass; the fake track holds no lines.
+function fedTrackCalls() {
+	const noop = () => {};
+
+	return {
+		_ass_process_codec_private: noop,
+		_ass_process_chunk: noop,
+		_ass_prune_events: noop,
+		_ass_flush_events: noop,
+	};
+}
+
 export function worker(colour = 0) {
 	const { heap, draw } = singlePixel(colour);
 	const noop = () => {};
@@ -89,6 +101,8 @@ export function worker(colour = 0) {
 		_ass_renderer_init: () => ++handle,
 		_ass_renderer_done: calls.freeRenderer,
 		_ass_read_memory: () => ++handle,
+		_ass_new_track: () => ++handle,
+		...fedTrackCalls(),
 		_ass_free_track: calls.freeTrack,
 		_ass_set_cache_limits: noop,
 		_ass_set_frame_size: noop,

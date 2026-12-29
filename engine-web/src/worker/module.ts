@@ -9,6 +9,12 @@ export interface Module {
 	_ass_renderer_done(renderer: number): void;
 	_ass_free_track(track: number): void;
 	_ass_read_memory(library: number, data: number, size: number, encoding: number): number;
+	_ass_new_track(library: number): number;
+	_ass_process_codec_private(track: number, data: number, size: number): void;
+	_ass_process_chunk(track: number, data: number, size: number,
+		start: bigint, duration: bigint): void;
+	_ass_prune_events(track: number, deadline: bigint): void;
+	_ass_flush_events(track: number): void;
 	_ass_set_extract_fonts?(library: number, enabled: number): void;
 	_ass_set_cache_limits(renderer: number, glyphs: number, mb: number): void;
 	_ass_set_frame_size(renderer: number, width: number, height: number): void;

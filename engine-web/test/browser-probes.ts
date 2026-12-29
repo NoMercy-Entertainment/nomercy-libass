@@ -7,6 +7,7 @@ const modules = [
 	'gpu-probe', 'chunk-probe', 'pixel-comparison', 'surface', 'canvas-tiles', 'straight-alpha',
 	'overlay-transitions', 'font-aliases', 'fallback-size', 'mask-budget', 'matrix-color',
 	'mask-fixture', 'delayed-font', 'startup-errors',
+	'parts-probe',
 ];
 
 export const probes = new Map<string, string>();

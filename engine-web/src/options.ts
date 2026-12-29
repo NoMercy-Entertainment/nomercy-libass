@@ -115,19 +115,22 @@ export class RendererError extends Error {
 		this.suggestion = row.suggestion;
 	}
 
-	private detail: ErrorDetail | undefined;
+	private why: string | undefined;
+	private values: Readonly<Record<string, number | string>> = {};
+
 	get reason(): string | undefined {
-		return this.detail?.reason;
+		return this.why;
 	}
 
 	get facts(): Readonly<Record<string, number | string>> {
-		return this.detail?.facts ?? {};
+		return this.values;
 	}
 
 	static refused(code: RendererError['code'], detail: ErrorDetail): RendererError {
 		const error = new RendererError(code);
 
-		error.detail = detail;
+		error.why = detail.reason;
+		error.values = { ...detail.facts };
 
 		return error;
 	}

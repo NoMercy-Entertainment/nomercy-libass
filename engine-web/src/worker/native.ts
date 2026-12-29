@@ -2,7 +2,7 @@ import { prepareCanvas, type CanvasPixels } from '../canvas-painter.js';
 import { fallbackFamily } from '../fonts/fallback.js';
 import { readFontFamilyNames } from '../fonts/font-names.js';
 import type { SubtitleImage } from '../contract.js';
-import type { Command, Font } from './protocol.js';
+import type { Command, Font, TrackChange } from './protocol.js';
 import { AssTrack, buffer, type Request, type Settings } from './ass-track.js';
 import { digest, matches, type AheadFrame } from './ahead-frame.js';
 import { FrameLimitError } from './masks.js';
@@ -60,12 +60,13 @@ export class Native {
 				this.register(font);
 			}
 
-			const { text, glyphs, megabytes } = input;
+			const { text, glyphs, megabytes, events } = input;
 
 			this.settings = {
 				text,
 				glyphs,
 				megabytes,
+				...(events && { events }),
 			};
 
 			this.live = this.open(this.settings);
@@ -77,7 +78,7 @@ export class Native {
 	}
 
 	private open(settings: Settings) {
-		const track = new AssTrack(this.api, this.library, settings.text);
+		const track = new AssTrack(this.api, this.library, settings);
 
 		try {
 			track.open(settings, this.fallback(settings));
@@ -110,6 +111,13 @@ export class Native {
 		this.dropAhead();
 		this.register(font);
 		this.fontsChanged = true;
+	}
+
+	// The next draw is compared with nothing: what was drawn or prepared is stale.
+	change(change: TrackChange): void {
+		this.dropAhead();
+		this.displayed = undefined;
+		this.live?.change(change);
 	}
 
 	prepare(time: number, plan?: Extract<Command, { kind: 'prepare' }>['canvas']): void {

@@ -57,6 +57,34 @@ Three things to do yourself:
 - Raise `discontinuity` by one at every seek.
 - Call `engine.close()` and `layer.dispose()` when you are done.
 
+## Tracks in parts
+
+A server can give a long subtitle track in time windows. Open the track with the script header, then feed the lines of each window.
+
+```ts
+await engine.loadTrack({ id: 'english', source: { kind: 'header', header } });
+await engine.addEvents(events);
+await engine.dropEventsBefore(positionMs);
+await engine.clearEvents();
+```
+
+The engine draws. It never asks your server for anything. Who does what:
+
+| Your player | The engine |
+| --- | --- |
+| Fetches the header and the windows | Keeps the lines it was given |
+| Decides when the next window is needed | Skips a line number it already has |
+| Drops what is past, to keep memory low | Frees those lines; a seek back can add them again |
+| Clears and sends a new header when the server's version changes | Redraws on the next `render` |
+
+With a made-up big track (50 windows of 300 drawings each, then 20 seeks) the browser heap stays under 256 MiB, and on desktop the native memory grows by less than 256 MiB.
+
+The header is the script without its event lines and ends with the `[Events]` format line. An event is `{ number, startMs, durationMs, data }`. `number` is the line's place in the whole file, from 0. `data` is `number,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text`.
+
+While the video is paused, call `render` after `addEvents` to show a line that covers the current moment.
+
+A header track loads every font of its manifest, because the engine cannot know which fonts the later lines use. A bad batch adds nothing and throws a `libass:track/event-invalid` error that names the reason and the line.
+
 ## Fonts
 
 Fonts inside the script are used on their own. Pass others with `fonts`, as a `fonts.json` manifest or as direct `urls`. Text shows at once in the built-in fallback font and changes when its own font arrives. The fallback covers Latin, Greek, Cyrillic, Arabic, Hebrew, Thai and Japanese.

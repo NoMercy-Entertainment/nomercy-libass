@@ -144,6 +144,103 @@ async function measure(page: Page, text: string) {
 	};
 }
 
+// A made-up big track: 50 windows of 10 seconds with 300 different drawings each.
+const windows = 50;
+const seeks = 20;
+const windowMs = 10_000;
+const linesPerWindow = 300;
+const header = [
+	'[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080', '',
+	'[V4+ Styles]', 'Format: Name, Fontname, Fontsize, PrimaryColour', 'Style: Sign,Roboto,48,&H00FFFFFF', '',
+	'[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', '',
+].join('\n');
+
+function drawing(number: number) {
+	const size = 80 + number % 160;
+	const points = [...new Array(40).keys()].map(
+		(i) => (i * 37 + number) % size + ' ' + (i * 53 + number * 3) % size);
+
+	return 'm 0 0 l ' + points.join(' ');
+}
+
+function windowEvents(index: number) {
+	return [...new Array(linesPerWindow).keys()].map((line) => {
+		const number = index * linesPerWindow + line;
+		const place = (number * 131 % 1700) + ',' + (number * 71 % 900);
+		const tags = '{\\an7\\pos(' + place + ')\\blur' + (number % 4) + '\\frz' + (number % 360) + '\\p1}';
+
+		return {
+			number,
+			startMs: index * windowMs + line * 10,
+			durationMs: windowMs - line * 10,
+			data: number + ',0,Sign,,0,0,0,,' + tags + drawing(number),
+		};
+	});
+}
+
+async function playWindow(send: (command: object) => Promise<Reply>, index: number) {
+	const from = index * windowMs;
+	const replies = [
+		await send({ kind: 'add-events', events: windowEvents(index) }),
+		await send({ kind: 'drop-events', positionMs: from }),
+	];
+
+	for (const time of [from + 1000, from + 5000, from + 9500]) {
+		replies.push(await send({
+			...frame,
+			kind: 'render',
+			time,
+		}));
+	}
+
+	return replies;
+}
+
+async function measureParts(page: Page) {
+	const worker = await page.evaluateHandle(() => new Worker('harness.js'));
+	const send = (command: object) => page.evaluate(post, { worker, command });
+	const replies = [await send({
+		kind: 'load',
+		text: header,
+		events: [],
+		fonts: [],
+		glyphs: 1500,
+		megabytes: 16,
+	})];
+
+	for (let index = 0; index < windows; index++) {
+		replies.push(...await playWindow(send, index));
+	}
+
+	const played = Math.max(...replies.map((reply) => reply.heap));
+
+	for (let seek = 0; seek < seeks; seek++) {
+		replies.push(await send({ kind: 'clear-events' }),
+			...await playWindow(send, seek * 17 % windows));
+	}
+
+	return {
+		played,
+		heap: Math.max(...replies.map((reply) => reply.heap)),
+		failure: replies.map((reply) => reply.failure).join(''),
+	};
+}
+
+function mebibytes(bytes: number) {
+	return Math.round(bytes / 1024 / 1024);
+}
+
+async function checkParts(page: Page) {
+	const { played, heap, failure } = await measureParts(page);
+
+	console.log('track in parts: 50 windows heap', mebibytes(played), 'MiB, after 20 seeks',
+		mebibytes(heap), 'MiB, limit', mebibytes(heapLimit), 'MiB', failure);
+
+	if (failure || !heap || heap > heapLimit) {
+		process.exitCode = 1;
+	}
+}
+
 const channel = process.env['CHROME_CHANNEL'];
 const browser = await chromium.launch(channel
 	? { channel }
@@ -172,6 +269,12 @@ try {
 
 		await page.close();
 	}
+
+	const page = await browser.newPage();
+
+	await page.goto('http://127.0.0.1:' + address.port + '/');
+	await checkParts(page);
+	await page.close();
 } finally {
 	await browser.close();
 	server.close();

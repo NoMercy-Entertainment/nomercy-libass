@@ -96,10 +96,11 @@ function familiesByFile(fonts: readonly Candidate[]) {
 function selector(fonts: readonly Candidate[], named: boolean) {
 	const listed = familiesByFile(fonts);
 
-	return (names: string[], direct: readonly string[] = [], order?: FontOrder) => {
-		const required = new Set(names.map((name) => name.toLowerCase()));
+	// Names left out: nothing is known about the text yet, so every font is needed.
+	return (names: string[] | undefined, direct: readonly string[] = [], order?: FontOrder) => {
+		const required = names && new Set(names.map((name) => name.toLowerCase()));
 		const needed = (families: string[]) =>
-			!named || families.some((name) => required.has(name.toLowerCase()));
+			!named || !required || families.some((name) => required.has(name.toLowerCase()));
 		const provided = new Set(direct.map(fileKey));
 		const given = direct.filter((url) => {
 			const families = listed.get(fileKey(url));

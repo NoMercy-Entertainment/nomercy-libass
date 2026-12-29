@@ -1,5 +1,5 @@
 import { maxCanvasBytes, type CanvasPixels, type CanvasPlan } from '../canvas-painter.js';
-import type { SubtitleImage } from '../contract.js';
+import type { SubtitleImage, TrackEvent } from '../contract.js';
 
 export type WorkerFiles = {
 	glue: string;
@@ -16,6 +16,11 @@ export type WorkerRequest = {
 
 export type Font = { name: string; bytes: Uint8Array };
 
+export type TrackChange =
+	| { kind: 'add-events'; events: TrackEvent[] } |
+	{ kind: 'drop-events'; positionMs: number } |
+	{ kind: 'clear-events' };
+
 export type Command =
 	| {
 		kind: 'load';
@@ -23,7 +28,10 @@ export type Command =
 		fonts: Font[];
 		glyphs: number;
 		megabytes: number;
+		// Given: `text` is the header of a track in parts, and these are its lines.
+		events?: TrackEvent[];
 	} |
+	TrackChange |
 	{
 		kind: 'prepare';
 		time: number;

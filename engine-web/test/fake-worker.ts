@@ -31,7 +31,10 @@ class FakeWorker {
 	onerror?: () => void;
 	onmessageerror?: () => void;
 	onmessage?: (event: { data: Partial<Reply> }) => void;
+	readonly commands: Command[] = [];
 	postMessage({ id, command }: { id: number; command: Command }) {
+		this.commands.push(structuredClone(command));
+
 		if (faults.crashOnLoad && command.kind === 'load') {
 			faults.crashOnLoad = false;
 			this.onerror?.();

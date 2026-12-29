@@ -1,6 +1,7 @@
 import type { LibassEngineOptions, TrackRenderer } from './contract.js';
 import { EngineContext, subscribe } from './engine-context.js';
 import { FrameRequests } from './frame-requests.js';
+import { trackFeed } from './track-feed.js';
 import { TrackLoader } from './track-loader.js';
 import { WorkerRecovery } from './worker-recovery.js';
 import { RendererError } from './options.js';
@@ -123,6 +124,7 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 		...lifecycle(ctx),
 		...surfaceSettings(ctx),
 		...scheduling(ctx),
+		...trackFeed(ctx),
 		loadTrack: (track, signal) => loader.loadTrack(track, signal),
 		render: (time, repaint) => output.request(time, repaint),
 		state: () => ctx.state,

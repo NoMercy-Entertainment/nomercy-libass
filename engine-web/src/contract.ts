@@ -1,6 +1,10 @@
 export interface TrackRenderer {
 	loadTrack(track: TrackInput, signal?: AbortSignal): Promise<LoadResult>;
 	clearTrack(): Promise<void>;
+	// Only for a track opened with a header; see "Tracks in parts" in the README.
+	addEvents(events: readonly TrackEvent[]): Promise<void>;
+	dropEventsBefore(positionMs: number): Promise<void>; // lines that ended before it
+	clearEvents(): Promise<void>;
 	setSurface(surface: Surface): void;
 	setFontScale(scale: number): void;
 	setPlan(ranges: readonly PlannedRange[]): void;
@@ -23,7 +27,17 @@ export type TrackInput = {
 
 export type TrackSource =
 	| { kind: 'url'; url: string } |
-	{ kind: 'text'; text: string };
+	{ kind: 'text'; text: string } |
+	{ kind: 'header'; header: string }; // a script without event lines; the lines follow
+
+// One line of a track that comes in parts. `number` is its place in the whole script,
+// from 0; a number that comes twice is drawn once.
+export type TrackEvent = {
+	number: number;
+	startMs: number;
+	durationMs: number;
+	data: string; // number,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+};
 
 export type FontSources = {
 	manifestUrl?: string; // fonts.json, every known shape (section 9.2)
