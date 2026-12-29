@@ -58,6 +58,19 @@ class FontEvictionTest {
 		assertTrue(fs.list("/cache/fonts".toPath()).isEmpty(), "the file outlived its index entry")
 	}
 
+	// Kotlin/Native invalidates a copied map entry once its map changes; the JVM does not.
+	@Test
+	fun fontsThatExpireTogetherAreAllDropped() {
+		cache.put("first.ttf", fontCacheBytes(1), assName = "First")
+		cache.put("second.ttf", fontCacheBytes(2), assName = "Second")
+		cache.registerInto(RecordingRenderer(), emptySet(), nowMs = 0)
+
+		cache.evictStale(nowMs = THIRTY_ONE_DAYS_MS)
+
+		assertTrue(cache.families().isEmpty())
+		assertTrue(fs.list("/cache/fonts".toPath()).isEmpty())
+	}
+
 	@Test
 	fun aFontUsedYesterdayIsKept() {
 		cache.put("recent.ttf", fontCacheBytes(1), assName = "Recent")

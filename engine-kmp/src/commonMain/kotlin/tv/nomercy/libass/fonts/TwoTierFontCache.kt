@@ -144,7 +144,9 @@ public class TwoTierFontCache(
 	) {
 		val expired = mutableSetOf<Path>()
 		val retained = mutableSetOf<Path>()
-		for ((key, entry) in index.entries.toList()) {
+		// Keys, not entries: Kotlin/Native refuses to read a copied entry once the map changed.
+		for (key in index.keys.toList()) {
+			val entry = index.getValue(key)
 			val lastUsed = entry.lastUsedMs
 			if (lastUsed != null && nowMs - lastUsed >= maxAgeMs) {
 				index.remove(key)
