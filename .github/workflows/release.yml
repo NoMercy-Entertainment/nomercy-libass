@@ -135,8 +135,9 @@ jobs:
       - name: ndk
         if: matrix.ndk
         id: setup-ndk
-        # Download 1.5, unzip 5 and copy 4 minutes on the runner's disk. One hung for 37.
-        timeout-minutes: 20
+        # Download 3, unzip 9 and copy 10 minutes when the runner's disk is busy,
+        # about half that when it is idle.
+        timeout-minutes: 35
         uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
         with:
           ndk-version: r29
