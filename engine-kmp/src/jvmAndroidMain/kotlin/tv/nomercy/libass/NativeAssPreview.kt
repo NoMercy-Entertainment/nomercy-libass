@@ -141,7 +141,7 @@ internal class NativeAssPreview(
 		job: Preview,
 		began: Long,
 		budget: Long,
-	): Boolean = job.cancelled || !session.arrivals.isEmpty() || System.nanoTime() - began >= budget
+	): Boolean = job.cancelled || session.fontsWaiting() || System.nanoTime() - began >= budget
 
 	private fun warmStills(
 		job: Preview,
@@ -186,7 +186,7 @@ internal class NativeAssPreview(
 	): Boolean {
 		val job = synchronized(gate) { warming } ?: return false
 		val unchanged = !repaint && id === job.owner
-		val valid = unchanged && session.arrivals.isEmpty()
+		val valid = unchanged && !session.fontsWaiting()
 		if (valid && job.spans.sameStill(job.ms, ms)) return true
 		job.cancelled = true
 		synchronized(job) { }

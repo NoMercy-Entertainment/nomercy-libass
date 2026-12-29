@@ -24,7 +24,13 @@ internal class NativeAssSession(
 	val parallelMasks: Boolean,
 	val nanoTime: () -> Long,
 ) {
+	val scripts = ScriptFonts()
+
+	// Held here: libass keeps only the native pointer to it.
+	private val messages = AssLog(scripts::miss)
+
 	init {
+		lib.assSetMessageCb(library, messages, null)
 		lib.assSetExtractFonts(library, 1)
 	}
 
@@ -75,7 +81,9 @@ internal class NativeAssSession(
 	val pressure = RasterPressure()
 	val tvSurface: Boolean get() = bitmapCacheMegabytes == TV_CACHE_MIB && geometry.fullHd
 
-	fun acceptsMasks(id: Any): Boolean = directOwner === id && arrivals.isEmpty()
+	fun acceptsMasks(id: Any): Boolean = directOwner === id && !fontsWaiting()
+
+	fun fontsWaiting(): Boolean = !arrivals.isEmpty() || scripts.waiting
 
 	fun invalidate() {
 		lastStill = null
@@ -87,6 +95,15 @@ internal class NativeAssSession(
 	// font I/O can continue while libass consumes the previous batch.
 	fun receiveFonts(direct: Boolean) {
 		for ((name, data) in arrivals.take(direct)) registerFont(name, data)
+		for (file in scripts.take()) {
+			val data = shippedFontBytes(file)
+			if (data == null) {
+				scripts.lost(file)
+				continue
+			}
+			registerFont(file, data)
+			fallback.add(SCRIPT_FONT_FAMILY)
+		}
 	}
 
 	fun registerFont(
@@ -148,7 +165,15 @@ internal class NativeAssSession(
 		return created
 	}
 
+	// A letter no font has calls for a shipped one. It is local, so the line is drawn
+	// again at once. Each font is asked once, which ends the loop.
 	fun renderFrame(timeMillis: Long): AssFrame? {
+		var frame = drawFrame(timeMillis)
+		while (frame != null && scripts.waiting) frame = drawFrame(timeMillis)
+		return frame
+	}
+
+	private fun drawFrame(timeMillis: Long): AssFrame? {
 		receiveFonts(direct = false)
 		val fontsChanged = fontsDirty
 		val target = activeRenderer()

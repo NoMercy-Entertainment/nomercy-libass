@@ -10,7 +10,7 @@ let package = Package(
         .target(
             name: "NoMercyLibass",
             dependencies: ["Libass"],
-            resources: [.copy("default.ttf")],
+            resources: [.copy("default.ttf"), .copy("fallback")],
             linkerSettings: [
                 .linkedLibrary("c++"), .linkedLibrary("iconv"),
                 .linkedLibrary("z"), .linkedLibrary("bz2")

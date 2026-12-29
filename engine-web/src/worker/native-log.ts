@@ -1,14 +1,17 @@
+import type { MissingCharacter } from './protocol.js';
+
 type Output = Pick<Console, 'debug' | 'warn' | 'error'>;
 
 const startup = /^(?:Added subtitle file|libass (?:API|source)|Shaper:|fontselect: .* -> |Using font provider)/iu;
 const fontSearch = /^(?:Glyph 0x[\da-f]+ not found, |Got a font face that already is available)/iu;
 const missingGlyph = /^Glyph 0x[\da-f]+ not found in font for /iu;
+const missingLetter = /^Glyph 0x(?<code>[\da-f]+) not found in font for \((?<font>[^,]*),/iu;
 
 // libass repeats its font search for every frame it draws, so a problem is reported once.
-export function nativeLog(output: Output) {
+export function nativeLog(output: Output, found?: (missing: MissingCharacter) => void) {
 	const reported = new Set<string>();
 
-	return (line: string) => {
+	const print = (line: string) => {
 		const message = line.replace(/^\[ass\] /u, '');
 
 		if (startup.test(message) || fontSearch.test(message)) {
@@ -20,6 +23,11 @@ export function nativeLog(output: Output) {
 		if (reported.has(message)) return;
 
 		reported.add(message);
+		const letter = missingLetter.exec(message)?.groups;
+
+		if (letter) {
+			found?.({ code: Number.parseInt(String(letter['code']), 16), font: String(letter['font']) });
+		}
 
 		if (missingGlyph.test(message)) {
 			output.warn(line);
@@ -27,4 +35,7 @@ export function nativeLog(output: Output) {
 			output.error(line);
 		}
 	};
+
+	// A new font may hold a letter that was missing, so the next report counts again.
+	return Object.assign(print, { fontsChanged: () => reported.clear() });
 }

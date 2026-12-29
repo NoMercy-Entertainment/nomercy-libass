@@ -1096,6 +1096,14 @@ obstacle to adoption, that text has been removed.
 
 ---
 
+## Noto script fonts
+
+The files in the `fallback` font folder (`shipped` in the web package): `sc.otf`, `tc.otf` and `kr.otf` (Noto Sans CJK), `devanagari.ttf`, `bengali.ttf`, `tamil.ttf`, `symbols.ttf` and `symbols2.ttf` (Noto Sans), and `emoji.ttf` (Noto Emoji). Each is cut down to its own script and renamed to "NoMercy Fallback" by [build-fallback-fonts.py](https://github.com/NoMercy-Entertainment/nomercy-libass/blob/master/tools/build-fallback-fonts.py), which also pins the source files. SIL Open Font License 1.1. The license texts are the `LICENSE-NotoSans`, `LICENSE-NotoSansCJK` and `LICENSE-NotoEmoji` files next to the fonts.
+
+`base.ttf` in the same folder is the built-in `default.ttf` (Roboto, Apache License 2.0, merged with the Noto Sans JP, Arabic, Hebrew and Thai faces below) under the same family name.
+
+---
+
 ## Noto Sans Arabic, Hebrew, Thai and JP
 
 Merged with Roboto (Apache License 2.0) in the fallback font `default.ttf`. SIL Open Font License 1.1. Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic, https://github.com/notofonts/hebrew, https://github.com/notofonts/thai). Noto Sans JP: Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.

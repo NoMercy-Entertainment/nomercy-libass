@@ -38,7 +38,7 @@ Every class is in `tv.nomercy.libass`. Using the NoMercy video player? Add its
 
 | Directory | Responsibility |
 | --- | --- |
-| [native](native) | Source pins, toolchains, the common fallback font and runtime archives |
+| [native](native) | Source pins, toolchains, the fallback fonts and runtime archives |
 | [contract](contract/ENGINE.md) | Engine interface, errors, limits, fixtures and migration checks |
 | [engine-web](engine-web) | TypeScript API, Wasm worker, WebGL2 and Canvas 2D |
 | [engine-api](engine-api) | Kotlin types and CPU blending shared with player UI code |

@@ -1,4 +1,4 @@
-import { valid, type Command, type Reply, type WorkerRequest } from './protocol.js';
+import { valid, type Command, type MissingCharacter, type Reply, type WorkerRequest } from './protocol.js';
 import type { workerFiles } from '../worker-files.js';
 import { RendererError } from '../options.js';
 
@@ -17,6 +17,7 @@ export class Bridge {
 		private assets: ReturnType<typeof workerFiles>,
 		private timeoutMs = 10000,
 		private onCrash?: () => void,
+		private onMissing?: (missing: MissingCharacter[]) => void,
 	) {}
 
 	private crashed(worker: Worker): void {
@@ -46,6 +47,10 @@ export class Bridge {
 
 		clearTimeout(entry.timer);
 		this.pending.delete(id);
+
+		if (reply.missing) {
+			this.onMissing?.(reply.missing);
+		}
 
 		if (error !== undefined) {
 			entry.reject(new Error(error));

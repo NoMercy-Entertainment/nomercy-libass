@@ -8,14 +8,20 @@
 
 package tv.nomercy.libass
 
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
+import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.refTo
+import kotlinx.cinterop.staticCFunction
+import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
 import libass.ASS_Library
 import libass.ASS_Renderer
@@ -32,6 +38,8 @@ import libass.ass_set_cache_limits
 import libass.ass_set_extract_fonts
 import libass.ass_set_fonts
 import libass.nm_fallback
+import libass.nm_listen
+import libass.nm_script_font
 import tv.nomercy.libass.AssFrame
 import tv.nomercy.libass.AssRenderer
 import tv.nomercy.libass.AssSize
@@ -40,10 +48,32 @@ import tv.nomercy.libass.AssSize
 internal class AppleAssRenderer(
 	private val library: CPointer<ASS_Library>,
 ) : AssRenderer,
-	ByteTrackRenderer {
+	ByteTrackRenderer,
+	ScriptFontRenderer {
+	private val scripts = ScriptFonts()
+	private val listener = StableRef.create(scripts)
+
 	init {
+		nm_listen(library, staticCFunction(::heard), listener.asCPointer())
 		ass_set_extract_fonts(library, 1)
 		nm_fallback(library)
+	}
+
+	override fun trackLanguage(language: String?) {
+		scripts.language = language
+	}
+
+	override fun takeUnshippedLetters(): List<MissingCharacter> = scripts.takeUnshipped()
+
+	private fun receiveFonts() {
+		for (file in scripts.take()) {
+			if (nm_script_font(library, file) == 0) {
+				scripts.lost(file)
+				continue
+			}
+			fallback.add(SCRIPT_FONT_FAMILY)
+			fontsDirty = true
+		}
 	}
 
 	private var renderer: CPointer<ASS_Renderer>? = null
@@ -76,6 +106,7 @@ internal class AppleAssRenderer(
 		ass_clear_fonts(library)
 		nm_fallback(library)
 		fallback.clear()
+		scripts.clear()
 	}
 
 	override fun loadTrack(assContent: String) = loadTrackBytes(assContent.encodeToByteArray())
@@ -90,6 +121,7 @@ internal class AppleAssRenderer(
 		// A refused replacement must not leave the old mask or retry parsing on every draw.
 		trackBytes = script
 		if (activeTrack() == null) return
+		chineseLetter(script.assLines(), scripts.language)?.let(scripts::miss)
 		fallback.select(header)
 		fontsDirty = renderer != null
 		geometry.prime(header)
@@ -133,7 +165,16 @@ internal class AppleAssRenderer(
 		renderer?.let(geometry::applySize)
 	}
 
+	// A letter no font has calls for a shipped one. It is linked in, so the line is
+	// drawn again at once. Each font is asked once, which ends the loop.
 	override fun render(timeMillis: Long): AssFrame? {
+		var frame = drawFrame(timeMillis)
+		while (frame != null && scripts.waiting) frame = drawFrame(timeMillis)
+		return frame
+	}
+
+	private fun drawFrame(timeMillis: Long): AssFrame? {
+		receiveFonts()
 		val fontsChanged = fontsDirty
 		val loaded = activeTrack() ?: return null
 		val target = activeRenderer() ?: return null
@@ -203,7 +244,17 @@ internal class AppleAssRenderer(
 		disposeRenderer()
 		trackBytes = null
 		ass_library_done(library)
+		listener.dispose()
 	}
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun heard(
+	message: CPointer<ByteVar>?,
+	context: COpaquePointer?,
+) {
+	val scripts = context?.asStableRef<ScriptFonts>()?.get() ?: return
+	missingCharacter(message?.toKString().orEmpty())?.let(scripts::miss)
 }
 
 internal const val FONT_PROVIDER_NONE: Int = 0

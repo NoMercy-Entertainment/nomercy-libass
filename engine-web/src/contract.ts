@@ -18,6 +18,7 @@ export type TrackInput = {
 	id: string; // stable per track, used in leases and errors
 	source: TrackSource;
 	fonts?: FontSources; // left out: only fonts inside the script and fallback faces
+	language?: string; // BCP 47 tag of the track; picks the Chinese forms of Han letters
 };
 
 export type TrackSource =

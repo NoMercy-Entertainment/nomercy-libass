@@ -68,22 +68,71 @@ kotlin {
 		}
 
 	val fallbackDir = layout.buildDirectory.dir("fallback")
+
+	// A klib carries no resources, so the shipped script fonts are linked in as data.
+	val scriptFaces =
+		rootProject
+			.file("native/fonts/fallback")
+			.listFiles { file -> file.extension == "ttf" || file.extension == "otf" }
+			.orEmpty()
+			.sortedBy { it.name }
+
 	val fallbackHeader by tasks.registering {
 		val face = rootProject.file("native/fonts/default.ttf")
+		val faces = scriptFaces
 		inputs.file(face)
+		inputs.files(faces)
 		outputs.dir(fallbackDir)
 		doLast {
 			fallbackDir.get().asFile.mkdirs()
 			val data = face.readBytes().joinToString(",") { (it.toInt() and 255).toString() }
-			fallbackDir.get().file("fallback.h").asFile.writeText(
-				"""
-				#include <ass/ass.h>
-				static inline void nm_fallback(ASS_Library *library) {
-				    static const unsigned char font[] = { $data };
-				    ass_add_font(library, "Roboto.ttf", (const char *)font, sizeof(font));
+			val declarations =
+				faces.joinToString("\n") {
+					"extern const char nm_${it.nameWithoutExtension}_start[], nm_${it.nameWithoutExtension}_end[];"
 				}
-				""".trimIndent(),
-			)
+			val additions =
+				faces.joinToString("\n") {
+					val symbol = "nm_${it.nameWithoutExtension}"
+					"""    if (strcmp(file, "${it.name}") == 0) {
+					|        ass_add_font(library, file, ${symbol}_start, (int)(${symbol}_end - ${symbol}_start));
+					|        return 1;
+					|    }
+					""".trimMargin()
+				}
+			val header =
+				"""
+				|#include <ass/ass.h>
+				|#include <stdarg.h>
+				|#include <stdio.h>
+				|#include <string.h>
+				|#define NM_MESSAGE_INFO 4
+				|#define NM_MESSAGE_BYTES 1024
+				|$declarations
+				|static void (*nm_heard)(const char *message, void *context);
+				|static inline void nm_message(int level, const char *format, va_list arguments, void *context) {
+				|    char line[NM_MESSAGE_BYTES];
+				|    if (level > NM_MESSAGE_INFO) {
+				|        return;
+				|    }
+				|    vsnprintf(line, sizeof(line), format, arguments);
+				|    fprintf(stderr, "[ass] %s\n", line);
+				|    nm_heard(line, context);
+				|}
+				|static inline void nm_listen(ASS_Library *library, void (*heard)(const char *, void *), void *context) {
+				|    nm_heard = heard;
+				|    ass_set_message_cb(library, nm_message, context);
+				|}
+				|static inline int nm_script_font(ASS_Library *library, const char *file) {
+				|$additions
+				|    return 0;
+				|}
+				|static inline void nm_fallback(ASS_Library *library) {
+				|    static const unsigned char font[] = { $data };
+				|    ass_add_font(library, "Roboto.ttf", (const char *)font, sizeof(font));
+				|}
+				|
+				""".trimMargin()
+			fallbackDir.get().file("fallback.h").asFile.writeText(header)
 		}
 	}
 	tasks.matching { it.name.startsWith("cinteropLibass") }.configureEach { dependsOn(fallbackHeader) }
@@ -96,7 +145,52 @@ kotlin {
 				"tvos_simulator_arm64" -> "tvos-arm64-simulator"
 				else -> "ios-arm64_x86_64-simulator"
 			}
+		val (sdk, triple) =
+			when (target.konanTarget.name) {
+				"ios_arm64" -> "iphoneos" to "arm64-apple-ios15.0"
+				"ios_simulator_arm64" -> "iphonesimulator" to "arm64-apple-ios15.0-simulator"
+				"ios_x64" -> "iphonesimulator" to "x86_64-apple-ios15.0-simulator"
+				"tvos_arm64" -> "appletvos" to "arm64-apple-tvos15.0"
+				else -> "appletvsimulator" to "arm64-apple-tvos15.0-simulator"
+			}
+		val fontLibrary = layout.buildDirectory.dir("script-fonts/${target.name}")
+		val scriptFontLibrary =
+			tasks.register("scriptFontLibrary${target.name.replaceFirstChar(Char::uppercase)}") {
+				val faces = scriptFaces
+				inputs.files(faces)
+				outputs.dir(fontLibrary)
+				doLast {
+					val output = fontLibrary.get().asFile.apply { mkdirs() }
+					val source = output.resolve("fonts.s")
+					source.writeText(
+						faces.joinToString("") {
+							val symbol = "_nm_${it.nameWithoutExtension}"
+							".section __TEXT,__const\n.globl ${symbol}_start\n${symbol}_start:\n" +
+								".incbin \"${it.absolutePath}\"\n.globl ${symbol}_end\n${symbol}_end:\n"
+						},
+					)
+					val compiled = output.resolve("fonts.o").absolutePath
+					val commands =
+						listOf(
+							listOf("xcrun", "--sdk", sdk, "clang", "-target", triple, "-c", source.path, "-o", compiled),
+							listOf("xcrun", "libtool", "-static", "-o", output.resolve("libnmfonts.a").path, compiled),
+						)
+					for (command in commands) {
+						val code = ProcessBuilder(command).inheritIO().start().waitFor()
+						check(code == 0) { "${command.joinToString(" ")} failed with $code" }
+					}
+				}
+			}
+		// The klib copies the header and the font data, so a change to either rebuilds it.
+		tasks.matching { it.name == "cinteropLibass${target.name.replaceFirstChar(Char::uppercase)}" }
+			.configureEach {
+				dependsOn(scriptFontLibrary)
+				inputs.dir(fallbackDir)
+				inputs.dir(fontLibrary)
+			}
+
 		target.compilations.getByName("main").cinterops.create(libassName) {
+			extraOpts("-libraryPath", fontLibrary.get().asFile.path, "-staticLibrary", "libnmfonts.a")
 			definitionFile.set(project.file("src/nativeInterop/cinterop/libass.def"))
 			compilerOpts("-I" + fallbackDir.get().asFile.path)
 			val root = payload

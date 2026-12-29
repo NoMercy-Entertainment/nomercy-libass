@@ -136,6 +136,11 @@ the download. A single font larger than `maxFontBytes` raises `libass:font/unrea
 The engine keeps the available faces and the remaining font budget.
 Kotlin exposes `Ready` to the render loop before awaiting optional fonts, while the
 suspending load returns a final count.
+The library ships one font per script that the built-in face lacks. It adds one only when
+libass reports a letter that no loaded font draws, after the track's own fonts. The track's
+`language` (BCP 47) picks the simplified or traditional forms of Han letters. A letter no
+shipped font has raises the `libass:font/missing-character` warning once.
+
 Each installed font invalidates the previous generation, including on pause. A new track
 discards outstanding results. The web download limit uses available CPU, memory and connection
 hints. An explicit `fontTiming.maxConcurrentDownloads` overrides it. The JVM and Android

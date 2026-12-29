@@ -70,5 +70,11 @@
     "id": 7111,
     "severity": "info",
     "suggestion": "libass.surface.too-small"
+  },
+  {
+    "code": "libass:font/missing-character",
+    "id": 7112,
+    "severity": "warning",
+    "suggestion": "libass.font.missing-character"
   }
 ]

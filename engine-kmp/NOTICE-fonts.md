@@ -25,6 +25,23 @@ stack says so. `ass_set_fonts` takes a fallback as a path, so the face is
 unpacked once at runtime and handed over as the default. A viewer on a container
 image with no fonts installed gets subtitles instead of silence.
 
+## Noto script fonts — shipped
+
+`../native/fonts/fallback/` holds Noto Sans CJK (`sc.otf`, `tc.otf`, `kr.otf`),
+Noto Sans (`devanagari.ttf`, `bengali.ttf`, `tamil.ttf`, `symbols.ttf`,
+`symbols2.ttf`) and Noto Emoji (`emoji.ttf`), each cut down to its own script
+and renamed to "NoMercy Fallback". All are under the SIL Open Font License 1.1;
+the license texts are the `LICENSE-*` files in that folder.
+`tools/build-fallback-fonts.py` pins the source files and rebuilds them.
+
+`base.ttf` there is the built-in `default.ttf` under the same family name, so
+libass can search it before or after a Chinese font by the track's language.
+
+A font is handed to libass only after libass reports a letter it cannot draw.
+On Android and desktop the files are read from the library's resources. The
+Kotlin Apple klib has them linked in as data, and the Swift package copies the
+folder as resources.
+
 ## DejaVu Sans and DejaVu Serif — tests only
 
 `src/jvmTest/resources/tv/nomercy/libass/TestFaceSans.ttf` and

@@ -8,6 +8,10 @@
 # contract with R8: any consumer that minifies would meet the same wall, and one
 # of them finding it again is one too many.
 -keep interface tv.nomercy.libass.LibAss { *; }
+-keep interface tv.nomercy.libass.CFormat { *; }
+
+# libass calls this one back, by the method name JNA reads from the class.
+-keep class * implements com.sun.jna.Callback { *; }
 
 # JNA creates NativeMapped arguments through their no-argument constructor.
 -keepclassmembers class tv.nomercy.libass.SizeT { public <init>(); }

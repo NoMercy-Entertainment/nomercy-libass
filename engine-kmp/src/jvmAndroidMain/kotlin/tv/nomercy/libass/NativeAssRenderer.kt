@@ -23,7 +23,8 @@ internal class NativeAssRenderer(
 	parallelMasks: Boolean = false,
 	nanoTime: () -> Long = System::nanoTime,
 ) : AssRenderer,
-	ByteTrackRenderer {
+	ByteTrackRenderer,
+	ScriptFontRenderer {
 	private val session = NativeAssSession(lib, library, glyphMax, bitmapCacheMegabytes, parallelMasks, nanoTime)
 	private val reader = NativeMaskReader(session)
 	private val previews = NativeAssPreview(session)
@@ -35,6 +36,18 @@ internal class NativeAssRenderer(
 	private inline fun <T> locked(action: NativeAssSession.() -> T): T = session.lock.withLock { session.action() }
 
 	override fun droppedRenders(): Long = session.dropped.get()
+
+	override fun trackLanguage(language: String?): Unit = locked { scripts.language = language }
+
+	// Never waits for a mask or preview worker: what it keeps is taken after a later picture.
+	override fun takeUnshippedLetters(): List<MissingCharacter> {
+		if (!session.lock.tryLock()) return emptyList()
+		return try {
+			session.scripts.takeUnshipped()
+		} finally {
+			session.lock.unlock()
+		}
+	}
 
 	override fun addFont(
 		name: String,
@@ -57,6 +70,7 @@ internal class NativeAssRenderer(
 			fontsDirty = false
 			lib.assClearFonts(library)
 			fallback.clear()
+			scripts.clear()
 		}
 
 	override fun hasTrack(): Boolean = locked { source.present }
@@ -76,6 +90,7 @@ internal class NativeAssRenderer(
 			fontsDirty = renderer != null
 			geometry.prime(header)
 			if (!source.load(script)) return
+			chineseLetter(script.assLines(), scripts.language)?.let(scripts::miss)
 			val allowGroups = parallelMasks && bitmapCacheMegabytes == TV_CACHE_MIB
 			if (allowGroups && source.spans != null) {
 				drawingGroups = AssDrawingGroups.index(script)

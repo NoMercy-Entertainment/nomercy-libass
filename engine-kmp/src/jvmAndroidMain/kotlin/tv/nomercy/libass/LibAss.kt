@@ -114,6 +114,12 @@ internal interface LibAss : LibAssSettings {
 }
 
 internal interface LibAssSettings : Library {
+	fun assSetMessageCb(
+		library: Pointer,
+		callback: AssMessages,
+		data: Pointer?,
+	)
+
 	fun assSetExtractFonts(
 		library: Pointer,
 		enabled: Int,

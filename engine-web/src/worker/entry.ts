@@ -1,4 +1,4 @@
-import type { Command, Reply, WorkerFiles, WorkerRequest } from './protocol.js';
+import type { Command, MissingCharacter, Reply, WorkerFiles, WorkerRequest } from './protocol.js';
 import { FrameLimitError } from './masks.js';
 import { Native, type Module } from './native.js';
 import { nativeLog } from './native-log.js';
@@ -11,6 +11,10 @@ declare function NoMercyLibass(options: {
 }): Promise<Module>;
 
 declare function postMessage(reply: Reply, transfer: Transferable[]): void;
+
+const missing: MissingCharacter[] = [];
+const log = nativeLog(console, (letter) =>
+	missing.push(letter));
 
 async function initialize(files?: WorkerFiles) {
 	if (!files)
@@ -27,7 +31,7 @@ async function initialize(files?: WorkerFiles) {
 
 			return prefix + name;
 		},
-		printErr: nativeLog(console),
+		printErr: log,
 	});
 	const response = await fetch(files.font);
 
@@ -42,6 +46,10 @@ async function initialize(files?: WorkerFiles) {
 }
 
 function execute(engine: Native, command: Command, id: number): Reply {
+	if (command.kind === 'load' || command.kind === 'font') {
+		log.fontsChanged();
+	}
+
 	if (command.kind === 'load') {
 		engine.load(command);
 	}
@@ -68,6 +76,10 @@ function execute(engine: Native, command: Command, id: number): Reply {
 		if (images) {
 			reply.images = images;
 		}
+	}
+
+	if (missing.length) {
+		reply.missing = missing.splice(0);
 	}
 
 	return reply;

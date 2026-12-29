@@ -11,7 +11,15 @@ function basicStyle(name: string) {
 	return 'sans';
 }
 
+// Every font this package ships for a script carries this family name, so libass searches
+// all of them for a letter the chosen face lacks.
+const scriptFontFamily = 'NoMercy Fallback';
+
 export function fallbackFamily(header: string, available: readonly string[]): string {
+	// The names read from a font file are lowercased; libass matches them in any case.
+	if (available.includes(scriptFontFamily.toLowerCase()))
+		return scriptFontFamily;
+
 	const styles = header.matchAll(/^[ \t]*Style:[ \t]*([^,\r\n]+),([^,\r\n]+)/gimu);
 	let desired = '';
 

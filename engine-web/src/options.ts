@@ -79,6 +79,11 @@ const catalogue = {
 		severity: 'info',
 		suggestion: 'libass.surface.too-small',
 	},
+	'libass:font/missing-character': {
+		id: 7112,
+		severity: 'warning',
+		suggestion: 'libass.font.missing-character',
+	},
 };
 
 export class RendererError extends Error {

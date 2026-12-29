@@ -35,8 +35,13 @@ internal class FallbackFamily {
 		desired = style((dialogue ?: styles.firstOrNull())?.get(1).orEmpty())
 	}
 
+	// Once a shipped script font is in, it is the default, so libass searches it for letters.
 	fun family(bundled: String): String =
-		if (desired == "sans") bundled else families.firstOrNull { style(it) == desired } ?: bundled
+		when {
+			SCRIPT_FONT_FAMILY in families -> SCRIPT_FONT_FAMILY
+			desired == "sans" -> bundled
+			else -> families.firstOrNull { style(it) == desired } ?: bundled
+		}
 
 	private fun style(name: String): String {
 		val lower = name.lowercase()

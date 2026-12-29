@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
@@ -161,10 +161,25 @@ async function verify(root: string, browser: Browser) {
 		throw Error('Browser reused the previous renderer address after a worker change');
 }
 
+// The app publishes every shipped font under a content hash, with nothing to set up.
+async function checkShippedFonts(root: string) {
+	const built = await readdir(join(root, 'dist/assets'));
+	const shipped = await readdir('../native/fonts/fallback');
+
+	for (const name of shipped.filter((file) => /\.(?:otf|ttf)$/u.test(file))) {
+		const [stem, extension] = name.split('.');
+		const hashed = new RegExp(`^${stem}-[\\w-]{8}\\.${extension}$`, 'u');
+
+		if (!built.some((file) => hashed.test(file)))
+			throw Error('The app build did not publish ' + name);
+	}
+}
+
 async function checkBuild(root: string, browser: Browser) {
 	const config = { root, configFile: false } as const;
 
 	await build(config);
+	await checkShippedFonts(root);
 	const production = await preview(config);
 
 	try {

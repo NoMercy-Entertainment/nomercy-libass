@@ -57,6 +57,7 @@ with tempfile.TemporaryDirectory() as runtime, tempfile.TemporaryDirectory() as 
     shutil.copytree(native / "swift", package)
     shutil.copytree(framework, package / framework.name)
     shutil.copy(native / "fonts/default.ttf", package / "Sources/NoMercyLibass")
+    shutil.copytree(native / "fonts/fallback", package / "Sources/NoMercyLibass/fallback")
     shutil.copy(native.parent / "engine-kmp/NOTICE-fonts.md", package)
     archive = Path(shutil.make_archive(str(dist / f"NoMercyLibass-{version}"), "zip", temp))
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()

@@ -1,6 +1,6 @@
 import './check-boundary.ts';
 import { createHash } from 'node:crypto';
-import { copyFileSync, readFileSync, statSync } from 'node:fs';
+import { copyFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
 
 const { version, repository } = JSON.parse(readFileSync('package.json', 'utf8'));
 
@@ -15,6 +15,11 @@ const required = ['renderer.js', 'default.ttf', 'nomercy-libass-worker.js',
 for (const name of required) {
 	if (!statSync('dist/worker/' + name).size)
 		throw Error('Empty worker asset ' + name);
+}
+
+for (const name of readdirSync('../native/fonts/fallback')) {
+	if (!statSync('dist/shipped/' + name).size)
+		throw Error('Empty shipped font file ' + name);
 }
 
 const payload = JSON.parse(readFileSync('dist/worker/payload.json', 'utf8'));

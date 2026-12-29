@@ -51,4 +51,5 @@ public enum class Failure(
 	ENGINE_OUT_OF_MEMORY("libass:engine/out-of-memory", 7109, ERROR, "libass.engine.out-of-memory"),
 	NATIVE_UNAVAILABLE("libass:native/unavailable", 7110, FATAL, "libass.native.unavailable"),
 	SURFACE_TOO_SMALL("libass:surface/too-small", 7111, INFO, "libass.surface.too-small"),
+	FONT_MISSING_CHARACTER("libass:font/missing-character", 7112, WARNING, "libass.font.missing-character"),
 }

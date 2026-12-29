@@ -3,7 +3,7 @@ import type {
 	RendererState, Surface,
 } from './contract.js';
 import type { CanvasMode } from './canvas-painter.js';
-import type { Command } from './worker/protocol.js';
+import type { Command, MissingCharacter } from './worker/protocol.js';
 import { memoryStorage } from './fonts/memory.js';
 import { Assets } from './fonts/assets.js';
 import { ENGINE_DEFAULTS, RendererError } from './options.js';
@@ -40,6 +40,7 @@ export class EngineContext {
 	private readonly owner = 'lease:libass-' + ++rendererSequence;
 	private readonly leases = new Map<string, Lease>();
 	installed: Extract<Command, { kind: 'load' }> | undefined;
+	missing: ((letters: MissingCharacter[]) => void) | undefined;
 	recovering = false;
 	recovery: Promise<void> | undefined;
 	disabled = false;
@@ -81,7 +82,8 @@ export class EngineContext {
 
 		const assets = workerFiles(options.workerUrl);
 
-		this.bridge = new Bridge(assets, this.limits.renderWatchdogMs, crashed);
+		this.bridge = new Bridge(assets, this.limits.renderWatchdogMs, crashed,
+			(missing) => this.missing?.(missing));
 
 		this.storage = options.storage ?? memoryStorage(this.limits.maxFontBytes);
 		this.assets = new Assets({ ...options, storage: this.storage }, this.report);
@@ -130,6 +132,7 @@ export class EngineContext {
 		this.release();
 		this.invalidate();
 		this.installed = undefined;
+		this.missing = undefined;
 		this.recovery = undefined;
 		this.recovering = false;
 		this.controller?.abort();

@@ -52,8 +52,11 @@ export type Command =
 	{ kind: 'font'; font: Font } |
 	{ kind: 'clear' };
 
+export type MissingCharacter = { code: number; font: string };
+
 export type Reply = {
 	id: number;
+	missing?: MissingCharacter[];
 	images?: SubtitleImage[];
 	canvas?: CanvasPixels;
 	error?: string;

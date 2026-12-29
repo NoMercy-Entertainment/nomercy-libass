@@ -14,6 +14,7 @@ public data class TrackInput(
 	val id: String,
 	val source: TrackSource,
 	val fonts: FontSources = FontSources(),
+	val language: String? = null, // BCP 47 tag of the track; picks the Chinese forms of Han letters
 )
 
 public sealed interface TrackSource {

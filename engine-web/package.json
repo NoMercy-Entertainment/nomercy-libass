@@ -19,7 +19,7 @@
 		"./worker/*": "./dist/worker/*"
 	},
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json && esbuild src/worker-files.ts --bundle --format=esm --target=chrome92 --outfile=dist/worker-files.js && esbuild src/worker/entry.ts --bundle --format=iife --target=chrome92 --outfile=dist/worker/renderer.js",
+		"build": "tsc -p tsconfig.build.json && esbuild src/worker-files.ts --bundle --format=esm --target=chrome92 --outfile=dist/worker-files.js && esbuild src/worker/entry.ts --bundle --format=iife --target=chrome92 --outfile=dist/worker/renderer.js && node scripts/copy-fonts.ts",
 		"postbuild": "node scripts/check-boundary.ts",
 		"test": "vitest run",
 		"test:package": "node test/packed-vite.ts",

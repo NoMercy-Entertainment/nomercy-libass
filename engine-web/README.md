@@ -59,7 +59,13 @@ Three things to do yourself:
 
 ## Fonts
 
-Fonts inside the script are used on their own. Pass others with `fonts`, as a `fonts.json` manifest or as direct `urls`. Text shows at once in the built-in fallback font and changes when its own font arrives. The fallback covers Latin, Greek, Cyrillic, Arabic, Hebrew and Thai.
+Fonts inside the script are used on their own. Pass others with `fonts`, as a `fonts.json` manifest or as direct `urls`. Text shows at once in the built-in fallback font and changes when its own font arrives. The fallback covers Latin, Greek, Cyrillic, Arabic, Hebrew, Thai and Japanese.
+
+Chinese, Korean, Devanagari, Bengali, Tamil, symbols and emoji have their own fonts in the package. Each one loads only when a subtitle needs a letter that no other font has. You host and set nothing: your bundler publishes the files with a content hash, as it does the worker.
+
+Pass the BCP 47 tag of the track as `language`, for example `zh-TW`. It picks the simplified or traditional forms of Chinese characters. Without it, the built-in font draws the characters it has in their Japanese forms.
+
+A letter that no font has raises the `libass:font/missing-character` warning once.
 
 Fonts or subtitles behind a login? Pass your own `fetch` to `createLibassEngine`.
 

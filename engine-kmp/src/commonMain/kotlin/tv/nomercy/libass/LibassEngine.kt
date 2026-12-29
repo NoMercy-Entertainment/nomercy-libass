@@ -18,6 +18,8 @@ import tv.nomercy.libass.assHeader
 import tv.nomercy.libass.fonts.TwoTierFontCache
 import tv.nomercy.libass.looksLikeAssScript
 
+private const val CODE_RADIX = 16
+
 /** Confine calls to one dispatcher. Fetches may suspend and be superseded. */
 public class LibassEngine(
 	private val native: AssRenderer,
@@ -157,7 +159,7 @@ public class LibassEngine(
 	): LoadResult {
 		assets.install(
 			track,
-			ready = { installTrack(current, it) },
+			ready = { installTrack(current, it, track.language) },
 			attach = { name, bytes ->
 				native.addFont(name, bytes)
 				fontCount++
@@ -177,10 +179,12 @@ public class LibassEngine(
 	private fun installTrack(
 		current: Long,
 		bytes: ByteArray,
+		language: String?,
 	) {
 		requireCurrent(current)
 		if (!looksLikeAssScript(bytes.assHeader())) throw RendererError(Failure.TRACK_INVALID)
 		prepareFonts()
+		(native as? ScriptFontRenderer)?.trackLanguage(language)
 		installed = true
 		install(bytes)
 		if (!native.hasTrack()) throw RendererError(Failure.TRACK_INVALID)
@@ -230,7 +234,19 @@ public class LibassEngine(
 
 	override fun setTargetFps(fps: Double?): Unit = configure { it.setTargetFps(fps) }
 
+	private fun reportUnshippedLetters(timeMs: Long) {
+		val letters = (native as? ScriptFontRenderer)?.takeUnshippedLetters().orEmpty()
+		for (letter in letters) {
+			val code = letter.code.toString(CODE_RADIX).uppercase()
+			val cause = IllegalStateException("No font has U+$code, asked of ${letter.font} at $timeMs ms")
+			report(RendererError(Failure.FONT_MISSING_CHARACTER, cause))
+		}
+	}
+
 	override suspend fun render(time: PresentationTime): RenderedFrame =
+		draw(time).also { reportUnshippedLetters(time.mediaTimeMs) }
+
+	private fun draw(time: PresentationTime): RenderedFrame =
 		runCatching { output.render(token, model, time) }.getOrElse { cause ->
 			val error = cause.asRendererError(superseded = false)
 			if (error.failure != Failure.ENGINE_OUT_OF_MEMORY) throw cause

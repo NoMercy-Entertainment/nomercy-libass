@@ -1,5 +1,6 @@
-import type { Font } from './worker/protocol.js';
+import type { Font, MissingCharacter } from './worker/protocol.js';
 import { FontOrder } from './fonts/font-order.js';
+import { chineseLetter, ScriptFonts, scriptFontUrl, type ScriptFont } from './fonts/script-fonts.js';
 import { usesTv601 } from './subtitle-color.js';
 import type { AssetRef, TrackInput } from './contract.js';
 import type { EngineContext } from './engine-context.js';
@@ -207,14 +208,80 @@ export class TrackLoader {
 		this.ctx.transition('ready');
 		checkActive(local.signal);
 
-		void this.watchFonts(current, local.signal, references, pending).catch((error) => {
-			if (current === this.ctx.token && !local.signal.aborted) {
-				this.ctx.report(error instanceof RendererError
-					? error
-					: new RendererError('libass:font/unreadable', error));
-			}
-		});
+		const failed = this.fontFailure(current, local.signal);
+		const own = this.watchFonts(current, local.signal, references, pending).catch(failed);
+
+		this.findLetters(current, local.signal, own, { text, language: track.language });
 
 		return result;
+	}
+
+	private fontFailure(current: number, signal: AbortSignal) {
+		return (error: Error) => {
+			if (current !== this.ctx.token || signal.aborted) return;
+
+			this.ctx.report(error instanceof RendererError
+				? error
+				: new RendererError('libass:font/unreadable', error));
+		};
+	}
+
+	private async shippedFont(current: number, signal: AbortSignal, name: ScriptFont) {
+		if (current !== this.ctx.token)
+			return false;
+
+		const url = scriptFontUrl(name);
+
+		this.ctx.hold(url);
+		const [font] = await this.ctx.assets.fonts([{ url, kind: 'font' }], signal);
+
+		if (font) {
+			await this.installFont(current, signal, font);
+		}
+
+		return Boolean(font);
+	}
+
+	// A letter no font can draw brings in the shipped font for its script. Reports that
+	// arrive while the track's own fonts are on their way wait: one of those may hold it.
+	private findLetters(current: number, signal: AbortSignal, own: Promise<void>,
+		{ text, language }: { text: string; language: string | undefined }) {
+		const fonts = new ScriptFonts(
+			(name) => this.shippedFont(current, signal, name),
+			(missing) => this.ctx.report(new RendererError('libass:font/missing-character',
+				{ ...missing, timeMs: this.ctx.fontTimeMs })),
+			language,
+		);
+		const failed = this.fontFailure(current, signal);
+		const miss = (letter: MissingCharacter) => void fonts.miss(letter).catch(failed);
+		const held: MissingCharacter[] = [];
+		let holding = true;
+
+		this.ctx.missing = (letters) => {
+			if (holding) {
+				held.push(...letters);
+
+				return;
+			}
+
+			letters.forEach(miss);
+		};
+
+		void own.then(() => {
+			if (current !== this.ctx.token) return;
+
+			const chinese = chineseLetter(text, language);
+
+			holding = false;
+
+			if (chinese) {
+				miss(chinese);
+			}
+
+			// A font that arrived redraws the line, and libass reports again what it still lacks.
+			if (!this.ctx.fonts) {
+				held.forEach(miss);
+			}
+		});
 	}
 }

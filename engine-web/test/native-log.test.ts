@@ -11,6 +11,21 @@ function recorder() {
 	return { output, print: nativeLog(output) };
 }
 
+it('names a missing character again after the fonts changed', () => {
+	const found = vi.fn();
+	const print = nativeLog(recorder().output, found);
+	const line = '[ass] Glyph 0xD55C not found in font for (Arial, 400, 0)';
+
+	print(line);
+	print(line);
+	print.fontsChanged();
+	print(line);
+
+	const missing = { code: 0xD55C, font: 'Arial' };
+
+	expect(found.mock.calls).toEqual([[missing], [missing]]);
+});
+
 it('warns once for a character no font can draw, however often the line is drawn', () => {
 	const { output, print } = recorder();
 
