@@ -33,8 +33,7 @@ class PartsParityTest {
 	private fun script(name: String): String =
 		checkNotNull(javaClass.getResourceAsStream("/$name.ass")).use { it.readBytes().decodeToString() }
 
-	private fun engine(): LibassEngine? =
-		newTestRenderer()?.let { LibassEngine(it) { _, _ -> error("Unexpected fetch") } }
+	private fun engine(): LibassEngine? = newTestRenderer()?.let { LibassEngine(it) { _, _ -> error("Unexpected fetch") } }
 
 	@Test
 	fun everyCaseDrawsTheSameInParts() =

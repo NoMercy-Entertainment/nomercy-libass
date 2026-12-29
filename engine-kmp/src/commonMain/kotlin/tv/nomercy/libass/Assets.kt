@@ -178,8 +178,7 @@ internal class Assets(
 		}
 		val named = files.values.none { it.isEmpty() }
 
-		fun needed(families: List<String>) =
-			!named || wanted == null || families.any { it.lowercase() in wanted }
+		fun needed(families: List<String>) = !named || wanted == null || families.any { it.lowercase() in wanted }
 
 		val listed = files.entries.groupBy({ fontFileKey(it.key) }, { it.value }).mapValues { it.value.flatten() }
 		val provided = fonts.urls.mapTo(mutableSetOf(), ::fontFileKey)

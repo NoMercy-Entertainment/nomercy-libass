@@ -103,6 +103,7 @@ private val chinesePunctuation = listOf(0x3000..0x303F, 0xFF00..0xFF60)
 
 private val chinese = Regex("""^zh\b""", RegexOption.IGNORE_CASE)
 private val traditional = Regex("""^zh\b.*\b(?:hant|tw|hk|mo)\b""", RegexOption.IGNORE_CASE)
+
 // The second form is the only one libass prints without a default font file, as on Apple.
 private val glyphMessage =
 	Regex("""[Gg]lyph 0x([0-9A-Fa-f]+) (?:not found in font for|for font:) \((.*), -?\d+, -?\d+\)""")

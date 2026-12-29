@@ -132,7 +132,11 @@ kotlin {
 				|}
 				|
 				""".trimMargin()
-			fallbackDir.get().file("fallback.h").asFile.writeText(header)
+			fallbackDir
+				.get()
+				.file("fallback.h")
+				.asFile
+				.writeText(header)
 		}
 	}
 	tasks.matching { it.name.startsWith("cinteropLibass") }.configureEach { dependsOn(fallbackHeader) }
@@ -182,7 +186,8 @@ kotlin {
 				}
 			}
 		// The klib copies the header and the font data, so a change to either rebuilds it.
-		tasks.matching { it.name == "cinteropLibass${target.name.replaceFirstChar(Char::uppercase)}" }
+		tasks
+			.matching { it.name == "cinteropLibass${target.name.replaceFirstChar(Char::uppercase)}" }
 			.configureEach {
 				dependsOn(scriptFontLibrary)
 				inputs.dir(fallbackDir)

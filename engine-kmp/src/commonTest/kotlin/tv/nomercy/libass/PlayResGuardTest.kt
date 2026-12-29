@@ -40,6 +40,5 @@ class PlayResGuardTest {
 		assertEquals("\uFEFFPlayResX: 0", guarded("\uFEFFPlayResX: 3"))
 	}
 
-	private fun guarded(script: String): String =
-		script.encodeToByteArray().withoutTinyPlayRes().decodeToString()
+	private fun guarded(script: String): String = script.encodeToByteArray().withoutTinyPlayRes().decodeToString()
 }

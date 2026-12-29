@@ -76,8 +76,7 @@ private fun ByteArray.endOfToken(from: Int): Int {
 private fun ByteArray.isAt(
 	index: Int,
 	expected: ByteArray,
-): Boolean =
-	index + expected.size <= size && expected.indices.all { this[index + it] == expected[it] }
+): Boolean = index + expected.size <= size && expected.indices.all { this[index + it] == expected[it] }
 
 private fun ByteArray.isBlank(index: Int): Boolean = this[index].toInt().toChar().let { it == ' ' || it == '\t' }
 
