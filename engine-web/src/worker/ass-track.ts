@@ -1,6 +1,7 @@
 import type { Command } from './protocol.js';
 import type { Module } from './module.js';
 import { masks } from './masks.js';
+import { withoutTinyPlayRes } from './play-res.js';
 import { scaleAssFontSize } from '../fonts/style-scale.js';
 
 export type Request = Extract<Command, { kind: 'render' }>;
@@ -72,7 +73,7 @@ export class AssTrack {
 		}
 
 		this.track = 0;
-		const script = new TextEncoder().encode(text);
+		const script = new TextEncoder().encode(withoutTinyPlayRes(text));
 
 		buffer(api, script, (ptr) => {
 			this.track = api._ass_read_memory(this.library, ptr, script.length, 0);

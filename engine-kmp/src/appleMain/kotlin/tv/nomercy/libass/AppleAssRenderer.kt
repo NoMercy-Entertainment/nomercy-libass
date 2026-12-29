@@ -84,10 +84,11 @@ internal class AppleAssRenderer(
 		if (released) return
 		disposeTrack()
 		trackBytes = null
-		val header = content.assHeader()
+		val script = content.withoutTinyPlayRes()
+		val header = script.assHeader()
 		if (!looksLikeAssScript(header)) return
 		// A refused replacement must not leave the old mask or retry parsing on every draw.
-		trackBytes = content
+		trackBytes = script
 		if (activeTrack() == null) return
 		fallback.select(header)
 		fontsDirty = renderer != null

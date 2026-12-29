@@ -69,15 +69,16 @@ internal class NativeAssRenderer(
 			if (released) return
 			receiveFonts(direct = false)
 			disposeTrack(forget = true)
-			val header = content.assHeader()
+			val script = content.withoutTinyPlayRes()
+			val header = script.assHeader()
 			if (!looksLikeAssScript(header)) return
 			fallback.select(header)
 			fontsDirty = renderer != null
 			geometry.prime(header)
-			if (!source.load(content)) return
+			if (!source.load(script)) return
 			val allowGroups = parallelMasks && bitmapCacheMegabytes == TV_CACHE_MIB
 			if (allowGroups && source.spans != null) {
-				drawingGroups = AssDrawingGroups.index(content)
+				drawingGroups = AssDrawingGroups.index(script)
 			}
 			renderer?.let(geometry::applySize)
 		}

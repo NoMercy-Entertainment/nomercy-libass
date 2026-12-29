@@ -1,0 +1,22 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 3ginL, MarginR, MarginV, Encoding
+Style: Default,Roboto,20,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,1,0,4,10,10,10,1
+
+[Events]
+Format: Layer, SDFKai-SBtart, End, Style, Name, MptType: v4.00+
+PlayResX: 3ginL, MarginR, MarginV, Encoding
+Style: Default,Roboto,20,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,1,0,4,10,10,10,1
+
+[Events]
+Format: Layer, SDFKai-SBtart, End, Style, Name, MarginL, MarginRtline, Shadow, Alignment, MarginL, MarginR, Margin(, Encoding
+Style: Default,Roboto,14,&H00FFFFFF,&H000000FF,&H00000000,&H8000ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ0000,0,0,0,0,100,100,0,0,1,1,0,1,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.00,0:00:10.00,Default,,0,0,0,,{\k200}One {\kf300}two {\ko5arginL, MarginRtline, Shadow, Alignment, MarginL, MarginR, Margin(, Encoding
+Style: Default,Roboto,14,&H00FFFFFF,&H000000FF,&H00000000,&H8000ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ0000,0,0,0,0,100,100,0,0,1,1,0,1,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.00,0:00:10.00,Default,,0,0,0,,{\k200}One {\kf300}two {\ko500}three

@@ -1,0 +1,54 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 3ntname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MargrniaM, RginV, Encoding
+Style: Default,DejaVu Sans,48,&H00FFFFF]F,&H000000FF,&H00000000,&H80000000,0,0,0,0,100<100,0,0,1,�������H00000000,&H80000000<0,0,0,0,100,100,0,0,1,1,0,1,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, [Script Info]
+ScriptType: v4.00+
+PlayResX: 160
+PlayResY: 180
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColouED: Deutsch,Bubblegum Sans,32,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: mt,@,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+Style: mt2,,48,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,This is a simplified and shortended version of how a real world script might look like.\NIt is meant as a simple “crash test” to detect if commits accidentally break some common things, but it's not exhaustive.
+Dialogue: 0,0:00:01.00,0:00:05.00,Default,,0,0,0,,{\fs30\an4\pos(56.5,254.5)}Unlike regression test, the important thing\Nhere is not to avoid changing the rendering\Nin an undesirable way, but just to not fail or \N crash when processing and rendering this\Nscript.
+Dialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,{\pos(363,213)\an7\fscx100\fscy100\p1}m 0 0 l -82 166 11 259 213 232 255 383 294 236 487 272 667 156 502 0 275 33 454 -63 272 -164 106 -67 245 29 b 254 192 146 17 170 159{s}
+Dialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,{\pos(130,200)\an7\fscx100\fscy100\p1}m 0 0 b -29 14 -35 8 -57 29 -79 49 -79 53 -88 82 -99 112 -103 115 -98 147 -95 177 -94 185 -72 206 -51 226 -40 232 -11 230 15 227 34 216 38 195 42 173 23 167 5 144 -14 120 -40 119 -37 100 -35 80 -14 76 14 67 43 57 45 64 77 63 106 61 127 74 137 60 146 45 134 24 115 4 95 -18 87 -24 59 -24{s}
+Dialogue: 0,0:00:05.00,0:00:08.00,Type,,0,0,0,,{\pos(845,597)\an7\fscx100\fscy100\p1}m 0 0 l 0 76 -40 77 -40 71 -7 70 -7 3 -39 5 -40 31 -8 33 -7 37 -40 39 -41 77 -46 77 -44 1{s}
+Dialogue: 0,0:00:05.00,0:00:08.00,Type,,0,0,0,,{\pos(900,605)\an7\fscx60\fscy70\p1}m 0 0 l 0 76 -40 77 -40 71 -7 70 -7 3 -39 5 -40 31 -8 33 -7 37 -40 39 -41 77 -46 77 -44 1{s}
+Dialogue: 0,0:00:05.00,0:00:08.00,Type,,0,0,0,,{\pos(910,600)\an7\fscx60\fscy60\p1}m 0 0 l 27 -1 28 41 1 40 1 33 22 35 23 23 5 20 5 17 22 16 20 7 3 5{s}
+Dialogue: 0,0:00:05.00,0:00:08.00,Type,,0,0,0,,{\pos(933,600)\an7\fscx60\fscy60\p1}m 0 0 l 27 -1 28 41 1 40 1 33 22 35 23 23 5 20 5 17 22 16 20 7 3 5{s}
+Dialogue: 0,0:00:05.00,0:00:08.00,Type,,0,0,0,,{\pos(925,624)\an7\fscx90\fscy84\p2}m 0 0 l -33 30 -29 35 -18 26 -18 102 -14 102 -10 26 14 29 14 43 -5 42 -4 48 14 48 15 62 -4 61 -5 71 14 70 15 90 -10 90 -10 98 55 99 53 90 23 89 22 72 45 73 45 66 22 63 23 50 50 53 49 47 23 44 22 31 58 31 56 24 21 22 34 14 29 9 15 21 -6 18 5 5{s}
+Dialogue: 0,0:00:05.00,0:00:08.00,Type,,0,0,0,,{\pos(1020,597)\an7\fscx100\fscy100\p1}m 0 0 l 0 76 -40 77 -40 71 -7 70 -7 3 -39 5 -40 31 -8 33 -7 37 -40 39 -41 77 -46 77 -44 1{s}
+Dialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,{\b1\u1\org(455,430.5)}{\t(0.6,\fs140\1c&HAAFFCA\frz339.4\pos(612.5,393.5)\frx4\fry356)}Some shapes\Nfor title
+Dialogue: 0,0:00:09.00,0:00:11.00,Default,,0,0,0,,{\an5}Now opening (without karaoke tags)\Nwith some janky workaround instead of @font
+Dialogue: 0,0:00:11.84,0:00:17.38,Romaji,,0,0,0,,soredemo bokura ha susumu darou
+Dialogue: 0,0:00:11.84,0:00:17.38,Kanji,,0,0,0,,そ\Nれ\Nで\Nも\N僕\Nら\Nは\N進\Nむ\Nだ\Nろ\Nう\N︒
+Dialogue: 0,0:00:17.38,0:00:23.44,Romaji,,0,0,0,,tsumetai namida ga hou wo nurashi demo
+Dialogue: 0,0:00:17.38,0:00:23.44,Kanji,,0,0,0,,冷\Nた\Nい\N涙\Nが\N頬\Nを\N濡\Nら\Nし\Nで\Nも\N︑
+Dialogue: 0,0:00:23.44,0:00:29.00,Romaji,,0,0,0,,saku hana ha fuyu wo shiru
+Dialogue: 0,0:00:23.44,0:00:29.00,Kanji,,0,0,0,,咲\Nく\N花\Nは\N冬\Nを\N知\Nる
+Dialogue: 0,0:00:29.00,0:00:32.34,Romaji,,0,0,0,,daijoubu soba ni iru
+Dialogue: 0,0:00:29.00,0:00:32.34,Kanji,,0,0,0,,大\N丈\N夫\N︑\N側\Nに\Nい\NるEffec, tText
+Dialogue: 0,0:00:00.00,000000FF,&H0000ult,,0,0,0,,{\t(0,9000,\fs\N︑
+Dialogue: 0,0:00:32.34,0:00:35.32,Romaji,,0,0,0,,{\fnUbuntu Mono}「That's a promise forever.」
+Dialogue: 0,0:00:32.34,0:00:35.32,Kanji,,0,0,0,,サ\N丨\Nツ\Nプ\Nロ\Nミ\Nス\Nフ\N{\fscx80\fscy80} ォ{\r}\Nエ\Nヴ\N{\fscx80\fscy80} ァ{\r}
+Dialogue: 0,0:00:35.32,0:00:41.26,Romaji,,0,0,0,, mune ni nagare yuku {\fnUbuntu Mono}「melody」
+Dialogue: 0,0:00:35.32,0:00:41.26,Kanji,,0,0,0,,胸\Nに\N流\Nれ\N征\Nく\Nメ\Nロ\Nデ\N{\fscx80\fscy80} ィ{\r}\N︒
+Dialogue: 0,0:00:41.26,0:00:47.24,Romaji,,0,0,0,,kimi to utai, tsuzukeru {\fnUbuntu Mono\fs48}「symphony」{\r}.
+Dialogue: 0,0:00:41.26,0:00:47.24,Kanji,,0,0,0,,君\Nと\N歌\Nい\N︑\N続\Nけ\Nシ\Nン\Nフ\N{\fscx80\fscy80} ォ{\r}\Nニ\N丨\N︒
+Dialogue: 0,0:00:55.00,0:00:58.00,Default,,0,0,0,,Dialogue
+Dialogue: 0,0:00:55.70,0:00:56.78,Type,,0,0,0,,{\an2\bord4}{\move(640,85,640,60,0,220)\fade(220,0)}{\t(0,227,\fscx115\fscy115)}_Type_
+Dialogue: 0,0:00:58.00,0:01:01.00,Internal,,0,0,0,,Internal Dialogue
+Dialogue: 0,0:01:01.00,0:01:04.00,Default,,0,0,0,,Dialogue 2: now with extra text
+Dialogue: 0,0:01:01.90,0:01:04.00,Second,,0,0,0,,Second Speaker
+Dialogue: 0,0:01:02.00,0:01:07.00,Type,,0,0,0,,{\blur0.9}{\b1\fsp5\pos(46.5,151.5)\1c&H4EAF08\org(43,153)\frx2\fry40}Some Sign:\N{\fs30\fsp\1c&H00}And the text that is written\Non it. With some rotation.
+Dialogue: 0,0:01:07.00,0:01:10.00,Default,,0,0,0,,Moar Dialogue
+Dialogue: 5494,0:01:07.84,0:01:11.64,Default,,0,0,0,,{\bord0\shad0}{\pos(630,430)}{\fsp-0.6}{\1a&FF&\c&FFFFFF&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&F9&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&9D&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&49&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&18&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&00&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&02&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&21&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&5E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&C7&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&FF&\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&FFFFFF&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}\N{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&D2&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&27&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&00&\c&131447&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&181E5E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&1B2670&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&1D2976&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&1C2773&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&192163&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&151951&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&11123F&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&69&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&F9&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&FF&\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&FFFFFF&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}\N{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&FC&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&8B&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&9B&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&F4&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&FF&\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&D7&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&0F&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&00&\c&151952&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&273EA8&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&3355DF&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&3355E0&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&3152D8&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&1D2A7A&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&14194F&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&52&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&FE&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&FF&\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&FFFFFF&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}\N{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&BA&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&00&\c&141541&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&151642&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&12&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&7B&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&2E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&00&\c&151A53&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&2F4ECD&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&3355E0&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&3354DE&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&1F265F&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&131446&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&A2&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&FF&\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&FFFFFF&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}\N{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&000000&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&D9&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&00&\c&141541&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&53607D&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&373F62&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&232750&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&121445&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&273EA8&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&3355E0&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{cx140\fax0.15)}Scal\p1}m 0 0 l 0 e
+2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&3354DF&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&364EB2&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&42507D&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&2D3665&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\c&171D5C&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&37&\c&11113E&}{\p1}m 0 0 l 0 2 2 2 2 0{\p0}{\1a&FF&\c&000000&}{\p1}m 0 0 l 0 2 2 24
