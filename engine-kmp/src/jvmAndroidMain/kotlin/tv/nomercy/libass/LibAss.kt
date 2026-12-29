@@ -105,6 +105,30 @@ internal interface LibAss : LibAssSettings {
 
 	fun assFreeTrack(track: Pointer)
 
+	// A track in parts: an empty track, its header once, then one chunk per line.
+	fun assNewTrack(library: Pointer): Pointer?
+
+	fun assProcessCodecPrivate(
+		track: Pointer,
+		data: ByteArray,
+		size: Int,
+	)
+
+	fun assProcessChunk(
+		track: Pointer,
+		data: ByteArray,
+		size: Int,
+		timecode: Long,
+		duration: Long,
+	)
+
+	fun assPruneEvents(
+		track: Pointer,
+		deadline: Long,
+	)
+
+	fun assFlushEvents(track: Pointer)
+
 	fun assRenderFrame(
 		renderer: Pointer,
 		track: Pointer,

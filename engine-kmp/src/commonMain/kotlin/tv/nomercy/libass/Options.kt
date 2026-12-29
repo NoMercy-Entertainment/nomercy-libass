@@ -52,4 +52,6 @@ public enum class Failure(
 	NATIVE_UNAVAILABLE("libass:native/unavailable", 7110, FATAL, "libass.native.unavailable"),
 	SURFACE_TOO_SMALL("libass:surface/too-small", 7111, INFO, "libass.surface.too-small"),
 	FONT_MISSING_CHARACTER("libass:font/missing-character", 7112, WARNING, "libass.font.missing-character"),
+	TRACK_EVENT_INVALID("libass:track/event-invalid", 7113, ERROR, "libass.track.event-invalid"),
+	TRACK_NOT_OPEN("libass:track/not-open", 7114, WARNING, "libass.track.not-open"),
 }

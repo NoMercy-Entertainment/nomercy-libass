@@ -25,6 +25,11 @@ public sealed interface TrackSource {
 	public data class Text(
 		val text: String,
 	) : TrackSource
+
+	/** A script without event lines. The lines follow with [TrackRenderer.addEvents]. */
+	public data class Header(
+		val header: String,
+	) : TrackSource
 }
 
 public data class FontSources(

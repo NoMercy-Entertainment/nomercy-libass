@@ -22,14 +22,53 @@ internal class NativeAssTrack(
 	var pointer: Pointer? = null
 		private set
 
+	// Set for a track in parts: [bytes] is then its header, and these are its lines.
+	private var held: HeldEvents? = null
+
 	// Register only after parsing succeeds, so a failed load cannot be
 	// retried by every render or retain a large rejected script.
 	fun load(content: ByteArray): Boolean {
+		held = null
 		val index = StaticAssSpans.index(content)
 		pointer = parse(content) ?: return false
 		bytes = content
 		spans = index
 		return true
+	}
+
+	// No spans: they index a whole script, and these lines change.
+	fun open(header: ByteArray): Boolean {
+		held = HeldEvents()
+		spans = null
+		pointer = parse(header) ?: return false
+		bytes = header
+		return true
+	}
+
+	fun add(events: List<TrackEvent>) {
+		val target = active() ?: return
+		held?.add(events)
+		for (event in events) feed(target, event)
+	}
+
+	fun dropBefore(positionMs: Long) {
+		val target = active() ?: return
+		lib.assPruneEvents(target, positionMs)
+		held?.dropBefore(positionMs)
+	}
+
+	fun flush() {
+		val target = active() ?: return
+		lib.assFlushEvents(target)
+		held?.clear()
+	}
+
+	private fun feed(
+		target: Pointer,
+		event: TrackEvent,
+	) {
+		val data = event.data.encodeToByteArray()
+		lib.assProcessChunk(target, data, data.size, event.startMs, event.durationMs)
 	}
 
 	fun active(): Pointer? {
@@ -45,9 +84,25 @@ internal class NativeAssTrack(
 		return pointer
 	}
 
+	// A new header track with every held line, as it was before the font reset.
+	private fun reopen(
+		header: ByteArray,
+		lines: HeldEvents,
+	): Pointer? {
+		val target = lib.assNewTrack(library) ?: return null
+		lib.assProcessCodecPrivate(target, header, header.size)
+		for (event in lines.all) feed(target, event)
+		return target
+	}
+
 	private fun parse(content: ByteArray): Pointer? =
 		runCatching {
-			lib.assReadMemory(library, content, SizeT(content.size), null)
+			val lines = held
+			if (lines == null) {
+				lib.assReadMemory(library, content, SizeT(content.size), null)
+			} else {
+				reopen(content, lines)
+			}
 		}.getOrElse { failure ->
 			// A JNA argument failure rejects this track. VM errors, in
 			// particular OOM, must reach the engine's failure handler.
@@ -64,5 +119,6 @@ internal class NativeAssTrack(
 		dispose()
 		bytes = null
 		spans = null
+		held = null
 	}
 }

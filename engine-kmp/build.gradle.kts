@@ -273,6 +273,11 @@ fun registerProbe(
 	}
 }
 
+// The parts test reads the shared cases from the host; SIMCTL_CHILD_ carries the folder into the simulator.
+tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
+	environment("SIMCTL_CHILD_NOMERCY_LIBASS_CASES", rootProject.file("conformance/cases").absolutePath)
+}
+
 registerProbe("assFontOrderProbe", "AssFontOrderProbe", "fontOrder", listOf("track", "fonts"))
 registerProbe(
 	"assGeometryProbe",

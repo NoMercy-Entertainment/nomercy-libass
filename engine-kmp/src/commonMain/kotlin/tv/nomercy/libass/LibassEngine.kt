@@ -85,6 +85,45 @@ public class LibassEngine(
 	private var model: Boundaries? = null
 	private var fontCount = 0
 
+	// Set while the open track takes its lines later.
+	private var feed: EventTrackRenderer? = null
+	private val held = HeldEvents()
+
+	private fun openFeed(): EventTrackRenderer {
+		if (status == RendererState.Closed) throw RendererError(Failure.ENGINE_CLOSED, "engine-closed")
+		return feed ?: throw RendererError(Failure.TRACK_NOT_OPEN, "no-header-track")
+	}
+
+	private fun eventsChanged() {
+		model?.replace(held.all)
+		output.invalidate()
+	}
+
+	override suspend fun addEvents(events: List<TrackEvent>) {
+		val target = openFeed()
+		checkEvents(events)
+		target.addEvents(events)
+		held.add(events)
+		eventsChanged()
+	}
+
+	override suspend fun dropEventsBefore(positionMs: Long) {
+		val target = openFeed()
+		if (positionMs < 0) {
+			val facts = mapOf("positionMs" to positionMs)
+			throw RendererError(Failure.TRACK_EVENT_INVALID, "position-invalid", facts)
+		}
+		target.dropEventsBefore(positionMs)
+		held.dropBefore(positionMs)
+		eventsChanged()
+	}
+
+	override suspend fun clearEvents() {
+		openFeed().clearEvents()
+		held.clear()
+		eventsChanged()
+	}
+
 	private fun report(error: RendererError) {
 		listeners.toList().forEach { it(error) }
 	}
@@ -111,6 +150,8 @@ public class LibassEngine(
 		output.fontPosition.at = 0L
 		output.invalidate()
 		model = null
+		feed = null
+		held.clear()
 		fontCount = 0
 		status = RendererState.Idle
 		loadedFonts = emptyList()
@@ -159,7 +200,7 @@ public class LibassEngine(
 	): LoadResult {
 		assets.install(
 			track,
-			ready = { installTrack(current, it, track.language) },
+			ready = { installTrack(current, it, track) },
 			attach = { name, bytes ->
 				native.addFont(name, bytes)
 				fontCount++
@@ -179,18 +220,26 @@ public class LibassEngine(
 	private fun installTrack(
 		current: Long,
 		bytes: ByteArray,
-		language: String?,
+		track: TrackInput,
 	) {
 		requireCurrent(current)
-		if (!looksLikeAssScript(bytes.assHeader())) throw RendererError(Failure.TRACK_INVALID)
+		val parts = if (track.source is TrackSource.Header) headerFeed(bytes) else null
+		if (parts == null && !looksLikeAssScript(bytes.assHeader())) throw RendererError(Failure.TRACK_INVALID)
 		prepareFonts()
-		(native as? ScriptFontRenderer)?.trackLanguage(language)
+		(native as? ScriptFontRenderer)?.trackLanguage(track.language)
 		installed = true
-		install(bytes)
+		if (parts == null) install(bytes) else parts.loadHeader(bytes)
 		if (!native.hasTrack()) throw RendererError(Failure.TRACK_INVALID)
 		model = Boundaries(bytes.assLines())
+		feed = parts
 		// Native drawing can start while manifest and font I/O suspend.
 		status = RendererState.Ready
+	}
+
+	private fun headerFeed(header: ByteArray): EventTrackRenderer {
+		checkHeader(header.assLines())
+		return native as? EventTrackRenderer
+			?: throw RendererError(Failure.TRACK_INVALID, "parts-unsupported")
 	}
 
 	private suspend fun fail(

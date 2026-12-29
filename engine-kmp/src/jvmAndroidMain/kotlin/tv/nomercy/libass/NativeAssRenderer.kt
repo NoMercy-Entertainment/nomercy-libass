@@ -24,6 +24,7 @@ internal class NativeAssRenderer(
 	nanoTime: () -> Long = System::nanoTime,
 ) : AssRenderer,
 	ByteTrackRenderer,
+	EventTrackRenderer,
 	ScriptFontRenderer {
 	private val session = NativeAssSession(lib, library, glyphMax, bitmapCacheMegabytes, parallelMasks, nanoTime)
 	private val reader = NativeMaskReader(session)
@@ -97,6 +98,37 @@ internal class NativeAssRenderer(
 			}
 			renderer?.let(geometry::applySize)
 		}
+
+	override fun loadHeader(header: ByteArray): Unit =
+		locked {
+			if (released) return
+			receiveFonts(direct = false)
+			disposeTrack(forget = true)
+			val script = header.withoutTinyPlayRes()
+			val text = script.assHeader()
+			fallback.select(text)
+			fontsDirty = renderer != null
+			geometry.prime(text)
+			if (!source.open(script)) return
+			renderer?.let(geometry::applySize)
+		}
+
+	private inline fun changeEvents(change: NativeAssSession.() -> Unit): Unit =
+		locked {
+			if (released) return
+			change()
+			eventsChanged()
+		}
+
+	override fun addEvents(events: List<TrackEvent>): Unit =
+		changeEvents {
+			source.add(events)
+			chineseLetter(events.dialogueLines(), scripts.language)?.let(scripts::miss)
+		}
+
+	override fun dropEventsBefore(positionMs: Long): Unit = changeEvents { source.dropBefore(positionMs) }
+
+	override fun clearEvents(): Unit = changeEvents { source.flush() }
 
 	override fun storageSize(): AssSize? = locked { geometry.storage() }
 

@@ -76,5 +76,17 @@
     "id": 7112,
     "severity": "warning",
     "suggestion": "libass.font.missing-character"
+  },
+  {
+    "code": "libass:track/event-invalid",
+    "id": 7113,
+    "severity": "error",
+    "suggestion": "libass.track.event-invalid"
+  },
+  {
+    "code": "libass:track/not-open",
+    "id": 7114,
+    "severity": "warning",
+    "suggestion": "libass.track.not-open"
   }
 ]

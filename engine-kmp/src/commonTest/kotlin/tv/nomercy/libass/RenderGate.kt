@@ -11,6 +11,7 @@ package tv.nomercy.libass
 import tv.nomercy.libass.AssRenderer
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -100,10 +101,26 @@ internal fun AssRenderer.verifyNativeBindings(attachment: ByteArray? = null) {
 		assertTrue(visibleWidth() > 0, "a valid replacement did not render")
 		loadTrack("")
 		assertFalse(hasTrack(), "a cleared track remained active")
+		verifyFedTrack()
 	} finally {
 		release()
 	}
 	assertFalse(hasTrack(), "a released renderer retained its track")
+}
+
+private fun AssRenderer.verifyFedTrack() {
+	val feed = assertIs<EventTrackRenderer>(this)
+	val script = skeletonAss()
+	feed.loadHeader(script.substringBefore("Dialogue:").encodeToByteArray())
+	val line = TrackEvent(0, CUE_START_MS, CUE_END_MS - CUE_START_MS, "0,0,Skeleton,,0,0,0,,Hello from libass")
+	feed.addEvents(listOf(line))
+	assertTrue(visibleWidth() > 0, "an added line did not render")
+	feed.dropEventsBefore(CUE_END_MS + 1)
+	assertTrue(assertNotNull(render(INSIDE_CUE_MILLIS)).images.isEmpty(), "a dropped line remained")
+	feed.addEvents(listOf(line))
+	assertTrue(visibleWidth() > 0, "a dropped line could not be added again")
+	feed.clearEvents()
+	assertTrue(assertNotNull(render(INSIDE_CUE_MILLIS)).images.isEmpty(), "a cleared line remained")
 }
 
 private fun AssRenderer.visibleWidth(): Int =

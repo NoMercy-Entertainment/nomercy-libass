@@ -84,7 +84,23 @@ const catalogue = {
 		severity: 'warning',
 		suggestion: 'libass.font.missing-character',
 	},
+	'libass:track/event-invalid': {
+		id: 7113,
+		severity: 'error',
+		suggestion: 'libass.track.event-invalid',
+	},
+	'libass:track/not-open': {
+		id: 7114,
+		severity: 'warning',
+		suggestion: 'libass.track.not-open',
+	},
 };
+
+/** Why a call about a track in parts was refused, and the values behind it. */
+export interface ErrorDetail {
+	reason: string;
+	facts?: Readonly<Record<string, number | string>>;
+}
 
 export class RendererError extends Error {
 	readonly id: number;
@@ -97,5 +113,22 @@ export class RendererError extends Error {
 		this.id = row.id;
 		this.severity = row.severity;
 		this.suggestion = row.suggestion;
+	}
+
+	private detail: ErrorDetail | undefined;
+	get reason(): string | undefined {
+		return this.detail?.reason;
+	}
+
+	get facts(): Readonly<Record<string, number | string>> {
+		return this.detail?.facts ?? {};
+	}
+
+	static refused(code: RendererError['code'], detail: ErrorDetail): RendererError {
+		const error = new RendererError(code);
+
+		error.detail = detail;
+
+		return error;
 	}
 }

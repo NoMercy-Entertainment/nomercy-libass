@@ -13,7 +13,20 @@ internal expect fun Error.isMemoryExhausted(): Boolean
 public class RendererError(
 	public val failure: Failure,
 	cause: Throwable? = null,
-) : Exception(failure.code, cause)
+) : Exception(failure.code, cause) {
+	/** Why a call about a track in parts was refused. */
+	public var reason: String? = null
+		private set
+
+	/** The values behind [reason]. */
+	public var facts: Map<String, Any> = emptyMap()
+		private set
+
+	internal constructor(failure: Failure, reason: String, facts: Map<String, Any> = emptyMap()) : this(failure) {
+		this.reason = reason
+		this.facts = facts
+	}
+}
 
 /** Observable state and errors shared by callers of TrackRenderer. */
 public interface RendererStatus {
@@ -28,6 +41,15 @@ public interface TrackRenderer : RendererStatus {
 	public suspend fun loadTrack(track: TrackInput): LoadResult
 
 	public suspend fun clearTrack()
+
+	/** Adds lines to a track opened with [TrackSource.Header]. */
+	public suspend fun addEvents(events: List<TrackEvent>)
+
+	/** Forgets the lines that ended before [positionMs]; they can be added again. */
+	public suspend fun dropEventsBefore(positionMs: Long)
+
+	/** Forgets every line and keeps the open track. */
+	public suspend fun clearEvents()
 
 	public fun setSurface(surface: Surface)
 

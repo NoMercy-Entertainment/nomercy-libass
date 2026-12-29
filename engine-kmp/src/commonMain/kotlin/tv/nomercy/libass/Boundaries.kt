@@ -38,6 +38,17 @@ internal class Boundaries(
 		times.sort(0, size)
 	}
 
+	/** The lines of a track in parts change; its header, and so [tv601], stays. */
+	fun replace(lines: Collection<TrackEvent>) {
+		times = LongArray(maxOf(1, lines.size * 2))
+		size = 0
+		for (line in lines) {
+			times[size++] = line.startMs
+			times[size++] = line.startMs + line.durationMs
+		}
+		times.sort(0, size)
+	}
+
 	private fun readDialogue(line: String) {
 		val start = format.start(line) ?: return
 		val end = format.end(line) ?: return

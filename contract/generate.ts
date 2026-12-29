@@ -57,12 +57,24 @@ for (const row of errors) {
   kt.push('\t' + code.slice(7).replace(/[/-]/g, '_').toUpperCase() + '(' +
     [JSON.stringify(code), id, severity.toUpperCase(), JSON.stringify(suggestion)].join(', ') + '),');
 }
-ts.push('};', '', 'export class RendererError extends Error {',
+ts.push('};', '',
+  '/** Why a call about a track in parts was refused, and the values behind it. */',
+  'export interface ErrorDetail {', '\treason: string;',
+  '\tfacts?: Readonly<Record<string, number | string>>;', '}', '',
+  'export class RendererError extends Error {',
   '\treadonly id: number;', '\treadonly severity: string;', '\treadonly suggestion: string;',
   "\tconstructor(readonly code: keyof typeof catalogue, cause?: ErrorOptions['cause']) {",
   '\t\tsuper(code, { cause });', '\t\tconst row = catalogue[code];', '',
   '\t\tthis.id = row.id;', '\t\tthis.severity = row.severity;',
-  '\t\tthis.suggestion = row.suggestion;', '\t}', '}');
+  '\t\tthis.suggestion = row.suggestion;', '\t}', '',
+  '\tprivate detail: ErrorDetail | undefined;',
+  '\tget reason(): string | undefined {', '\t\treturn this.detail?.reason;', '\t}', '',
+  '\tget facts(): Readonly<Record<string, number | string>> {',
+  '\t\treturn this.detail?.facts ?? {};', '\t}', '',
+  "\tstatic refused(code: RendererError['code'], detail: ErrorDetail): RendererError {",
+  '\t\tconst error = new RendererError(code);', '',
+  '\t\terror.detail = detail;', '',
+  '\t\treturn error;', '\t}', '}');
 kt.push('}');
 output('engine-web/src/options.ts', ts);
 output('engine-kmp/src/commonMain/kotlin/tv/nomercy/libass/Options.kt', kt);

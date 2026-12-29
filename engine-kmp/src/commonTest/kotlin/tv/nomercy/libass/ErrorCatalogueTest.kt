@@ -46,6 +46,8 @@ class ErrorCatalogueTest {
 			Row("libass:engine/out-of-memory", 7109, "error") { outOfMemory() },
 			Row("libass:native/unavailable", 7110, "fatal") { unavailable() },
 			Row("libass:surface/too-small", 7111, "info") { tooSmall() },
+			Row("libass:track/event-invalid", 7113, "error") { badEvent() },
+			Row("libass:track/not-open", 7114, "warning") { notOpen() },
 		)
 
 	@Test
@@ -78,6 +80,15 @@ class ErrorCatalogueTest {
 	}
 
 	private fun offline() = LibassEngine(RecordingRenderer()) { _, _ -> error("Unexpected fetch") }
+
+	private suspend fun badEvent(): Failure? =
+		thrown(offline()) {
+			val header = "[V4+ Styles]\nStyle: Default\n[Events]\nFormat: Layer, Start, End, Text\n"
+			it.loadTrack(local.copy(source = TrackSource.Header(header)))
+			it.addEvents(listOf(TrackEvent(0, 0, 0, "0,")))
+		}
+
+	private suspend fun notOpen(): Failure? = thrown(offline()) { it.clearEvents() }
 
 	private suspend fun fontFailure(font: () -> ByteArray): Failure? =
 		reported(LibassEngine(RecordingRenderer()) { _, _ -> font() }) {

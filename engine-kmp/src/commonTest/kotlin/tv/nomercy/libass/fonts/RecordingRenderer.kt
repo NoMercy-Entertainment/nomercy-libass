@@ -11,13 +11,25 @@ package tv.nomercy.libass.fonts
 import tv.nomercy.libass.AssFrame
 import tv.nomercy.libass.AssRenderer
 import tv.nomercy.libass.AssSize
+import tv.nomercy.libass.EventTrackRenderer
+import tv.nomercy.libass.TrackEvent
 
 // A renderer that remembers what it was told instead of drawing.
 //
 // The native calls are the part that needs a device; which families reach them,
 // and how many times, is the part that decides whether subtitles come out in
 // the right typeface.
-internal class RecordingRenderer : AssRenderer {
+internal class RecordingRenderer :
+	AssRenderer,
+	EventTrackRenderer {
+	override fun loadHeader(header: ByteArray) = loadTrack(header.decodeToString())
+
+	override fun addEvents(events: List<TrackEvent>) = Unit
+
+	override fun dropEventsBefore(positionMs: Long) = Unit
+
+	override fun clearEvents() = Unit
+
 	val added: MutableList<String> = mutableListOf()
 	var parses = 0
 		private set

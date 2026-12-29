@@ -91,6 +91,13 @@ internal class NativeAssSession(
 		releaseGroups()
 	}
 
+	// libass can give a new line the memory of a dropped one, so nothing kept by address holds.
+	fun eventsChanged() {
+		invalidate()
+		comparisonAhead = false
+		imageReader.clear()
+	}
+
 	// Only the native lock owner may drain pending fonts. Detach first so
 	// font I/O can continue while libass consumes the previous batch.
 	fun receiveFonts(direct: Boolean) {

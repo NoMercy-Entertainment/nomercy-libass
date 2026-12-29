@@ -124,12 +124,13 @@ internal class Assets(
 			ready(bytes)
 			var urls = direct
 			if (list != null) {
-				val wanted = scan(bytes, order)
+				// The lines of a header track are not here yet and can name any font: null takes them all.
+				val wanted = if (track.source is TrackSource.Header) null else scan(bytes, order)
 				// Direct files can load without the manifest, so a slow one only holds them until the font limit.
 				val json =
 					when {
 						direct.isNotEmpty() -> withTimeoutOrNull(limits.maxFontWaitMs.toLong()) { list.await() }
-						wanted.isNotEmpty() -> list.await()
+						wanted == null || wanted.isNotEmpty() -> list.await()
 						else -> null
 					}
 				list.cancel()
@@ -144,6 +145,7 @@ internal class Assets(
 	): ByteArray =
 		when (source) {
 			is TrackSource.Text -> source.text.encodeToByteArray()
+			is TrackSource.Header -> source.header.encodeToByteArray()
 			is TrackSource.Url -> {
 				refs += AssetRef(source.url, AssetKind.Subtitle)
 				fetch.fetch(source.url, AssetKind.Subtitle)
@@ -166,7 +168,7 @@ internal class Assets(
 	private fun selectFonts(
 		fonts: FontSources,
 		json: String,
-		wanted: Set<String>,
+		wanted: Set<String>?,
 		order: FontOrder?,
 	): List<String> {
 		val files = FontManifest.files(json, fonts.manifestUrl.orEmpty())
@@ -176,7 +178,8 @@ internal class Assets(
 		}
 		val named = files.values.none { it.isEmpty() }
 
-		fun needed(families: List<String>) = !named || families.any { it.lowercase() in wanted }
+		fun needed(families: List<String>) =
+			!named || wanted == null || families.any { it.lowercase() in wanted }
 
 		val listed = files.entries.groupBy({ fontFileKey(it.key) }, { it.value }).mapValues { it.value.flatten() }
 		val provided = fonts.urls.mapTo(mutableSetOf(), ::fontFileKey)

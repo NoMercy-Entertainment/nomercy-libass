@@ -28,8 +28,13 @@ import libass.ASS_Renderer
 import libass.ASS_Track
 import libass.ass_add_font
 import libass.ass_clear_fonts
+import libass.ass_flush_events
 import libass.ass_free_track
 import libass.ass_library_done
+import libass.ass_new_track
+import libass.ass_process_chunk
+import libass.ass_process_codec_private
+import libass.ass_prune_events
 import libass.ass_read_memory
 import libass.ass_render_frame
 import libass.ass_renderer_done
@@ -49,6 +54,7 @@ internal class AppleAssRenderer(
 	private val library: CPointer<ASS_Library>,
 ) : AssRenderer,
 	ByteTrackRenderer,
+	EventTrackRenderer,
 	ScriptFontRenderer {
 	private val scripts = ScriptFonts()
 	private val listener = StableRef.create(scripts)
@@ -81,6 +87,9 @@ internal class AppleAssRenderer(
 
 	// Bytes, not a String: the script is kept for as long as the track is loaded.
 	private var trackBytes: ByteArray? = null
+
+	// Set for a track in parts: [trackBytes] is then its header, and these are its lines.
+	private var held: HeldEvents? = null
 	private val geometry = AppleAssGeometry()
 	private val fallback = FallbackFamily()
 	private var fontsDirty = false
@@ -115,6 +124,7 @@ internal class AppleAssRenderer(
 		if (released) return
 		disposeTrack()
 		trackBytes = null
+		held = null
 		val script = content.withoutTinyPlayRes()
 		val header = script.assHeader()
 		if (!looksLikeAssScript(header)) return
@@ -122,10 +132,65 @@ internal class AppleAssRenderer(
 		trackBytes = script
 		if (activeTrack() == null) return
 		chineseLetter(script.assLines(), scripts.language)?.let(scripts::miss)
+		configureTrack(header)
+	}
+
+	override fun loadHeader(header: ByteArray) {
+		if (released) return
+		disposeTrack()
+		held = HeldEvents()
+		trackBytes = header.withoutTinyPlayRes()
+		val text = trackBytes?.assHeader() ?: return
+		if (activeTrack() == null) return
+		configureTrack(text)
+	}
+
+	private fun configureTrack(header: String) {
 		fallback.select(header)
 		fontsDirty = renderer != null
 		geometry.prime(header)
 		renderer?.let(geometry::applySize)
+	}
+
+	override fun addEvents(events: List<TrackEvent>) {
+		if (released) return
+		val target = activeTrack() ?: return
+		held?.add(events)
+		for (event in events) feed(target, event)
+		chineseLetter(events.dialogueLines(), scripts.language)?.let(scripts::miss)
+	}
+
+	override fun dropEventsBefore(positionMs: Long) {
+		if (released) return
+		val target = activeTrack() ?: return
+		ass_prune_events(target, positionMs)
+		held?.dropBefore(positionMs)
+	}
+
+	override fun clearEvents() {
+		if (released) return
+		val target = activeTrack() ?: return
+		ass_flush_events(target)
+		held?.clear()
+	}
+
+	private fun feed(
+		target: CPointer<ASS_Track>,
+		event: TrackEvent,
+	) {
+		val data = event.data.encodeToByteArray()
+		ass_process_chunk(target, data.refTo(0), data.size, event.startMs, event.durationMs)
+	}
+
+	// A new header track with every held line, as it was before the font reset.
+	private fun reopen(
+		header: ByteArray,
+		lines: HeldEvents,
+	): CPointer<ASS_Track>? {
+		val target = ass_new_track(library) ?: return null
+		ass_process_codec_private(target, header.refTo(0), header.size)
+		for (event in lines.all) feed(target, event)
+		return target
 	}
 
 	override fun hasTrack(): Boolean = trackBytes != null
@@ -219,9 +284,14 @@ internal class AppleAssRenderer(
 		// clearFonts frees the native track. Restore from the same UTF-8 bytes only once.
 		val content = trackBytes ?: return null
 		trackBytes = null
+		val lines = held
 		track =
-			memScoped {
-				ass_read_memory(library, content.refTo(0), content.size.toULong(), null)
+			if (lines != null) {
+				reopen(content, lines)
+			} else {
+				memScoped {
+					ass_read_memory(library, content.refTo(0), content.size.toULong(), null)
+				}
 			}
 		if (track != null) trackBytes = content
 		return track
