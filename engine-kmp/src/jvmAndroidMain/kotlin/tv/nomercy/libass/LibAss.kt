@@ -48,7 +48,9 @@ internal class AssBinding(
 // Every pointer is opaque. The structs behind ASS_Library, ASS_Renderer and
 // ASS_Track are private to libass, and reaching into them is how a binding
 // breaks on a point release.
-internal interface LibAss : LibAssSettings {
+internal interface LibAss :
+	LibAssSettings,
+	LibAssTracks {
 	companion object {
 		private val upperCase = Regex("[A-Z]")
 		private val symbols =
@@ -96,6 +98,16 @@ internal interface LibAss : LibAssSettings {
 	// the one the disc carried.
 	fun assClearFonts(library: Pointer)
 
+	fun assRenderFrame(
+		renderer: Pointer,
+		track: Pointer,
+		now: Long,
+		detectChange: IntArray?,
+	): Pointer?
+}
+
+/** The calls on an ASS_Track. */
+internal interface LibAssTracks : Library {
 	fun assReadMemory(
 		library: Pointer,
 		buf: ByteArray,
@@ -117,7 +129,7 @@ internal interface LibAss : LibAssSettings {
 	fun assProcessChunk(
 		track: Pointer,
 		data: ByteArray,
-		size: Int,
+		size: Int = data.size,
 		timecode: Long,
 		duration: Long,
 	)
@@ -128,16 +140,10 @@ internal interface LibAss : LibAssSettings {
 	)
 
 	fun assFlushEvents(track: Pointer)
-
-	fun assRenderFrame(
-		renderer: Pointer,
-		track: Pointer,
-		now: Long,
-		detectChange: IntArray?,
-	): Pointer?
 }
 
-internal interface LibAssSettings : Library {
+/** The settings of an ASS_Library. */
+internal interface LibAssLibrarySettings : Library {
 	fun assSetMessageCb(
 		library: Pointer,
 		callback: AssMessages,
@@ -148,7 +154,10 @@ internal interface LibAssSettings : Library {
 		library: Pointer,
 		enabled: Int,
 	)
+}
 
+/** The settings of an ASS_Renderer, and of the library it draws from. */
+internal interface LibAssSettings : LibAssLibrarySettings {
 	fun assSetFrameSize(
 		renderer: Pointer,
 		w: Int,

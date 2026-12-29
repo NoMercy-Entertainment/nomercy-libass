@@ -17,6 +17,7 @@ plugins {
 
 val libassName = "libass"
 val payload = rootProject.file("native/build/runtime")
+val conformanceCases = rootProject.file("conformance/cases")
 
 kotlin {
 	compilerOptions {
@@ -222,13 +223,13 @@ kotlin {
 
 		getByName("androidDeviceTest") {
 			kotlin.srcDir("src/maskTest/kotlin")
-			resources.srcDir(rootProject.file("conformance/cases"))
+			resources.srcDir(conformanceCases)
 			resources.srcDir("src/jvmTest/resources")
 		}
 		jvmTest {
 			kotlin.srcDir("src/maskTest/kotlin")
 			resources.srcDir(rootProject.file("contract/cases"))
-			resources.srcDir(rootProject.file("conformance/cases"))
+			resources.srcDir(conformanceCases)
 		}
 		jvmMain { resources.srcDir(payload.resolve("desktop")) }
 		jvmMain.dependencies {
@@ -280,7 +281,7 @@ fun registerProbe(
 
 // The parts test reads the shared cases from the host; SIMCTL_CHILD_ carries the folder into the simulator.
 tasks.withType<org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest>().configureEach {
-	environment("SIMCTL_CHILD_NOMERCY_LIBASS_CASES", rootProject.file("conformance/cases").absolutePath)
+	environment("SIMCTL_CHILD_NOMERCY_LIBASS_CASES", conformanceCases.absolutePath)
 }
 
 registerProbe("assFontOrderProbe", "AssFontOrderProbe", "fontOrder", listOf("track", "fonts"))

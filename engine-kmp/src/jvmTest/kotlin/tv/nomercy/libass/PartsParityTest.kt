@@ -10,6 +10,7 @@ package tv.nomercy.libass
 
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertNotNull
 
 private val cases =
 	listOf(
@@ -33,15 +34,18 @@ class PartsParityTest {
 	private fun script(name: String): String =
 		checkNotNull(javaClass.getResourceAsStream("/$name.ass")).use { it.readBytes().decodeToString() }
 
-	private fun engine(): LibassEngine? = newTestRenderer()?.let { LibassEngine(it) { _, _ -> error("Unexpected fetch") } }
+	private fun engine(): LibassEngine =
+		LibassEngine(assertNotNull(newTestRenderer())) { _, _ -> error("Unexpected fetch") }
 
 	@Test
-	fun everyCaseDrawsTheSameInParts() =
+	fun everyCaseDrawsTheSameInParts() {
+		val probe = newTestRenderer() ?: return
+		probe.release()
 		runTest {
 			var equal = 0
 			for (name in cases) {
-				val whole = engine() ?: return@runTest
-				val parts = engine() ?: return@runTest
+				val whole = engine()
+				val parts = engine()
 				checkParts(whole, parts, name, script(name))
 				equal++
 				whole.close()
@@ -49,4 +53,5 @@ class PartsParityTest {
 			}
 			println("parts equal whole: $equal of ${cases.size} cases")
 		}
+	}
 }

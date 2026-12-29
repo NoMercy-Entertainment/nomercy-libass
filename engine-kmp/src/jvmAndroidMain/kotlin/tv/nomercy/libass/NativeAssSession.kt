@@ -45,13 +45,12 @@ internal class NativeAssSession(
 	var lastTime = 0L
 	var lastStill: AssFrame? = null
 	val fallback = FallbackFamily()
-	var drawingGroups: AssDrawingGroups? = null
-	private var grouped: GroupedMasks? = null
-
-	fun releaseGroups() {
-		grouped?.close()
-		grouped = null
-	}
+	val groups =
+		GroupedDrawing(lib, library) { part ->
+			refreshFonts(part)
+			geometry.applyFontScale(part)
+			geometry.applySize(part)
+		}
 
 	var fontsDirty = false
 	var released: Boolean = false
@@ -88,7 +87,7 @@ internal class NativeAssSession(
 	fun invalidate() {
 		lastStill = null
 		directOwner = null
-		releaseGroups()
+		groups.release()
 	}
 
 	// libass can give a new line the memory of a dropped one, so nothing kept by address holds.
@@ -117,36 +116,13 @@ internal class NativeAssSession(
 		name: String,
 		data: ByteArray,
 	) {
-		releaseGroups()
+		groups.release()
 		lib.assAddFont(library, name, data, data.size)
 		directOwner = null
 		fallback.add(name)
 		fontsDirty = true
 		lastStill = null
 		imageReader.clear()
-	}
-
-	fun drawGroups(
-		plan: AssDrawingGroups,
-		ms: Long,
-	): LongArray? {
-		try {
-			if (grouped == null) {
-				grouped =
-					GroupedMasks.create(lib, library, plan) { part ->
-						refreshFonts(part)
-						geometry.applyFontScale(part)
-						geometry.applySize(part)
-					}
-			}
-			grouped?.let { return it.draw(ms) }
-		} catch (_: Exception) {
-			// A refused part or unavailable worker falls back to the original
-			// complete track at this same timestamp. Never upload partial work.
-		}
-		releaseGroups()
-		drawingGroups = null
-		return null
 	}
 
 	private fun refreshFonts(target: Pointer) {
@@ -187,7 +163,7 @@ internal class NativeAssSession(
 		val loaded = if (target == null) null else source.active()
 		if (target == null || loaded == null) return null
 
-		releaseGroups()
+		groups.release()
 		setBudget(target, bitmapCacheMegabytes)
 		val spans = source.spans
 		val previous = lastStill
@@ -221,8 +197,8 @@ internal class NativeAssSession(
 	}
 
 	fun disposeTrack(forget: Boolean = false) {
-		releaseGroups()
-		drawingGroups = null
+		groups.release()
+		groups.plan = null
 		comparisonAhead = false
 		lastStill = null
 		directOwner = null

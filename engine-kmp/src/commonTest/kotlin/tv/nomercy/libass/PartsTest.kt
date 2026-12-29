@@ -127,14 +127,14 @@ class PartsTest {
 		}
 
 	@Test
-	fun aHeaderWithoutStylesOrFormatIsRefused() =
+	fun aHeaderWithoutStylesOrFormatIsRefused() {
+		val renderer = newTestRenderer() ?: return
 		runTest {
 			val bad =
 				mapOf(
 					"styles-missing" to HEADER.replace("Style: Default,Arial,20\n", ""),
 					"event-format-missing" to HEADER.substringBefore("Format: Layer"),
 				)
-			val renderer = newTestRenderer() ?: return@runTest
 			val engine = LibassEngine(renderer) { _, _ -> error("Unexpected fetch") }
 			for ((reason, header) in bad) {
 				val error =
@@ -146,6 +146,7 @@ class PartsTest {
 			}
 			engine.close()
 		}
+	}
 
 	@Test
 	fun aCallWithoutAHeaderTrackOrAfterCloseIsRefused() =
@@ -173,9 +174,9 @@ class PartsTest {
 		}
 
 	@Test
-	fun aLineSurvivesAFontReset() =
+	fun aLineSurvivesAFontReset() {
+		val renderer = newTestRenderer() ?: return
 		runTest {
-			val renderer = newTestRenderer() ?: return@runTest
 			val engine = LibassEngine(renderer) { _, _ -> error("Unexpected fetch") }
 			engine.setSurface(pictureSurface())
 			engine.loadTrack(TrackInput("parts", TrackSource.Header(HEADER)))
@@ -186,4 +187,5 @@ class PartsTest {
 			assertEquals(before, Screen(engine).at(500))
 			engine.close()
 		}
+	}
 }

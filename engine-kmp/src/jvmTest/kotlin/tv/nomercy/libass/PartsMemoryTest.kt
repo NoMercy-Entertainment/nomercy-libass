@@ -57,7 +57,6 @@ private fun window(index: Int): List<TrackEvent> =
 
 /** What the process holds outside the Java heap and its classes: where libass lives. */
 private fun committed(): Long {
-	System.gc()
 	val system = ManagementFactory.getOperatingSystemMXBean() as OperatingSystemMXBean
 	val java = ManagementFactory.getMemoryMXBean()
 	return system.committedVirtualMemorySize - java.heapMemoryUsage.committed - java.nonHeapMemoryUsage.committed
@@ -73,9 +72,9 @@ private suspend fun LibassEngine.playWindow(index: Int): Long {
 
 class PartsMemoryTest {
 	@Test
-	fun windowsOfABigTrackStayUnderTheMemoryLimit() =
+	fun windowsOfABigTrackStayUnderTheMemoryLimit() {
+		val renderer = newTestRenderer() ?: return
 		runTest {
-			val renderer = newTestRenderer() ?: return@runTest
 			val engine = LibassEngine(renderer) { _, _ -> error("Unexpected fetch") }
 			try {
 				engine.setSurface(pictureSurface())
@@ -98,4 +97,5 @@ class PartsMemoryTest {
 				engine.close()
 			}
 		}
+	}
 }

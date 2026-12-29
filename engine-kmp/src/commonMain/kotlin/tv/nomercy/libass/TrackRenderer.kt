@@ -37,11 +37,8 @@ public interface RendererStatus {
 	public fun on(handler: (RendererError) -> Unit): () -> Unit
 }
 
-public interface TrackRenderer : RendererStatus {
-	public suspend fun loadTrack(track: TrackInput): LoadResult
-
-	public suspend fun clearTrack()
-
+/** The lines of a track that takes them in parts. */
+public interface TrackFeed {
 	/** Adds lines to a track opened with [TrackSource.Header]. */
 	public suspend fun addEvents(events: List<TrackEvent>)
 
@@ -50,6 +47,14 @@ public interface TrackRenderer : RendererStatus {
 
 	/** Forgets every line and keeps the open track. */
 	public suspend fun clearEvents()
+}
+
+public interface TrackRenderer :
+	RendererStatus,
+	TrackFeed {
+	public suspend fun loadTrack(track: TrackInput): LoadResult
+
+	public suspend fun clearTrack()
 
 	public fun setSurface(surface: Surface)
 

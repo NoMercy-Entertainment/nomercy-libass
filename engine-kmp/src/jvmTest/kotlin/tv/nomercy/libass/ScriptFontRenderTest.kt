@@ -27,6 +27,9 @@ private const val BACKGROUND = 0x202020
 private const val LINE_HEIGHT = 66
 private const val LINE_STEP = 50
 private const val JAPANESE_TOP = 3 * LINE_STEP + 16
+private const val EVERY_PICTURE = "every-script-jvm.png"
+private const val LATIN_PICTURE = "every-script-jvm-latin.png"
+private const val JAPANESE_PICTURE = "every-script-jvm-japanese.png"
 
 class ScriptFontRenderTest {
 	private val everyScript: String =
@@ -62,11 +65,15 @@ class ScriptFontRenderTest {
 		ImageIO.write(whole, "png", file)
 	}
 
+	/** The test script with the lines of one language only. */
+	private fun onlyLines(language: String): String =
+		everyScript.lines().filter { !it.startsWith("Dialogue") || language in it }.joinToString("\n")
+
 	@Test
 	fun everyScriptGetsItsShippedFont() {
 		val lib = recordingBinding() ?: return
 
-		lib.draw(everyScript, picture = "every-script-jvm.png")
+		lib.draw(everyScript, picture = EVERY_PICTURE)
 
 		val wanted =
 			listOf("sc.otf", "kr.otf", "devanagari.ttf", "bengali.ttf", "tamil.ttf", "symbols.ttf", "emoji.ttf")
@@ -76,9 +83,8 @@ class ScriptFontRenderTest {
 	@Test
 	fun aLatinTrackLoadsNoShippedFont() {
 		val lib = recordingBinding() ?: return
-		val latin = everyScript.lines().filter { !it.startsWith("Dialogue") || "Latin" in it }.joinToString("\n")
 
-		lib.draw(latin)
+		lib.draw(onlyLines("Latin"))
 
 		assertEquals(emptyList(), lib.fonts)
 	}
@@ -86,12 +92,11 @@ class ScriptFontRenderTest {
 	@Test
 	fun theLatinLineLooksTheSameOnceShippedFontsAreIn() {
 		val lib = recordingBinding() ?: return
-		val latin = everyScript.lines().filter { !it.startsWith("Dialogue") || "Latin" in it }.joinToString("\n")
 
-		lib.draw(latin, picture = "every-script-jvm-latin.png")
-		lib.draw(everyScript, picture = "every-script-jvm.png")
+		lib.draw(onlyLines("Latin"), picture = LATIN_PICTURE)
+		lib.draw(everyScript, picture = EVERY_PICTURE)
 
-		assertContentEquals(band("every-script-jvm-latin.png", 0), band("every-script-jvm.png", 0))
+		assertContentEquals(band(LATIN_PICTURE, 0), band(EVERY_PICTURE, 0))
 	}
 
 	private fun band(
@@ -103,14 +108,13 @@ class ScriptFontRenderTest {
 	@Test
 	fun theJapaneseLineLooksTheSameWhateverElseIsOnScreen() {
 		val lib = recordingBinding() ?: return
-		val japanese = everyScript.lines().filter { !it.startsWith("Dialogue") || "Japanese" in it }.joinToString("\n")
 
-		lib.draw(japanese, picture = "every-script-jvm-japanese.png")
-		lib.draw(everyScript, picture = "every-script-jvm.png")
+		lib.draw(onlyLines("Japanese"), picture = JAPANESE_PICTURE)
+		lib.draw(everyScript, picture = EVERY_PICTURE)
 
 		assertContentEquals(
-			band("every-script-jvm-japanese.png", JAPANESE_TOP, LINE_STEP),
-			band("every-script-jvm.png", JAPANESE_TOP, LINE_STEP),
+			band(JAPANESE_PICTURE, JAPANESE_TOP, LINE_STEP),
+			band(EVERY_PICTURE, JAPANESE_TOP, LINE_STEP),
 		)
 	}
 
@@ -124,9 +128,9 @@ class ScriptFontRenderTest {
 	}
 
 	@Test
-	fun theEngineReportsALetterNoFontHas() =
+	fun theEngineReportsALetterNoFontHas() {
+		val lib = recordingBinding() ?: return
 		runTest {
-			val lib = recordingBinding() ?: return@runTest
 			val engine = LibassEngine(lib.createRenderer()) { _, _ -> ByteArray(0) }
 			val failures = mutableListOf<Failure>()
 			engine.on { failures += it.failure }
@@ -139,4 +143,5 @@ class ScriptFontRenderTest {
 
 			assertContains(failures, Failure.FONT_MISSING_CHARACTER)
 		}
+	}
 }

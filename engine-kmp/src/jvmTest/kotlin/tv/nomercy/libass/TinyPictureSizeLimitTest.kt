@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.test.Test
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
 
@@ -34,7 +35,8 @@ class TinyPictureSizeLimitTest {
 
 	private fun assertInsideLimits(resource: String) {
 		val script = checkNotNull(javaClass.getResourceAsStream(resource)).use { it.readBytes() }
-		val renderer = LibassRequirement.rendererOrSkip() as ByteTrackRenderer? ?: return
+		val renderer = LibassRequirement.rendererOrSkip() ?: return
+		assertIs<ByteTrackRenderer>(renderer)
 		val peak = AtomicLong()
 		var slowest = 0L
 		val base = committedBytes()
@@ -47,17 +49,16 @@ class TinyPictureSizeLimitTest {
 				}
 			}
 		try {
-			val frames = renderer as AssRenderer
-			frames.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
+			renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
 			renderer.loadTrackBytes(script)
 			for (moment in MOMENTS) {
-				slowest = max(slowest, measureTime { frames.render(moment) }.inWholeMilliseconds)
+				slowest = max(slowest, measureTime { renderer.render(moment) }.inWholeMilliseconds)
 				peak.accumulateAndGet(committedBytes(), ::max)
 			}
 		} finally {
 			watching = false
 			watcher.join()
-			(renderer as AssRenderer).release()
+			renderer.release()
 		}
 		val grown = (peak.get() - base) / MEBIBYTE
 		println("$resource grew ${grown}MiB, slowest frame ${slowest}ms")

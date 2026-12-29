@@ -35,7 +35,7 @@ internal class DirectMaskDraw(
 			val monitor = monitorMotion(cache, queue, sameOwner)
 			val limit = budget(id, ms, monitor, cache)
 			val plan = groups(ms, limit, cache, replaceGroups)
-			if (plan == null) session.releaseGroups()
+			if (plan == null) session.groups.release()
 			if (sameOwner && reuse(ms, same, queue)) return true
 			withFrame(limit, replace) { target ->
 				if (!drawLayers(plan, ms, replaceGroups)) {
@@ -118,7 +118,7 @@ internal class DirectMaskDraw(
 		val enabled = replaceGroups != null && cache?.adaptive == true
 		val enoughSpace = limit == GROUP_CACHE_MIB && session.geometry.fullHd
 		if (!enabled || !enoughSpace) return null
-		return session.drawingGroups?.takeIf { it.near(ms) }
+		return session.groups.plan?.takeIf { it.near(ms) }
 	}
 
 	private fun reuse(
@@ -162,7 +162,7 @@ internal class DirectMaskDraw(
 		replaceGroups: ((LongArray) -> Unit)?,
 	): Boolean {
 		if (plan == null || !plan.contains(ms)) return false
-		val heads = session.drawGroups(plan, ms) ?: return false
+		val heads = session.groups.draw(plan, ms) ?: return false
 		checkNotNull(replaceGroups)(heads)
 		lastGrouped = true
 		// The single renderer still compares with the image before this interval.

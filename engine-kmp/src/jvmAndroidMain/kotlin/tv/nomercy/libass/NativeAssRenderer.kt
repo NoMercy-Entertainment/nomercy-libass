@@ -94,7 +94,7 @@ internal class NativeAssRenderer(
 			chineseLetter(script.assLines(), scripts.language)?.let(scripts::miss)
 			val allowGroups = parallelMasks && bitmapCacheMegabytes == TV_CACHE_MIB
 			if (allowGroups && source.spans != null) {
-				drawingGroups = AssDrawingGroups.index(script)
+				groups.plan = AssDrawingGroups.index(script)
 			}
 			renderer?.let(geometry::applySize)
 		}

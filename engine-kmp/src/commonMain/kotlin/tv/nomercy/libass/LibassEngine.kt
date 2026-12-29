@@ -20,6 +20,19 @@ import tv.nomercy.libass.looksLikeAssScript
 
 private const val CODE_RADIX = 16
 
+private fun AssRenderer.headerFeed(header: ByteArray): EventTrackRenderer {
+	checkHeader(header.assLines())
+	return this as? EventTrackRenderer
+		?: throw RendererError(Failure.TRACK_INVALID, "parts-unsupported")
+}
+
+private fun AssRenderer.unshippedLetterErrors(timeMs: Long): List<RendererError> =
+	(this as? ScriptFontRenderer)?.takeUnshippedLetters().orEmpty().map { letter ->
+		val code = letter.code.toString(CODE_RADIX).uppercase()
+		val cause = IllegalStateException("No font has U+$code, asked of ${letter.font} at $timeMs ms")
+		RendererError(Failure.FONT_MISSING_CHARACTER, cause)
+	}
+
 /** Confine calls to one dispatcher. Fetches may suspend and be superseded. */
 public class LibassEngine(
 	private val native: AssRenderer,
@@ -223,7 +236,7 @@ public class LibassEngine(
 		track: TrackInput,
 	) {
 		requireCurrent(current)
-		val parts = if (track.source is TrackSource.Header) headerFeed(bytes) else null
+		val parts = if (track.source is TrackSource.Header) native.headerFeed(bytes) else null
 		if (parts == null && !looksLikeAssScript(bytes.assHeader())) throw RendererError(Failure.TRACK_INVALID)
 		prepareFonts()
 		(native as? ScriptFontRenderer)?.trackLanguage(track.language)
@@ -234,12 +247,6 @@ public class LibassEngine(
 		feed = parts
 		// Native drawing can start while manifest and font I/O suspend.
 		status = RendererState.Ready
-	}
-
-	private fun headerFeed(header: ByteArray): EventTrackRenderer {
-		checkHeader(header.assLines())
-		return native as? EventTrackRenderer
-			?: throw RendererError(Failure.TRACK_INVALID, "parts-unsupported")
 	}
 
 	private suspend fun fail(
@@ -283,17 +290,8 @@ public class LibassEngine(
 
 	override fun setTargetFps(fps: Double?): Unit = configure { it.setTargetFps(fps) }
 
-	private fun reportUnshippedLetters(timeMs: Long) {
-		val letters = (native as? ScriptFontRenderer)?.takeUnshippedLetters().orEmpty()
-		for (letter in letters) {
-			val code = letter.code.toString(CODE_RADIX).uppercase()
-			val cause = IllegalStateException("No font has U+$code, asked of ${letter.font} at $timeMs ms")
-			report(RendererError(Failure.FONT_MISSING_CHARACTER, cause))
-		}
-	}
-
 	override suspend fun render(time: PresentationTime): RenderedFrame =
-		draw(time).also { reportUnshippedLetters(time.mediaTimeMs) }
+		draw(time).also { native.unshippedLetterErrors(time.mediaTimeMs).forEach(::report) }
 
 	private fun draw(time: PresentationTime): RenderedFrame =
 		runCatching { output.render(token, model, time) }.getOrElse { cause ->

@@ -14,6 +14,37 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
+/** The parts of a track that are drawn side by side, built when first needed. */
+internal class GroupedDrawing(
+	private val lib: LibAss,
+	private val library: Pointer,
+	private val configure: (Pointer) -> Unit,
+) {
+	var plan: AssDrawingGroups? = null
+	private var masks: GroupedMasks? = null
+
+	fun release() {
+		masks?.close()
+		masks = null
+	}
+
+	fun draw(
+		wanted: AssDrawingGroups,
+		ms: Long,
+	): LongArray? {
+		try {
+			if (masks == null) masks = GroupedMasks.create(lib, library, wanted, configure)
+			masks?.let { return it.draw(ms) }
+		} catch (_: Exception) {
+			// A refused part or unavailable worker falls back to the original
+			// complete track at this same timestamp. Never upload partial work.
+		}
+		release()
+		plan = null
+		return null
+	}
+}
+
 /**
  * All calls are serialized by NativeAssRenderer. Only the font blobs are
  * shared, read-only until every task has finished. Each part owns a distinct

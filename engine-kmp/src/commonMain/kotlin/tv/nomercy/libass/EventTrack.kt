@@ -48,8 +48,8 @@ private fun problem(event: TrackEvent): String? =
 
 /** Refuses the whole batch before libass sees any of it. */
 internal fun checkEvents(events: List<TrackEvent>) {
-	events.forEachIndexed { index, event ->
-		val reason = problem(event) ?: return@forEachIndexed
+	for ((index, event) in events.withIndex()) {
+		val reason = problem(event) ?: continue
 		val facts =
 			mapOf(
 				"index" to index,

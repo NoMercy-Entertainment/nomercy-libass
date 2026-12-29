@@ -167,7 +167,7 @@ internal class NativeAssPreview(
 		val began = System.nanoTime()
 		val cache = checkNotNull(job.cache)
 		cache.retain(samples.last())
-		session.releaseGroups()
+		session.groups.release()
 		session.setBudget(target, cache.peakMiB)
 		var warmed = false
 		for (pts in samples) {

@@ -7,7 +7,8 @@
 # Consumer rules rather than the app's own, because this is the library's
 # contract with R8: any consumer that minifies would meet the same wall, and one
 # of them finding it again is one too many.
--keep interface tv.nomercy.libass.LibAss { *; }
+# The wildcard covers the interfaces LibAss inherits its calls from.
+-keep interface tv.nomercy.libass.LibAss* { *; }
 -keep interface tv.nomercy.libass.CFormat { *; }
 
 # libass calls this one back, by the method name JNA reads from the class.

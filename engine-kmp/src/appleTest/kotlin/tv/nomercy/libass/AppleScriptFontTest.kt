@@ -21,6 +21,9 @@ private const val AT_MS = 1000L
 private const val BACKGROUND = 0x20
 private const val OPAQUE = 255
 private const val RED_SHIFT = 24
+private const val FIRST_LINE_TOP = 20
+private const val LINE_STEP = 50
+private const val UNSHIPPED_LETTER = 0x2B74
 
 // A simulator process reads and writes the host's files; the proof picture lands here.
 private val proof = "/tmp/nm-libass-proof".toPath()
@@ -55,7 +58,7 @@ private val script =
 		appendLine("[Events]")
 		appendLine("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text")
 		lines.forEachIndexed { index, text ->
-			val top = 20 + index * 50
+			val top = FIRST_LINE_TOP + index * LINE_STEP
 			appendLine("Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,{\\pos(30,$top)}$text")
 		}
 	}
@@ -83,9 +86,9 @@ class AppleScriptFontTest {
 
 	@Test
 	fun aLetterNoShippedFontHasIsReported() {
-		val (_, unshipped) = draw(script.replace("Latin:", "\u2B74"))
+		val (_, unshipped) = draw(script.replace("Latin:", Char(UNSHIPPED_LETTER).toString()))
 
-		assertEquals(listOf(0x2B74), unshipped.map { it.code })
+		assertEquals(listOf(UNSHIPPED_LETTER), unshipped.map { it.code })
 	}
 
 	private fun save(frame: AssFrame) {
@@ -100,18 +103,18 @@ class AppleScriptFontTest {
 	}
 
 	private fun AssImage.coverOnto(canvas: ByteArray) {
-		val (left, top, across, down, stride, rgba, coverage) = this
-		// libass packs the color as RGBA, where the last byte is transparency.
+		// libass packs the color, the sixth field, as RGBA, where the last byte is transparency.
+		val rgba = component6()
 		val red = rgba ushr RED_SHIFT
 		val opacity = OPAQUE - (rgba and OPAQUE)
-		for (row in 0 until down) {
-			for (column in 0 until across) {
-				val at = (top + row) * WIDTH + left + column
-				if (at !in canvas.indices) continue
-				val alpha = (coverage[row * stride + column].toInt() and OPAQUE) * opacity / OPAQUE
-				val under = canvas[at].toInt() and OPAQUE
-				canvas[at] = (under + (red - under) * alpha / OPAQUE).toByte()
-			}
+		for (pixel in 0 until width * height) {
+			val row = pixel / width
+			val column = pixel % width
+			val at = (y + row) * WIDTH + x + column
+			if (at !in canvas.indices) continue
+			val alpha = (pixels[row * stride + column].toInt() and OPAQUE) * opacity / OPAQUE
+			val under = canvas[at].toInt() and OPAQUE
+			canvas[at] = (under + (red - under) * alpha / OPAQUE).toByte()
 		}
 	}
 }

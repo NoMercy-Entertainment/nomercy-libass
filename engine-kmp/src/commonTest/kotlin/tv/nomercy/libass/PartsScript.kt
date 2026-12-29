@@ -65,12 +65,10 @@ internal fun splitScript(script: String): Parts {
 
 internal fun picture(images: List<SubtitleImage>): String =
 	images.joinToString(";") { image ->
-		val (x, y, width, height, stride, color, pixels) = image
-		var sum = 1
-		for (row in 0 until height) {
-			for (column in 0 until width) sum = sum * 31 + pixels[row * stride + column]
-		}
-		"$x,$y,$width,$height,$color,$sum"
+		// Without the row padding, the hash covers only what shows.
+		val shown = ByteArray(image.width * image.height) { image.pixels[it / image.width * image.stride + it % image.width] }
+		val hash = image.copy(stride = image.width, pixels = shown).hashCode()
+		"${image.x},${image.y},${image.width},${image.height},$hash"
 	}
 
 /** Draws like a player does: an unchanged answer keeps the picture, an empty one clears it. */
