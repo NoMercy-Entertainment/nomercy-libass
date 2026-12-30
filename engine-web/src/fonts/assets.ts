@@ -259,9 +259,7 @@ export class Assets {
 
 			return { name: url.split(/[?#]/u)[0]?.split('/').pop() || 'font', bytes: file.bytes };
 		} catch (error) {
-			if (reserved) {
-				batch.release(reserved);
-			}
+			batch.release(reserved);
 
 			if (signal.aborted)
 				throw error;

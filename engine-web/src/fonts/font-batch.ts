@@ -147,7 +147,9 @@ export class FontBatch {
 		return file;
 	}
 
-	release(file: Payload) {
+	release(file: Payload | undefined) {
+		if (!file) return;
+
 		file.users--;
 
 		if (!file.users) {
