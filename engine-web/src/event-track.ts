@@ -17,12 +17,19 @@ export class HeldEvents {
 		return [...this.events.values()];
 	}
 
-	add(added: readonly TrackEvent[]): void {
+	add(added: readonly TrackEvent[]) {
+		const accepted: TrackEvent[] = [];
+
 		for (const event of added) {
 			if (!this.events.has(event.number)) {
-				this.events.set(event.number, { ...event });
+				const copy = { ...event };
+
+				this.events.set(event.number, copy);
+				accepted.push(copy);
 			}
 		}
+
+		return accepted;
 	}
 
 	dropBefore(positionMs: number): void {

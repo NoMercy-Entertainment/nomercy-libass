@@ -57,9 +57,13 @@ export function trackFeed(ctx: EngineContext) {
 			const held = openFeed(ctx);
 
 			checkEvents(events);
-			held.add(events);
+			const accepted = held.add(events);
+
 			await publish(ctx, held, { kind: 'add-events', events: [...events] });
-			ctx.added?.(events);
+
+			if (held === ctx.held) {
+				ctx.added?.(accepted);
+			}
 		},
 		async dropEventsBefore(positionMs) {
 			const held = openFeed(ctx);

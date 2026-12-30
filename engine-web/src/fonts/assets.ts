@@ -24,7 +24,8 @@ export class Assets {
 		private report: (error: RendererError) => void) {}
 
 	private async bytes(url: string, kind: AssetRef['kind'], signal: AbortSignal,
-		validate?: (value: Uint8Array) => void | Promise<StoredEntry>): Promise<Uint8Array> {
+		validate?: (value: Uint8Array) => void | Promise<StoredEntry>,
+		cached?: (entry: StoredEntry) => void): Promise<Uint8Array> {
 		const cache = this.options.storage;
 		const hit = await cache?.get(url);
 
@@ -34,6 +35,8 @@ export class Assets {
 		if (hit) {
 			if (!hit.faces.length) {
 				await validate?.(hit.bytes);
+			} else {
+				cached?.(hit);
 			}
 
 			return hit.bytes;
@@ -147,11 +150,15 @@ export class Assets {
 		const direct = fonts?.urls;
 		let listed = direct;
 
-		if (entries) {
-			// The lines of a track in parts come later, so every listed font may be asked for.
-			listed = source.kind === 'header'
-				? entries.select(undefined, direct)
-				: await selectFiles(entries, text, signal, direct, order);
+		if (entries && order) {
+			listed = await selectFiles(entries, text, signal, direct, order);
+
+			if (source.kind === 'header' && entries.named) {
+				order.partFiles = (names) => entries.select(names, direct, order);
+			}
+		} else if (entries) {
+			// Header inspection must include files that a future part might use.
+			listed = entries.select(undefined, direct);
 		}
 
 		const urls = new Set<string>(listed);
@@ -165,12 +172,6 @@ export class Assets {
 		return refs;
 	}
 
-	async resolve(track: TrackInput, signal: AbortSignal) {
-		const { text, references } = await this.start(track, signal);
-
-		return { text, refs: await references() };
-	}
-
 	private parallelDownloads() {
 		const configured = this.options.fontTiming?.maxConcurrentDownloads ??
 			this.options.governor?.maxConcurrentDownloads;
@@ -182,13 +183,18 @@ export class Assets {
 		return parallel;
 	}
 
-	async fonts(refs: AssetRef[], signal: AbortSignal,
-		deliver?: (font: Font) => Promise<void>, order?: FontOrder): Promise<Font[]> {
+	batch() {
 		const limit = this.options.governor?.maxFontBytes ?? ENGINE_DEFAULTS.maxFontBytes;
+
+		return new FontBatch(limit);
+	}
+
+	async fonts(refs: AssetRef[], signal: AbortSignal,
+		deliver?: (font: Font) => Promise<void>, order?: FontOrder,
+		batch = this.batch()): Promise<Font[]> {
 		const parallel = this.parallelDownloads();
-		const queue = refs.filter((ref) => ref.kind === 'font');
+		const queue = refs.filter((ref) => ref.kind === 'font' && batch.claim(ref.url));
 		const result: Font[] = [];
-		const batch = new FontBatch(limit);
 		const take = order?.slots(queue);
 		let index = 0;
 
@@ -215,25 +221,36 @@ export class Assets {
 
 		await Promise.all(Array.from({ length: Math.min(queue.length, parallel) }, next));
 
+		for (const error of batch.missing(order)) {
+			if (signal.aborted) break;
+
+			this.report(error);
+		}
+
 		return result.filter(Boolean);
 	}
 
 	private async readFont(url: string, signal: AbortSignal,
 		batch: FontBatch): Promise<Font | undefined> {
 		let reserved: ReturnType<FontBatch['reserve']> | undefined;
+		let cached = noFaces;
 
 		try {
 			const bytes = await this.bytes(url, 'font', signal, async (data) => {
 				if (data.length > batch.limit)
 					throw new RendererError('libass:font/unreadable');
 
-				return inspectFont(data, url, Boolean(this.options.storage), () => {
-					reserved = batch.reserve(data);
+				return inspectFont(data, url, Boolean(this.options.storage), (faces) => {
+					reserved = batch.reserve(data, faces);
 				});
+			}, (entry) => {
+				cached = entry;
 			});
 
 			// A validated cache hit bypasses the callback above.
-			const file = reserved ?? batch.reserve(bytes);
+			const file = reserved ?? batch.reserve(bytes, cached.faces);
+
+			batch.received(url);
 
 			if (file.delivered)
 				return undefined;
@@ -249,11 +266,21 @@ export class Assets {
 			if (signal.aborted)
 				throw error;
 
-			this.report(error instanceof RendererError
-				? error
-				: new RendererError('libass:font/missing', error));
+			this.fontError(url, batch, error);
 
 			return undefined;
+		}
+	}
+
+	private fontError(url: string, batch: FontBatch, error: ErrorOptions['cause']) {
+		const issue = error instanceof RendererError
+			? error
+			: new RendererError('libass:font/missing', error);
+
+		if (issue.code === 'libass:font/missing') {
+			batch.failed(url, issue);
+		} else {
+			this.report(issue);
 		}
 	}
 }

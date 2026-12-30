@@ -47,7 +47,7 @@ export class WorkerRecovery {
 		this.ctx.controller?.abort();
 		this.ctx.release();
 		this.ctx.installed = undefined;
-		this.ctx.fonts = 0;
+		this.ctx.fontFiles.length = 0;
 	}
 
 	private stopRecovery(error: ErrorOptions['cause'], wasReady: boolean) {

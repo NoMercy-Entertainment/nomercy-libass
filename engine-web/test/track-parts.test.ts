@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createLibassEngine } from '../src/engine.js';
 import type { TrackEvent, TrackRenderer } from '../src/contract.js';
 import { testSurface } from './surface.js';
@@ -156,6 +156,39 @@ it('refuses lines when no header track is open', async () => {
 		code: 'libass:engine/closed',
 		reason: 'engine-closed',
 	});
+});
+
+it('downloads a style once when its first line arrives in a later part', async () => {
+	const manifest = [{ file: 'sign.ttf', family: ['Shop'] }];
+	const requests: string[] = [];
+	const engine = await createLibassEngine({
+		fetch: async (url) => {
+			if (url === 'fonts.json')
+				return new TextEncoder().encode(JSON.stringify(manifest));
+
+			requests.push(url);
+			throw Error('404');
+		},
+	});
+	const script = header.replace('[Events]', 'Style: Sign,Shop,24\n[Events]');
+
+	await engine.loadTrack({
+		id: 'parts',
+		source: { kind: 'header', header: script },
+		fonts: { manifestUrl: 'fonts.json' },
+	});
+
+	await engine.addEvents([line(0, 0)]);
+	await vi.advanceTimersByTimeAsync(0);
+	await engine.addEvents([line(0, 0, 1000, String.raw`{\rSign}Duplicate`)]);
+	await vi.advanceTimersByTimeAsync(0);
+	expect.soft(requests).toEqual([]);
+	await engine.addEvents([line(1, 1000, 1000, String.raw`{\rSign}Store`)]);
+	await vi.advanceTimersByTimeAsync(0);
+	await engine.addEvents([line(2, 2000, 1000, String.raw`{\rSign}Open`)]);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(requests).toEqual(['sign.ttf']);
+	await engine.close();
 });
 
 it('selects every manifest font, because the lines come later', async () => {

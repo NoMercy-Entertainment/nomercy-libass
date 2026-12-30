@@ -124,14 +124,10 @@ function selector(fonts: readonly Candidate[], named: boolean) {
 }
 
 export async function selectFiles(catalog: ReturnType<typeof parseManifest>,
-	text: string, signal: AbortSignal, direct?: readonly string[], order?: FontOrder) {
-	let names: string[] = [];
-
-	if (catalog.named) {
-		names = order
-			? await collectFonts(text, order, signal)
-			: assFontNames(text);
-	}
+	text: string, signal: AbortSignal, direct: readonly string[] | undefined, order: FontOrder) {
+	const names = catalog.named
+		? await collectFonts(text, order, signal)
+		: [];
 
 	return catalog.select(names, direct, order);
 }

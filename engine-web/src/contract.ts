@@ -131,6 +131,8 @@ export type RendererStats = {
 	token: number;
 	generation: number;
 	fonts: number;
+	/** File names acknowledged by the renderer for this track, in attachment order. */
+	readonly fontFiles?: readonly string[];
 	frames: number;
 };
 

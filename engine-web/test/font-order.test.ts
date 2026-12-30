@@ -19,6 +19,63 @@ const input = {
 	fonts: { manifestUrl: 'fonts.json' },
 };
 
+it('selects dialogue, font overrides and named resets but skips comments and unused styles', async () => {
+	const { engine } = await setup();
+	const script = text.slice(0, text.indexOf('Dialogue:')) + String.raw`
+Comment: 0,0:00:00.00,0:00:01.00,Credits,{\fnEnding}skip
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,Hi{\fnTitle}Hello{\rSign}Shop`;
+	const request = { ...input, source: { ...track.source, text: script } };
+	const refs = await engine.fontsFor(request);
+
+	expect(refs.map((ref) => ref.url)).toEqual(['Shop.ttf', 'Title.ttf', 'Dialogue.ttf']);
+	await engine.close();
+});
+
+it('does not download declared styles for playback without events', async () => {
+	const { files, engine } = await setup();
+	const script = text.slice(0, text.indexOf('[Events]'));
+
+	await engine.loadTrack({ ...input, source: { ...track.source, text: script } });
+	await vi.advanceTimersByTimeAsync(0);
+	expect(files.requests).toEqual([]);
+	await engine.close();
+});
+
+it.each([
+	{ families: ['Dialogue', 'DIALOGUE', 'Shop', 'Ending'], files: ['0.ttf', '1.ttf'] },
+	{ families: [], files: [] },
+])('reports one used family missing with candidates $families', async (inventory) => {
+	const manifest = inventory.families.map((family, index) =>
+		({ file: index + '.ttf', family: [family] }));
+	const requested: string[] = [];
+	const engine = await createLibassEngine({
+		fetch: async (url) => {
+			if (url === 'fonts.json')
+				return new TextEncoder().encode(JSON.stringify(manifest));
+
+			requested.push(url);
+			throw Error('404');
+		},
+	});
+	const missing = vi.fn();
+
+	engine.on('error', missing);
+
+	const script = text.slice(0, text.indexOf('Dialogue:')) +
+		'Dialogue: 0,0:00:00.00,0:00:01.00,Default,Hello';
+
+	await engine.loadTrack({ ...input, source: { ...track.source, text: script } });
+	await vi.advanceTimersByTimeAsync(0);
+	expect.soft(requested).toEqual(inventory.files);
+
+	expect(missing).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+		code: 'libass:font/missing',
+		facts: { family: 'Dialogue' },
+	}));
+
+	await engine.close();
+});
+
 function download() {
 	const requests: string[] = [];
 	const manifest = families.map((family) => ({ file: family + '.ttf', family: [family] }));

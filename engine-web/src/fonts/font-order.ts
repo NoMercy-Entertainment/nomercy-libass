@@ -1,4 +1,4 @@
-import type { AssetRef, PlannedRange } from '../contract.js';
+import type { AssetRef, PlannedRange, TrackEvent } from '../contract.js';
 import { milliseconds } from '../frame.js';
 
 interface Position {
@@ -37,12 +37,18 @@ function due(span: Span, position: Position) {
 export class FontOrder {
 	private readonly styles = new Map<string, string>();
 	private readonly uses = new Map<string, Span[]>();
-	private readonly families = new Map<string, Set<string>>();
+	readonly families = new Map<string, Set<string>>();
+	readonly required = new Map<string, string>();
+	partFiles?: (names: string[]) => string[];
 	private start = 1;
 	private end = 2;
 	private style = 3;
 
-	constructor(private readonly position: Position) {}
+	constructor(private readonly position: Position, readonly purpose: 'inspect' | 'play') {}
+
+	names() {
+		return [...this.uses.keys()];
+	}
 
 	styleFont(line: string, family: string) {
 		const name = line.slice(line.indexOf(':') + 1).split(',', 1)[0];
@@ -70,19 +76,23 @@ export class FontOrder {
 		const uses = this.uses.get(family);
 
 		if (!uses) {
+			this.required.set(family, name);
 			this.uses.set(family, [span]);
 
 			return;
 		}
 
-		const previous = uses.at(-1);
+		// In parts only the first use matters. Do not retain the timeline after a drop.
+		if (this.partFiles) return;
+
+		const previous = uses[uses.length - 1];
 
 		if (previous?.start !== span.start || previous.end !== span.end) {
 			uses.push(span);
 		}
 	}
 
-	dialogue(line: string, overrides: readonly string[]) {
+	dialogue(line: string) {
 		const count = Math.max(this.start, this.end, this.style) + 1;
 		const fields = line.slice(line.indexOf(':') + 1).split(',', count);
 		const from = fields[this.start], to = fields[this.end];
@@ -93,20 +103,40 @@ export class FontOrder {
 
 		if (!Number.isFinite(span.start) || !(span.end > span.start)) return;
 
-		const style = fields[this.style]?.trim().toLowerCase().replace(/^\*/u, '');
+		this.use(fields[this.style], line, span);
+	}
 
-		this.add((style && this.styles.get(style)) || this.styles.get('default'), span);
+	part(events: readonly TrackEvent[]) {
+		const before = this.uses.size;
 
-		for (const family of overrides) {
-			this.add(family, span);
+		for (const { data, startMs, durationMs } of events) {
+			const style = data.split(',', 3)[2];
+
+			this.use(style, data, { start: startMs, end: startMs + durationMs });
 		}
 
-		for (const reset of line.matchAll(/\\r([^\\}]+)/gu)) {
-			const name = reset[1]?.trim().toLowerCase();
+		if (!this.partFiles || this.uses.size === before)
+			return undefined;
 
-			if (name) {
-				this.add(this.styles.get(name), span);
-			}
+		return this.partFiles(this.names());
+	}
+
+	private use(field: string | undefined, line: string, span: Span) {
+		const style = field?.trim().toLowerCase().replace(/^\*/u, '');
+		const family = style && this.styles.get(style);
+
+		this.add(family || this.styles.get('default'), span);
+
+		for (const match of line.matchAll(/\\(fn|r)([^\\}]+)/gu)) {
+			const name = match[2]?.trim();
+
+			if (!name) continue;
+
+			const override = match[1] === 'fn'
+				? name.replace(/^@/u, '')
+				: this.styles.get(name.toLowerCase());
+
+			this.add(override, span);
 		}
 	}
 

@@ -97,7 +97,7 @@ export class MaskBudget {
 		ctx.controller?.abort();
 		ctx.release();
 		ctx.installed = undefined;
-		ctx.fonts = 0;
+		ctx.fontFiles.length = 0;
 		ctx.canvasMode = {};
 		ctx.bridge.close();
 		ctx.transition('failed');

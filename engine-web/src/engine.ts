@@ -1,5 +1,6 @@
 import type { LibassEngineOptions, TrackRenderer } from './contract.js';
 import { EngineContext, subscribe } from './engine-context.js';
+import { FontOrder } from './fonts/font-order.js';
 import { FrameRequests } from './frame-requests.js';
 import { trackFeed } from './track-feed.js';
 import { TrackLoader } from './track-loader.js';
@@ -78,7 +79,11 @@ function lifecycle(ctx: EngineContext) {
 			inspections.add(inspection);
 
 			try {
-				return (await ctx.assets.resolve(track, inspection.signal)).refs;
+				const { references } = await ctx.assets.start(track, inspection.signal);
+
+				return await references(track.source.kind === 'header'
+					? undefined
+					: new FontOrder(ctx, 'inspect'));
 			} finally {
 				inspections.delete(inspection);
 			}
@@ -132,7 +137,8 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 			token: ctx.token,
 			generation: ctx.generation,
 			frames: ctx.frames,
-			fonts: ctx.fonts,
+			fonts: ctx.fontFiles.length,
+			fontFiles: ctx.fontFiles.slice(),
 		}),
 		on(event, handler) {
 			return subscribe(ctx.handlers, event, handler);

@@ -48,17 +48,42 @@ export class TrackLoader {
 	}
 
 	private async attachFonts(current: number, signal: AbortSignal, references: References) {
-		const order = new FontOrder(this.ctx);
+		const order = new FontOrder(this.ctx, 'play');
 		const refs = await references(order);
 
 		if (signal.aborted || current !== this.ctx.token) return;
 
-		refs.forEach((ref) => this.ctx.hold(ref.url));
+		const batch = this.ctx.assets.batch();
+		const install = (font: Font) => this.installFont(current, signal, font);
 
-		await this.ctx.assets.fonts(refs, signal, (font) =>
-			this.installFont(current, signal, font), order);
+		const download = (files: AssetRef[]) => {
+			files.forEach((ref) => this.ctx.hold(ref.url));
 
-		if (this.ctx.fonts || current !== this.ctx.token || signal.aborted) return;
+			return this.ctx.assets.fonts(files, signal, install, order, batch);
+		};
+
+		await download(refs);
+
+		if (current !== this.ctx.token || signal.aborted) return;
+
+		if (order.partFiles) {
+			const failed = this.fontFailure(current, signal);
+			let pending = Promise.resolve();
+
+			this.ctx.added = (events) => {
+				pending = pending.then(async () => {
+					if (signal.aborted) return;
+
+					const urls = order.part(events);
+
+					if (!urls) return;
+
+					await download(urls.map((url) => ({ kind: 'font', url })));
+				}).catch(failed);
+			};
+		}
+
+		if (this.ctx.fontFiles.length) return;
 
 		this.notifyFonts(current);
 	}
@@ -87,7 +112,7 @@ export class TrackLoader {
 
 		if (signal.aborted || current !== this.ctx.token || !this.ctx.installed) return;
 
-		this.ctx.fonts++;
+		this.ctx.fontFiles.push(font.name);
 		this.ctx.invalidate();
 		this.notifyFonts(current);
 	}
@@ -280,21 +305,33 @@ export class TrackLoader {
 			}
 		};
 
-		const lines = (events: readonly TrackEvent[]) =>
-			events.map((event) => event.data).join('\n');
-
 		void own.then(() => {
 			if (current !== this.ctx.token) return;
 
-			const early = this.ctx.held?.all();
-
-			chinese(early
-				? text + lines(early)
-				: text);
-
-			this.ctx.added = (events) => chinese(lines(events));
+			this.followParts(text, chinese);
 			release();
 		});
+	}
+
+	private followParts(text: string, chinese: (written: string) => void) {
+		const lines = (events: readonly TrackEvent[]) =>
+			events.map((event) => event.data).join('\n');
+
+		const early = this.ctx.held?.all();
+		const select = this.ctx.added;
+
+		if (early) {
+			select?.(early);
+		}
+
+		chinese(early
+			? text + lines(early)
+			: text);
+
+		this.ctx.added = (events) => {
+			select?.(events);
+			chinese(lines(events));
+		};
 	}
 
 	// Keeps what libass reports as missing until the returned release runs.
@@ -316,7 +353,7 @@ export class TrackLoader {
 			holding = false;
 
 			// A font that arrived redraws the line, and libass reports again what it still lacks.
-			if (!this.ctx.fonts) {
+			if (!this.ctx.fontFiles.length) {
 				held.forEach(miss);
 			}
 		};

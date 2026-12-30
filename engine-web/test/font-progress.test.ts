@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
+import faces from '../../contract/cases/name-table.json' with { type: 'json' };
 import { createLibassEngine, memoryStorage } from '../src/index.js';
 import { track, workerAt, workers } from './fake-worker.js';
 
@@ -12,17 +13,24 @@ function pendingFont() {
 	return { bytes, complete };
 }
 
-async function delayedBatch() {
+async function delayedBatch(manifest?: string) {
 	const face = new Uint8Array(await readFile('../native/fonts/default.ttf'));
 
 	// Keep the clock independent of the platform's asynchronous cache digest.
 	vi.stubGlobal('crypto', undefined);
 	const slow = pendingFont();
 	const engine = await createLibassEngine({
-		fetch: async (url) =>
-			url === 'slow.ttf'
+		fetch: async (url) => {
+			if (url === 'fonts.json')
+				return new TextEncoder().encode(manifest);
+
+			if (url === 'missing.ttf')
+				throw Error('404');
+
+			return url === 'slow.ttf'
 				? slow.bytes
-				: face,
+				: face;
+		},
 		fontTiming: { maxFontWaitMs: 40, maxConcurrentDownloads: 2 },
 	});
 	const ready: number[] = [];
@@ -40,6 +48,71 @@ async function delayedBatch() {
 		slow,
 	};
 }
+
+it('lists only acknowledged font files and clears them with the track', async () => {
+	const { engine } = await delayedBatch();
+	const urls = ['missing.ttf', '/fonts/attachment-42.ttf?signature=test#face'];
+
+	await engine.loadTrack({ ...track, fonts: { urls } });
+	await vi.advanceTimersByTimeAsync(0);
+	const loaded = engine.stats();
+
+	await engine.clearTrack();
+	expect(loaded.fontFiles).toEqual(['attachment-42.ttf']);
+	expect(engine.stats().fontFiles).toEqual([]);
+	await engine.close();
+});
+
+it('waits for the last attachment before reporting a failed direct download', async () => {
+	const { engine, report, slow } = await delayedBatch();
+	const face = await readFile('../native/fonts/default.ttf');
+
+	await engine.loadTrack({ ...track, fonts: { urls: ['missing.ttf', 'slow.ttf'] } });
+	await vi.advanceTimersByTimeAsync(0);
+	expect.soft(report.mock.calls).toEqual([]);
+	slow.complete(new Uint8Array(face));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(engine.stats().fonts).toBe(1);
+	expect(report.mock.calls).toEqual([[expect.objectContaining({ code: 'libass:font/missing' })]]);
+	await engine.close();
+});
+
+it.each(['mirror', 'direct'])('recognizes the family in a slower %s file', async (source) => {
+	const files = source === 'mirror'
+		? ['missing.ttf', 'slow.ttf']
+		: ['missing.ttf'];
+	const manifest = files.map((file) => ({ file, family: ['One'] }));
+	const { engine, report, slow } = await delayedBatch(JSON.stringify(manifest));
+	const text = [
+		'[V4+ Styles]',
+		'Style: Default,One,22',
+		'[Events]',
+		'Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Hello',
+	].join('\n');
+
+	await engine.loadTrack({
+		...track,
+		source: { kind: 'text', text },
+		fonts: { manifestUrl: 'fonts.json', urls: ['slow.ttf'] },
+	});
+
+	await vi.advanceTimersByTimeAsync(0);
+	expect.soft(report.mock.calls).toEqual([]);
+	const collection = faces.find((face) => face.names.includes('one'));
+
+	if (!collection)
+		throw Error('Expected the shared One collection');
+
+	const bytes = atob(collection.bytes);
+
+	slow.complete(Uint8Array.from(bytes, (character) =>
+		character.charCodeAt(0)));
+
+	await vi.advanceTimersByTimeAsync(0);
+	expect(engine.stats().fonts).toBe(1);
+	expect(report.mock.calls).toEqual([]);
+	await engine.close();
+});
 
 it('announces each installed face before slower siblings and reports a late batch only once', async () => {
 	const { engine, ready, report, slow } = await delayedBatch();

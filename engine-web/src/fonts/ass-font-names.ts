@@ -58,51 +58,58 @@ function fontsIn(line: string, section: Section): string[] {
 function reader(order?: FontOrder) {
 	const fonts = new Set<string>();
 	let section: Section = 'other';
+	let events = false;
 
 	function read(line: string) {
 		const heading = sectionOf(line);
 
 		if (heading) {
 			section = heading;
+			events ||= heading === 'events';
 
 			return;
 		}
 
-		const names = fontsIn(line, section);
-
-		if (order && section === 'styles' && names[0]) {
-			order.styleFont(line, names[0]);
-		} else if (order && section === 'events') {
+		if (order && section === 'events') {
 			if (/^format:/iu.test(line)) {
 				order.format(line);
 			} else if (/^dialogue:/iu.test(line)) {
-				order.dialogue(line, names);
+				order.dialogue(line);
 			}
+
+			return;
 		}
 
-		for (const name of names) {
+		for (const name of fontsIn(line, section)) {
+			order?.styleFont(line, name);
 			fonts.add(name);
 		}
 	}
 
-	return { read, fonts };
+	// A styles-only inspection has no event section to narrow the selection.
+	const names = () =>
+		order && (events || order.purpose === 'play')
+			? order.names()
+			: [...fonts];
+
+	return { read, names };
 }
 
 /** The font names requested in styles and inline overrides. */
 export function assFontNames(content: string): string[] {
-	const { read, fonts } = reader();
+	const { read, names } = reader();
 
 	for (const line of content.split(/\r\n?|\n/u)) {
 		read(line.trim());
 	}
 
-	return [...fonts];
+	return names();
 }
 
 // Yield between batches without the delay browsers impose on nested timers.
 // Only the current track owns these ports, including during cancellation.
 export async function collectFonts(content: string, order: FontOrder, signal: AbortSignal) {
-	const { read, fonts } = reader(order);
+	const { read, names } = reader(order);
 	let lines = 0;
 	let channel: MessageChannel | undefined;
 
@@ -118,7 +125,7 @@ export async function collectFonts(content: string, order: FontOrder, signal: Ab
 			read(line.trim());
 		}
 
-		return [...fonts];
+		return names();
 	} finally {
 		channel?.port1.close();
 		channel?.port2.close();

@@ -62,7 +62,7 @@ export class EngineContext {
 	generation = 0;
 	canvasMode: CanvasMode = {};
 	frames = 0;
-	fonts = 0;
+	readonly fontFiles: string[] = [];
 	scale = 1;
 	tv601 = true;
 	surface: Surface | undefined;
@@ -146,6 +146,6 @@ export class EngineContext {
 		this.boundaries = [];
 		this.collisions = undefined;
 		this.fontTimeMs = 0;
-		this.fonts = 0;
+		this.fontFiles.length = 0;
 	}
 }
