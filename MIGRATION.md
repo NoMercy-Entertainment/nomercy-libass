@@ -1,3 +1,15 @@
+# Moving to 0.21.0
+
+Your code keeps working. What you can see or use now:
+
+- **Fonts wait until they are needed.** A font that only later lines use is fetched when playback comes near them. `prefetchLeadMs` sets how near.
+- **Stored files.** List them, delete one, or empty the memory so the next use reads the file again.
+- **Signed addresses.** `cacheKey` names the file to store, so a new token does not fetch it twice.
+- **Fallback fonts.** `fallbackFonts` adds your own fonts for letters the subtitle fonts lack.
+- **Font report.** The stats name the font files that arrived and the face used for each family.
+
+The new web methods of `RendererStorage` and `TrackRenderer` are optional, so your own version of either still compiles.
+
 # Moving to 0.20.0
 
 A track from a whole text or address works as before. Two things are new:
