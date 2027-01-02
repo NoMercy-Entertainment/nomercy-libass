@@ -66,17 +66,9 @@ private class Uses {
 	}
 }
 
-private const val MS_PER_SECOND = 1000L
-
 internal class FontOrder(
 	private val position: FontPosition,
-	// False for a track in parts: its lines are not known yet, so nothing can wait.
-	private val timed: Boolean = true,
 ) : AssFontNames.Observer {
-	/** Files no line needs yet, by address. */
-	val deferred = linkedMapOf<String, AssetRef>()
-	private var checkedSecond = -1L
-	private var checkedPlan: List<PlannedRange>? = null
 	private val fields = AssEventFormat()
 	private val styles = mutableMapOf<String, Uses>()
 	private val uses = mutableMapOf<String, Uses>()
@@ -134,42 +126,18 @@ internal class FontOrder(
 			val pending = refs.indices.toMutableList()
 			var at: Long? = null
 			var plan: List<PlannedRange>? = null
-			var ranks = emptyMap<String, Long>()
 			while (pending.isNotEmpty()) {
 				if (at != position.at || plan !== position.plan) {
 					at = position.at
 					plan = position.plan
-					ranks = ranks()
+					val ranks = uses.mapValues { it.value.priority(position) }
 					val order = compareByDescending<Int> { priority(refs[it].url, ranks) }.thenByDescending { it }
 					pending.sortWith(order)
 				}
-				// The last one is the soonest due: when it can wait, so can every other.
-				if (timed && priority(refs[pending.last()].url, ranks) == Long.MAX_VALUE) {
-					pending.forEach { deferred[refs[it].url] = refs[it] }
-					pending.clear()
-				} else {
-					val next = refs[pending.removeAt(pending.lastIndex)]
-					deferred.remove(next.url)
-					yield(next)
-				}
+				yield(refs[pending.removeAt(pending.lastIndex)])
 			}
 		}
 	}
-
-	/** The deferred files the position calls for now. Looked at once a second of playback. */
-	fun wake(): List<AssetRef> {
-		val second = position.at / MS_PER_SECOND
-		val seen = second == checkedSecond && position.plan === checkedPlan
-		if (deferred.isEmpty() || seen) return emptyList()
-		checkedSecond = second
-		checkedPlan = position.plan
-		val ranks = ranks()
-		val due = deferred.values.filter { priority(it.url, ranks) < Long.MAX_VALUE }
-		due.forEach { deferred.remove(it.url) }
-		return due
-	}
-
-	private fun ranks(): Map<String, Long> = uses.mapValues { it.value.priority(position) }
 
 	// Files without families have no timing. Keep them ahead of prefetch, as on web.
 	private fun priority(

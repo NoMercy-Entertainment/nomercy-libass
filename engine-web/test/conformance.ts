@@ -8,7 +8,6 @@ import { extname, resolve, sep } from 'node:path';
 import { chromium, firefox } from 'playwright';
 
 const root = resolve('dist');
-// The frames the browser is compared with: the JVM renderer's, or libmpv's.
 const frames = process.env.REFERENCE_FRAMES ?? '../engine-kmp/build/conformance';
 const types = new Map([['.js', 'text/javascript'], ['.wasm', 'application/wasm']]);
 

@@ -54,7 +54,6 @@ function scheduling(ctx: EngineContext) {
 			if (ranges !== ctx.plan) {
 				ctx.plan = ranges.slice();
 				ctx.invalidate();
-				ctx.moved?.();
 			}
 		},
 	} as const satisfies Pick<TrackRenderer, 'setTargetFps' | 'setPlan'>;

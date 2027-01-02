@@ -13,7 +13,6 @@ import okio.Path
 import tv.nomercy.libass.AssRenderer
 import tv.nomercy.libass.TtfNameParser
 
-/** One stored font, as [TwoTierFontCache.list] names it. */
 public data class StoredFile(
 	val url: String,
 	val size: Long,
@@ -43,7 +42,6 @@ public class TwoTierFontCache(
 	// L1: the resolved family for a font already looked at this session.
 	private val memory: MutableMap<String, List<String>> = mutableMapOf()
 
-	// What is on disk, by normalized display name.
 	private val index: MutableMap<String, IndexEntry> = mutableMapOf()
 
 	// Content digests already handed to the current renderer.
@@ -56,7 +54,6 @@ public class TwoTierFontCache(
 		var lastUsedMs: Long?,
 	)
 
-	/** Every stored font, also those a past run of the app left on disk. */
 	public fun list(): List<StoredFile> {
 		adoptOrphans()
 		return index.entries
@@ -64,15 +61,14 @@ public class TwoTierFontCache(
 			.map { StoredFile(it.value.url, files.size(it.value.path), memory[it.key] ?: listOf(it.value.url)) }
 	}
 
-	/** Removes a font by the address [list] names it with. A file two names share stays for the other. */
 	public fun delete(url: String) {
 		val key: String = normalize(url)
 		val entry = index.remove(key) ?: return
 		memory.remove(key)
+		// Files are stored by content, so two names can share one.
 		if (index.values.none { it.path == entry.path }) files.delete(entry.path)
 	}
 
-	/** Drops what is held in memory; the files stay, and the next use reads them again. */
 	public fun clearMemory() {
 		memory.clear()
 	}

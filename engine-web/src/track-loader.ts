@@ -66,44 +66,26 @@ export class TrackLoader {
 
 		if (current !== this.ctx.token || signal.aborted) return;
 
-		this.fetchLater(order, download, current, signal);
+		if (order.partFiles) {
+			const failed = this.fontFailure(current, signal);
+			let pending = Promise.resolve();
+
+			this.ctx.added = (events) => {
+				pending = pending.then(async () => {
+					if (signal.aborted) return;
+
+					const urls = order.part(events);
+
+					if (!urls) return;
+
+					await download(urls.map((url) => ({ kind: 'font', url })));
+				}).catch(failed);
+			};
+		}
 
 		if (this.ctx.fontFiles.length) return;
 
 		this.notifyFonts(current);
-	}
-
-	// Fonts of later parts, and fonts that were not due yet, load one run after another.
-	private fetchLater(order: FontOrder, download: (files: AssetRef[]) => Promise<Font[]>,
-		current: number, signal: AbortSignal) {
-		const failed = this.fontFailure(current, signal);
-		let pending = Promise.resolve();
-
-		const queue = (files: () => AssetRef[]) => {
-			pending = pending.then(async () => {
-				if (signal.aborted) return;
-
-				await download(files());
-			}).catch(failed);
-		};
-
-		if (order.partFiles) {
-			this.ctx.added = (events) =>
-				queue(() => (order.part(events) ?? []).map((url) => ({ kind: 'font', url })));
-
-			return;
-		}
-
-		this.ctx.moved = () => {
-			const files = order.wake();
-
-			if (files.length) {
-				queue(() => files);
-			}
-		};
-
-		// The position may have moved while the first run was on its way.
-		this.ctx.moved();
 	}
 
 	private async installFont(current: number, signal: AbortSignal, font: Font) {

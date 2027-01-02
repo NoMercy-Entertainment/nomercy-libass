@@ -40,9 +40,6 @@ export class FontOrder {
 	readonly families = new Map<string, Set<string>>();
 	readonly required = new Map<string, string>();
 	partFiles?: (names: string[]) => string[];
-	/** Files no line needs yet, by address. */
-	readonly deferred = new Map<string, AssetRef>();
-	private checked: { second: number; plan: readonly PlannedRange[] } | undefined;
 	private start = 1;
 	private end = 2;
 	private style = 3;
@@ -178,38 +175,6 @@ export class FontOrder {
 		return earliest;
 	}
 
-	// The deferred files the position calls for now. Looked at once a second of playback.
-	wake(): AssetRef[] {
-		const second = Math.floor(this.position.fontTimeMs / 1000);
-		const { plan } = this.position;
-
-		if (!this.deferred.size || (this.checked?.second === second && this.checked.plan === plan))
-			return [];
-
-		this.checked = { second, plan };
-		const due = [...this.deferred.values()].filter((ref) => this.priority(ref.url) < Infinity);
-
-		due.forEach((ref) => this.deferred.delete(ref.url));
-
-		return due;
-	}
-
-	// Parts arrive just ahead of playback and keep only the first use, so nothing waits there.
-	private defer(refs: AssetRef[], pending: { index: number; rank: number }[]) {
-		if (this.partFiles || pending.at(-1)?.rank !== Infinity)
-			return false;
-
-		for (const item of pending) {
-			const ref = refs[item.index];
-
-			if (ref) {
-				this.deferred.set(ref.url, ref);
-			}
-		}
-
-		return true;
-	}
-
 	// Reconsider only unclaimed slots. No seek can duplicate an in-flight request.
 	slots(refs: AssetRef[]) {
 		if (!this.families.size)
@@ -235,14 +200,7 @@ export class FontOrder {
 				pending.sort((left, right) => right.rank - left.rank || right.index - left.index);
 			}
 
-			if (this.defer(refs, pending))
-				return undefined;
-
-			const index = pending.pop()?.index;
-
-			this.deferred.delete(refs[index ?? -1]?.url ?? '');
-
-			return index;
+			return pending.pop()?.index;
 		};
 	}
 }

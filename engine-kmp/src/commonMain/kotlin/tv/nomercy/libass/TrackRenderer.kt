@@ -68,7 +68,6 @@ public interface TrackRenderer :
 
 	public suspend fun fontsFor(track: TrackInput): List<AssetRef>
 
-	/** Drops what the cache holds in memory, so the next load reads each file again. */
 	public suspend fun clearMemory() {}
 
 	public suspend fun close()

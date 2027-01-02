@@ -39,7 +39,6 @@ SCENE_SECONDS = 180
 
 
 def video_command(count, video, scene=None, scene_start=0, tone=False):
-    """The FFmpeg call: test pattern, an optional permitted scene over it, optional tone."""
     inputs = ['-f', 'lavfi', '-i', f'testsrc2=size={W}x{H}:rate=24000/1001']
     chain = '[0:v]'
     if scene:

@@ -191,7 +191,6 @@ internal class ScriptFonts {
 	var faces: List<SelectedFace> = emptyList()
 		private set
 
-	// One libass message: a letter no font has, or the face it picked.
 	fun hear(message: String) {
 		missingCharacter(message)?.let(::miss)
 		val face = selectedFace(message) ?: return

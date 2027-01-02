@@ -44,7 +44,6 @@ export class FrameRequests {
 
 		this.paused = sample.rate === 0;
 		this.ctx.fontTimeMs = sample.mediaTimeMs;
-		this.ctx.moved?.();
 
 		if (!this.busy)
 			return this.start(sample, force);

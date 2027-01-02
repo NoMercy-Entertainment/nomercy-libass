@@ -62,21 +62,13 @@ internal class Assets(
 	private val options: LibassEngineOptions = LibassEngineOptions(),
 	private val report: (RendererError) -> Unit,
 ) {
-	// The run that left files for later keeps its budget and what it already has.
-	private class Later(
-		val order: FontOrder,
-		val batch: FontBatch,
-	)
-
 	private val limits = options.limits()
 	private val cache = FontMemory(limits.maxFontBytes)
 	private val key: (String) -> String = options.cacheKey ?: { it }
-	private var later: Later? = null
 	var files: List<String> = emptyList()
 		private set
 
 	fun close() {
-		forgetLater()
 		files = emptyList()
 		clearMemory()
 	}
@@ -84,21 +76,6 @@ internal class Assets(
 	fun clearMemory() {
 		cache.clear()
 		disk?.clearMemory()
-	}
-
-	fun forgetLater() {
-		later = null
-	}
-
-	// The deferred files the position calls for now.
-	fun due(): List<AssetRef> = later?.order?.wake().orEmpty()
-
-	// Loads files that were deferred, and names the ones that reached the renderer.
-	suspend fun loadLater(refs: List<AssetRef>): List<String> {
-		val batch = later?.batch ?: return emptyList()
-		val before = batch.attached.size
-		consume(refs.iterator(), batch)
-		return batch.attached.drop(before)
 	}
 
 	// Start the warning clock only after the script can draw. Keep the
@@ -109,8 +86,7 @@ internal class Assets(
 		attach: (String, ByteArray) -> Unit,
 		active: () -> Boolean,
 	) = coroutineScope {
-		forgetLater()
-		val order = FontOrder(position, timed = track.source !is TrackSource.Header)
+		val order = FontOrder(position)
 		var warning: Job? = null
 		try {
 			val resolved =
@@ -244,7 +220,6 @@ internal class Assets(
 			workers.forEach { it.await() }
 			batch.checkActive()
 			files = batch.attached
-			later = order?.takeIf { it.deferred.isNotEmpty() }?.let { Later(it, batch) }
 			batch.result
 		}
 

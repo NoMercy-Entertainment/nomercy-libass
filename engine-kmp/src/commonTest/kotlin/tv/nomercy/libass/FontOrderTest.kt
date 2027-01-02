@@ -64,9 +64,8 @@ class FontOrderTest {
 			val engine = engine(files)
 			try {
 				val sources = FontSources("/fonts.json", files.map { "/$it.ttf" })
-				// SUBS-23: the ending is three minutes away, so its font waits.
-				assertEquals(faces.size - 1, engine.loadTrack(input.copy(fonts = sources)).fontsNow)
-				assertEquals(listOf("Intro", "Dialogue", "Script", "Signs"), calls)
+				assertEquals(faces.size, engine.loadTrack(input.copy(fonts = sources)).fontsNow)
+				assertEquals(listOf("Intro", "Dialogue", "Script", "Signs", "Credits"), calls)
 			} finally {
 				engine.close()
 			}
@@ -80,7 +79,7 @@ class FontOrderTest {
 				val sources = FontSources("/fonts.json", listOf("/Unlisted.ttf"))
 				engine.loadTrack(input.copy(fonts = sources))
 				assertEquals("Intro", calls.first())
-				assertTrue(calls.indexOf("Unlisted") in 0..<calls.indexOf("Script"), "$calls")
+				assertTrue(calls.indexOf("Unlisted") < calls.indexOf("Credits"), "$calls")
 			} finally {
 				engine.close()
 			}
@@ -110,26 +109,19 @@ class FontOrderTest {
 			try {
 				engine.setPlan(listOf(PlannedRange(1, 6000)))
 				engine.loadTrack(input.copy(source = TrackSource.Text(script.replace("0:00:00.00", "0:00:01.00"))))
-				// SUBS-23: a skipped opening and a late ending both wait.
-				assertEquals(listOf("Dialogue", "Script", "Signs"), calls)
+				assertEquals(listOf("Dialogue", "Script", "Signs", "Credits", "Intro"), calls)
 			} finally {
 				engine.close()
 			}
 		}
 
 	@Test
-	fun aLateFontIsAskedForOnlyOnceARenderComesWithinItsWindow() =
+	fun everyNamedFontIsFetchedAfterTheStartWithoutARenderUrgentOnesFirst() =
 		runTest {
 			val engine = engine()
 			try {
 				engine.loadTrack(input)
-				engine.render(PresentationTime(59_000, 0.0, 1))
-				testScheduler.runCurrent()
-				assertEquals(listOf("Intro", "Dialogue", "Script", "Signs"), calls)
-				engine.render(PresentationTime(61_000, 0.0, 1))
-				testScheduler.runCurrent()
-				assertEquals("Credits", calls.last())
-				assertEquals(faces.size, calls.size)
+				assertEquals(listOf("Intro", "Dialogue", "Script", "Signs", "Credits"), calls)
 				assertTrue("credits.ttf" in engine.stats().fontFiles, "${engine.stats().fontFiles}")
 			} finally {
 				engine.close()

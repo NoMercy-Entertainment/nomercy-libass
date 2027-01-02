@@ -132,7 +132,6 @@ def compare(name, rate, matrix):
         raise ValueError(f"{name}: wrong frame count")
     failed = maximum = 0
     moving = False
-    # libmpv's own frames, so the browser can be compared with them directly.
     packer, packed = zlib.compressobj(), []
     with ExitStack() as stack:
         capture = Capture(bind, check, width, height)

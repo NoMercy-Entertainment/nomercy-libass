@@ -54,7 +54,6 @@ public class LibassEngine(
 			limits,
 		)
 	private val assets = Assets(fetch, cache, output.fontPosition, options, ::report)
-	private val late = LateFonts(assets, { loadedFonts = loadedFonts + it }, ::report)
 	private val loads = PendingFetches()
 	private val inspections = PendingFetches()
 	private var installed = false
@@ -171,8 +170,6 @@ public class LibassEngine(
 		if (status == RendererState.Closed) return
 		token++
 		loads.cancelAll()
-		late.close()
-		assets.forgetLater()
 		output.fontPosition.at = 0L
 		output.invalidate()
 		model = null
@@ -217,7 +214,6 @@ public class LibassEngine(
 		clearBeforeUse = !replacing
 		val current = token
 		status = RendererState.Loading
-		late.open(currentCoroutineContext())
 		return runCatching { loads.run { load(track, current) } }.getOrElse { cause -> fail(current, cause) }
 	}
 
@@ -237,8 +233,6 @@ public class LibassEngine(
 		currentCoroutineContext().ensureActive()
 		requireCurrent(current)
 		loadedFonts = loadedFonts + assets.files
-		// The position may have moved while the first run was on its way.
-		late.fetchDue()
 		return LoadResult(token, model?.events ?: 0, fontCount)
 	}
 
@@ -307,10 +301,7 @@ public class LibassEngine(
 	override fun setTargetFps(fps: Double?): Unit = configure { it.setTargetFps(fps) }
 
 	override suspend fun render(time: PresentationTime): RenderedFrame =
-		draw(time).also {
-			native.unshippedLetterErrors(time.mediaTimeMs).forEach(::report)
-			late.fetchDue()
-		}
+		draw(time).also { native.unshippedLetterErrors(time.mediaTimeMs).forEach(::report) }
 
 	private fun draw(time: PresentationTime): RenderedFrame =
 		runCatching { output.render(token, model, time) }.getOrElse { cause ->

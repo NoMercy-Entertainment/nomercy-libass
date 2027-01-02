@@ -13,7 +13,6 @@ export interface TrackRenderer {
 	render(time: PresentationTime, force?: boolean): Promise<RenderedFrame>;
 	fontsFor(track: TrackInput): Promise<AssetRef[]>;
 	stats(): RendererStats;
-	/** Drops what the store holds in memory, so the next load reads each file again. */
 	clearMemory?(): Promise<void>;
 	state(): RendererState;
 	on<E extends keyof RendererEvents>(event: E, handler: RendererEvents[E]): Unsubscribe;
@@ -135,16 +134,15 @@ export type RendererStats = {
 	fonts: number;
 	/** File names acknowledged by the renderer for this track, in attachment order. */
 	readonly fontFiles?: readonly string[];
-	/** The face libass picked for each requested family of this track. */
 	readonly selectedFaces?: readonly SelectedFace[];
 	frames: number;
 };
 
 export type SelectedFace = {
-	family: string; // as the style or override names it
+	family: string;
 	weight: number;
 	italic: boolean;
-	face: string; // PostScript name of the face that draws it
+	face: string;
 };
 
 export type DiagnosticEvent = { code: string };
@@ -163,7 +161,6 @@ export type LibassEngineOptions = {
 	workerUrl?: URL; // left out: the worker shipped next to the package
 	fetch?: RendererFetch; // left out: globalThis.fetch
 	storage?: RendererStorage; // left out: memoryStorage()
-	// The name a file is stored under, for signed addresses. Left out: the address itself.
 	cacheKey?: (url: string) => string;
 	targetFps?: number; // left out: no user cap; the derived cap (video rate x speed, display refresh) applies (13.1)
 	governor?: GovernorOptions; // left out: contract/governor.json
@@ -185,10 +182,9 @@ export interface RendererStorage {
 	// Optional, so an existing store keeps working.
 	list?(): Promise<readonly StoredFile[]>;
 	delete?(url: string): Promise<void>;
-	clearMemory?(): Promise<void>; // a store on disk keeps its files
+	clearMemory?(): Promise<void>;
 }
 
-/** One stored subtitle, font or manifest file. A subtitle and a manifest have no faces. */
 export type StoredFile = {
 	url: string;
 	size: number;

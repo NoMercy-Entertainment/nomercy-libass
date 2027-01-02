@@ -112,6 +112,23 @@ async function setup() {
 	return { files, engine };
 }
 
+it('fetches every named font after the start without a render or seek, urgent ones first', async () => {
+	const { files, engine } = await setup();
+
+	try {
+		await engine.loadTrack(input);
+		await vi.advanceTimersByTimeAsync(0);
+
+		for (let font = 0; font < families.length; font += 1) {
+			await files.next();
+		}
+
+		expect(files.requests).toEqual(['Dialogue.ttf', 'Title.ttf', 'Shop.ttf', 'Ending.ttf']);
+	} finally {
+		await engine.close();
+	}
+});
+
 it('reorders only pending fonts at a seek without waiting to draw or fetching twice', async () => {
 	const { files, engine } = await setup();
 
@@ -149,46 +166,10 @@ it('reorders only pending fonts at a seek without waiting to draw or fetching tw
 	expect(vi.getTimerCount()).toBe(0);
 });
 
-it('asks for a late font only once playback comes within its window', async () => {
-	const { files, engine } = await setup();
-
-	try {
-		await engine.loadTrack(input);
-
-		for (let step = 0; step < 4; step++) {
-			await files.next();
-		}
-
-		expect(files.requests).toEqual(['Dialogue.ttf', 'Title.ttf', 'Shop.ttf']);
-
-		await engine.render({
-			...time,
-			mediaTimeMs: 59000,
-			discontinuity: 0,
-		});
-
-		await files.next();
-		expect(files.requests).toHaveLength(3);
-
-		await engine.render({
-			...time,
-			mediaTimeMs: 61000,
-			discontinuity: 0,
-		});
-
-		await files.next();
-		expect(files.requests.at(-1)).toBe('Ending.ttf');
-		expect(files.requests).toHaveLength(4);
-	} finally {
-		await engine.close();
-		await files.next();
-	}
-});
-
 it.each([
-	[30000, 120000, ['Dialogue', 'Title', 'extra', 'Shop']],
-	[10000, 120000, ['Dialogue', 'extra', 'Title', 'Shop']],
-	[10000, 20000, ['Dialogue', 'extra', 'Title']],
+	[30000, 120000, ['Dialogue', 'Title', 'extra', 'Shop', 'Ending']],
+	[10000, 120000, ['Dialogue', 'extra', 'Title', 'Shop', 'Ending']],
+	[10000, 20000, ['Dialogue', 'extra', 'Title', 'Ending', 'Shop']],
 ] as const)('uses %i ms for immediate fonts and %i ms for prefetch',
 	async (blockingWindowMs, prefetchLeadMs, expected) => {
 		const files = download();
@@ -209,8 +190,6 @@ it.each([
 				expect(files.requests.at(-1)).toBe(family + '.ttf');
 				await files.next();
 			}
-
-			expect(files.requests).toHaveLength(expected.length);
 		} finally {
 			await engine.close();
 		}

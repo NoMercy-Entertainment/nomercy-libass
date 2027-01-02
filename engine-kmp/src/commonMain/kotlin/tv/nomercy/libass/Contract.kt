@@ -87,17 +87,15 @@ public data class RendererStats(
 	val generation: Long,
 	val fonts: Int,
 	val frames: Long,
-	/** File names of the fonts loaded for this track. */
 	val fontFiles: List<String> = emptyList(),
-	/** The face libass picked for each requested family of this track. */
 	val selectedFaces: List<SelectedFace> = emptyList(),
 )
 
 public data class SelectedFace(
-	val family: String, // as the style or override names it
+	val family: String,
 	val weight: Int,
 	val italic: Boolean,
-	val face: String, // PostScript name of the face that draws it
+	val face: String,
 )
 
 public fun interface RendererFetch {

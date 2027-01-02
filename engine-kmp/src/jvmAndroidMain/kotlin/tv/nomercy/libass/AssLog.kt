@@ -38,7 +38,6 @@ private const val MESSAGE_BYTES = 1024
 
 private val cFormat: CFormat by lazy { Native.load(Platform.C_LIBRARY_NAME, CFormat::class.java) }
 
-// Prints what libass would print itself, and hands each line to the listener.
 internal class AssLog(
 	private val heard: (String) -> Unit,
 ) : AssMessages {

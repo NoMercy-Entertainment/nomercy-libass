@@ -13,7 +13,6 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-// A second line on screen in another family, as a decorative effect layer is.
 private const val EFFECT_LINE =
 	"Dialogue: 1,0:00:01.00,0:00:05.00,Skeleton,,0,0,0,,{\\an8\\fn$SANS_FAMILY}Effect\n"
 

@@ -45,8 +45,6 @@ export class EngineContext {
 	// Set for a track that comes in parts: its lines, and who reads the new ones.
 	held: HeldEvents | undefined;
 	added: ((events: readonly TrackEvent[]) => void) | undefined;
-	// Told when the position or the plan changes, while fonts still wait.
-	moved: (() => void) | undefined;
 	// One family can hold two faces: its own, and a fallback for a letter it lacks.
 	readonly faces = new Map<string, SelectedFace>();
 	recovering = false;
@@ -152,7 +150,6 @@ export class EngineContext {
 		this.missing = undefined;
 		this.held = undefined;
 		this.added = undefined;
-		this.moved = undefined;
 		this.faces.clear();
 		this.recovery = undefined;
 		this.recovering = false;

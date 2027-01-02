@@ -8,7 +8,6 @@
 
 package tv.nomercy.libass
 
-/** Font bytes kept between tracks when there is no disk cache; the oldest goes first. */
 internal class FontMemory(
 	private val maxBytes: Int,
 ) {

@@ -226,9 +226,6 @@ export class Assets {
 
 		await Promise.all(Array.from({ length: Math.min(queue.length, parallel) }, next));
 
-		// A file that is not due yet stays open for the run that will want it.
-		order?.deferred.forEach((ref) => batch.unclaim(ref.url));
-
 		for (const error of batch.missing(order)) {
 			if (signal.aborted) break;
 
