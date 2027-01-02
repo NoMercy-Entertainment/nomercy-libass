@@ -38,6 +38,17 @@ class EpisodeCounterTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             select(original, stamped, [400])
 
+    def test_pattern_shows_a_permitted_scene_for_three_minutes_with_sound(self):
+        build = pattern['video_command']
+        plain = build(10, 'out.mp4')
+        self.assertIn('-an', plain)
+        self.assertEqual(plain.count('-i'), 1)
+        full = build(10, 'out.mp4', scene='scene.mp4', scene_start=60, tone=True)
+        self.assertEqual(full.count('-i'), 3)
+        self.assertNotIn('-an', full)
+        self.assertIn('2:a', full)
+        self.assertIn("between(t,60,240)", full[full.index('-filter_complex') + 1])
+
     def test_both_reported_pictures_must_actually_come_from_the_queue(self):
         check = profile['check_transition']
         a, b = [dict(time_ms=str(ms), replayed='true') for ms in (120995, 121037)]

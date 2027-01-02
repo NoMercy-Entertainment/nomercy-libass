@@ -48,6 +48,10 @@ remove the counter. Both tracks retain the ASS sizes. Font substitution
 can change glyph widths. The original source recipe without `--pattern`
 uses real media, audio and fonts.
 
+Add `--scene CLIP --scene-start SECONDS` to show a clip you may use for up
+to three minutes, with the test pattern everywhere else. `--tone` adds a
+simulated sound track. Cue times stay those of the subtitle track.
+
 ## Renderer replay on Android
 
 Use an authorized test device and the Android device test APK built from

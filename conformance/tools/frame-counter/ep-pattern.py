@@ -35,11 +35,36 @@ def frame_count(path):
     return count
 
 
+SCENE_SECONDS = 180
+
+
+def video_command(count, video, scene=None, scene_start=0, tone=False):
+    """The FFmpeg call: test pattern, an optional permitted scene over it, optional tone."""
+    inputs = ['-f', 'lavfi', '-i', f'testsrc2=size={W}x{H}:rate=24000/1001']
+    chain = '[0:v]'
+    if scene:
+        inputs += ['-itsoffset', str(scene_start), '-t', str(SCENE_SECONDS), '-i', str(Path(scene).resolve())]
+        chain = (f'[1:v]scale={W}:{H}[scene];[0:v][scene]overlay=eof_action=pass:'
+                 f"enable='between(t,{scene_start},{scene_start + SCENE_SECONDS})',")
+    sound = ['-an']
+    if tone:
+        inputs += ['-f', 'lavfi', '-i', 'sine=frequency=440:beep_factor=4:sample_rate=48000']
+        sound = ['-map', f'{2 if scene else 1}:a', '-c:a', 'aac', '-shortest']
+    return ['ffmpeg', '-v', 'error', *inputs,
+            '-filter_complex', chain + stamp_filter(redundant=True) + '[out]', '-map', '[out]', *sound,
+            '-frames:v', str(count), '-c:v', 'libx264', '-preset', 'veryfast',
+            '-crf', '25', '-bf', '0', '-pix_fmt', 'yuv420p', '-fps_mode', 'passthrough',
+            '-video_track_timescale', '24000', video]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('inputs', type=Path)
     parser.add_argument('out', type=Path)
     parser.add_argument('--seconds', type=int, default=0, help='0 = whole fixture')
+    parser.add_argument('--scene', type=Path, help=f'a clip you may use; at most {SCENE_SECONDS} seconds are shown')
+    parser.add_argument('--scene-start', type=int, default=0, help='second of the timeline the clip starts at')
+    parser.add_argument('--tone', action='store_true', help='add a simulated sound track')
     args = parser.parse_args()
     count = frame_count(args.inputs / 'frames.csv')
     if args.seconds < 0:
@@ -57,12 +82,8 @@ def main():
                         out / 'unstamped.ass', out / 'fonts'], check=True)
         shutil.copyfile(free / 'arimo_regular.ttf', Path(work) / 'font.ttf')
         video = out / 'fixture.mp4'
-        subprocess.run([
-            'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={W}x{H}:rate=24000/1001',
-            '-vf', stamp_filter(redundant=True), '-frames:v', str(count), '-an', '-c:v', 'libx264', '-preset', 'veryfast',
-            '-crf', '25', '-bf', '0', '-pix_fmt', 'yuv420p', '-fps_mode', 'passthrough',
-            '-video_track_timescale', '24000', video,
-        ], cwd=work, check=True)
+        command = video_command(count, video, args.scene, args.scene_start, args.tone)
+        subprocess.run(command, cwd=work, check=True)
     pts, (num, den) = packet_pts(video)
     if len(pts) != count or any(p * num * 24000 != i * 1001 * den for i, p in enumerate(pts)):
         sys.exit('Encoded timestamps differ from the zero-based manifest')
