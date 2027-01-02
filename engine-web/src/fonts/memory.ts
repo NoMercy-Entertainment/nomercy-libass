@@ -46,7 +46,11 @@ class MemoryFiles {
 
 	list() {
 		return [...this.files].map(([url, { asset }]) =>
-			({ url, size: asset.bytes.length, faces: asset.faces }));
+			({
+				url,
+				size: asset.bytes.length,
+				faces: asset.faces,
+			}));
 	}
 
 	clear() {

@@ -89,10 +89,14 @@ export class FontBatch {
 
 	* missing(order?: FontOrder) {
 		const needed = new Map(order?.required);
+		const found = (url: string) =>
+			order?.families.get(url)?.forEach((family) => needed.delete(family));
+
+		this.available.forEach(found);
 
 		// A deferred file is not missing: nothing asked for it yet.
-		for (const url of [...this.available, ...order?.deferred.keys() ?? []]) {
-			order?.families.get(url)?.forEach((family) => needed.delete(family));
+		for (const url of order?.deferred.keys() ?? []) {
+			found(url);
 		}
 
 		// A direct file or collection can provide a name absent from the manifest.

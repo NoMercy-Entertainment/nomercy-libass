@@ -187,10 +187,13 @@ it('lists stored subtitle and font files and deletes one by its address', async 
 it('reads a font again after the engine cleared the memory', async () => {
 	const face = await fontBytes();
 	const fetch = vi.fn(async () => face.slice());
-	const engine = await createLibassEngine({ fetch });
+	const storage = memoryStorage(face.length);
+	const engine = await createLibassEngine({ fetch, storage });
+
 	const load = async () => {
 		await engine.loadTrack({ ...track, fonts: { urls: ['primary.ttf'] } });
-		await vi.advanceTimersByTimeAsync(0);
+		// The load resolves before its font is checked and stored.
+		await vi.waitFor(async () => expect(await storage.list?.()).toHaveLength(1));
 	};
 
 	await load();

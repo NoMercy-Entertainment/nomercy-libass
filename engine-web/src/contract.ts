@@ -189,7 +189,11 @@ export interface RendererStorage {
 }
 
 /** One stored subtitle, font or manifest file. A subtitle and a manifest have no faces. */
-export type StoredFile = { url: string; size: number; faces: readonly FaceRecord[] };
+export type StoredFile = {
+	url: string;
+	size: number;
+	faces: readonly FaceRecord[];
+};
 
 export type FontId = {
 	hash: string;

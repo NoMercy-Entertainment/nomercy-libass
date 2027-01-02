@@ -78,6 +78,7 @@ export class TrackLoader {
 		current: number, signal: AbortSignal) {
 		const failed = this.fontFailure(current, signal);
 		let pending = Promise.resolve();
+
 		const queue = (files: () => AssetRef[]) => {
 			pending = pending.then(async () => {
 				if (signal.aborted) return;

@@ -160,10 +160,22 @@ it('asks for a late font only once playback comes within its window', async () =
 		}
 
 		expect(files.requests).toEqual(['Dialogue.ttf', 'Title.ttf', 'Shop.ttf']);
-		await engine.render({ ...time, mediaTimeMs: 59000, discontinuity: 0 });
+
+		await engine.render({
+			...time,
+			mediaTimeMs: 59000,
+			discontinuity: 0,
+		});
+
 		await files.next();
 		expect(files.requests).toHaveLength(3);
-		await engine.render({ ...time, mediaTimeMs: 61000, discontinuity: 0 });
+
+		await engine.render({
+			...time,
+			mediaTimeMs: 61000,
+			discontinuity: 0,
+		});
+
 		await files.next();
 		expect(files.requests.at(-1)).toBe('Ending.ttf');
 		expect(files.requests).toHaveLength(4);
