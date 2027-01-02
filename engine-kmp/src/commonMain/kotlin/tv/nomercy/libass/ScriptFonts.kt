@@ -167,8 +167,8 @@ internal fun missingCharacter(message: String): MissingCharacter? =
 private val selection = Regex("""^fontselect: \((.*), (\d+), (\d+)\) -> .*, -?\d+, (.*)$""")
 
 internal fun selectedFace(message: String): SelectedFace? =
-	selection.find(message)?.destructured?.let { (family, weight, italic, face) ->
-		SelectedFace(family, weight.toInt(), italic != "0", face)
+	selection.find(message)?.groupValues?.let { parts ->
+		SelectedFace(family = parts[1], weight = parts[2].toInt(), italic = parts[3] != "0", face = parts[4])
 	}
 
 /**

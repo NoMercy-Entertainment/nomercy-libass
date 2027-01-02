@@ -49,13 +49,8 @@ public interface TrackFeed {
 	public suspend fun clearEvents()
 }
 
-public interface TrackRenderer :
-	RendererStatus,
-	TrackFeed {
-	public suspend fun loadTrack(track: TrackInput): LoadResult
-
-	public suspend fun clearTrack()
-
+/** What a host may change while a track is open. */
+public interface RendererSettings {
 	public fun setSurface(surface: Surface)
 
 	public fun setFontScale(scale: Double)
@@ -63,6 +58,15 @@ public interface TrackRenderer :
 	public fun setPlan(ranges: List<PlannedRange>)
 
 	public fun setTargetFps(fps: Double? = null)
+}
+
+public interface TrackRenderer :
+	RendererStatus,
+	RendererSettings,
+	TrackFeed {
+	public suspend fun loadTrack(track: TrackInput): LoadResult
+
+	public suspend fun clearTrack()
 
 	public suspend fun render(time: PresentationTime): RenderedFrame
 
