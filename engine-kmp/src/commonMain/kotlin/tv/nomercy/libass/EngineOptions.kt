@@ -32,6 +32,8 @@ public data class FontTimingOptions(
 public data class LibassEngineOptions(
 	val governor: GovernorOptions = GovernorOptions(),
 	val fontTiming: FontTimingOptions = FontTimingOptions(),
+	/** The name a file is stored under, for signed addresses. Left out: the address itself. */
+	val cacheKey: ((String) -> String)? = null,
 )
 
 internal fun LibassEngineOptions.limits(): GovernorOptions =

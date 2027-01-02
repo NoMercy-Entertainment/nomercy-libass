@@ -64,8 +64,9 @@ class FontOrderTest {
 			val engine = engine(files)
 			try {
 				val sources = FontSources("/fonts.json", files.map { "/$it.ttf" })
-				assertEquals(faces.size, engine.loadTrack(input.copy(fonts = sources)).fontsNow)
-				assertEquals(listOf("Intro", "Dialogue", "Script", "Signs", "Credits"), calls)
+				// SUBS-23: the ending is three minutes away, so its font waits.
+				assertEquals(faces.size - 1, engine.loadTrack(input.copy(fonts = sources)).fontsNow)
+				assertEquals(listOf("Intro", "Dialogue", "Script", "Signs"), calls)
 			} finally {
 				engine.close()
 			}
@@ -79,7 +80,7 @@ class FontOrderTest {
 				val sources = FontSources("/fonts.json", listOf("/Unlisted.ttf"))
 				engine.loadTrack(input.copy(fonts = sources))
 				assertEquals("Intro", calls.first())
-				assertTrue(calls.indexOf("Unlisted") < calls.indexOf("Credits"), "$calls")
+				assertTrue(calls.indexOf("Unlisted") in 0..<calls.indexOf("Script"), "$calls")
 			} finally {
 				engine.close()
 			}
@@ -109,7 +110,51 @@ class FontOrderTest {
 			try {
 				engine.setPlan(listOf(PlannedRange(1, 6000)))
 				engine.loadTrack(input.copy(source = TrackSource.Text(script.replace("0:00:00.00", "0:00:01.00"))))
-				assertEquals(listOf("Dialogue", "Script", "Signs", "Credits", "Intro"), calls)
+				// SUBS-23: a skipped opening and a late ending both wait.
+				assertEquals(listOf("Dialogue", "Script", "Signs"), calls)
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun aLateFontIsAskedForOnlyOnceARenderComesWithinItsWindow() =
+		runTest {
+			val engine = engine()
+			try {
+				engine.loadTrack(input)
+				engine.render(PresentationTime(59_000, 0.0, 1))
+				testScheduler.runCurrent()
+				assertEquals(listOf("Intro", "Dialogue", "Script", "Signs"), calls)
+				engine.render(PresentationTime(61_000, 0.0, 1))
+				testScheduler.runCurrent()
+				assertEquals("Credits", calls.last())
+				assertEquals(faces.size, calls.size)
+				assertTrue("credits.ttf" in engine.stats().fontFiles, "${engine.stats().fontFiles}")
+			} finally {
+				engine.close()
+			}
+		}
+
+	@Test
+	fun aSignedAddressIsReadOnceUntilTheMemoryIsCleared() =
+		runTest {
+			val options = LibassEngineOptions(cacheKey = { it.substringBefore('?') })
+			val engine =
+				LibassEngine(RecordingRenderer(), options = options) { url, _ ->
+					calls += url
+					fontWithNames("Intro", "Intro")
+				}
+
+			suspend fun load(token: String) =
+				engine.loadTrack(input.copy(fonts = FontSources(urls = listOf("/Intro.ttf?token=$token"))))
+			try {
+				load("a")
+				load("b")
+				assertEquals(listOf("/Intro.ttf?token=a"), calls)
+				engine.clearMemory()
+				load("c")
+				assertEquals(listOf("/Intro.ttf?token=a", "/Intro.ttf?token=c"), calls)
 			} finally {
 				engine.close()
 			}

@@ -135,4 +135,19 @@ class ScriptFontsTest {
 
 		assertEquals(MissingCharacter(0x2B74, "Arial"), found)
 	}
+
+	@Test
+	fun listsTheFaceLibassPickedUntilTheFontsChange() {
+		val fonts = ScriptFonts()
+		val line = "fontselect: (Arial, 700, 100) -> /fonts/sample.ttf, 0, SampleSans-Bold"
+
+		fonts.hear(line)
+		fonts.hear(line)
+
+		assertEquals(listOf(SelectedFace("Arial", 700, true, "SampleSans-Bold")), fonts.faces)
+
+		fonts.clear()
+
+		assertTrue(fonts.faces.isEmpty())
+	}
 }

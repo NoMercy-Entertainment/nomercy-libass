@@ -24,6 +24,8 @@ internal interface ScriptFontRenderer {
 
 	// Letters no font has, each once.
 	fun takeUnshippedLetters(): List<MissingCharacter>
+
+	fun selectedFaces(): List<SelectedFace>
 }
 
 private class Block(
@@ -161,6 +163,14 @@ internal fun chineseLetter(
 internal fun missingCharacter(message: String): MissingCharacter? =
 	glyphMessage.find(message)?.destructured?.let { (code, font) -> MissingCharacter(code.toInt(HEX), font) }
 
+// "fontselect: (family, weight, italic) -> file or name, index, PostScript name"
+private val selection = Regex("""^fontselect: \((.*), (\d+), (\d+)\) -> .*, -?\d+, (.*)$""")
+
+internal fun selectedFace(message: String): SelectedFace? =
+	selection.find(message)?.destructured?.let { (family, weight, italic, face) ->
+		SelectedFace(family, weight.toInt(), italic != "0", face)
+	}
+
 /**
  * Which shipped fonts the missing letters call for. libass reports from inside a
  * renderer call, so the renderer's own confinement or lock guards this.
@@ -175,6 +185,23 @@ internal class ScriptFonts {
 	private var builtInGiven = false
 
 	val waiting: Boolean get() = pending.isNotEmpty()
+
+	// Replaced, never changed in place, so any thread may read it.
+	@kotlin.concurrent.Volatile
+	var faces: List<SelectedFace> = emptyList()
+		private set
+
+	// One libass message: a letter no font has, or the face it picked.
+	fun hear(message: String) {
+		missingCharacter(message)?.let(::miss)
+		val face = selectedFace(message) ?: return
+		if (face !in faces) faces = faces + face
+	}
+
+	// libass picks every face again once a font arrives.
+	fun forgetFaces() {
+		faces = emptyList()
+	}
 
 	// Call for every report. A letter still missing after a font moves on to the next one.
 	fun miss(missing: MissingCharacter) {
@@ -223,5 +250,6 @@ internal class ScriptFonts {
 		warned.clear()
 		unshipped.clear()
 		builtInGiven = false
+		forgetFaces()
 	}
 }

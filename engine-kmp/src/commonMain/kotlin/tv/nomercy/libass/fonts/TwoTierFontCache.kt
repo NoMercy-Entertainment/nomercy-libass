@@ -13,6 +13,13 @@ import okio.Path
 import tv.nomercy.libass.AssRenderer
 import tv.nomercy.libass.TtfNameParser
 
+/** One stored font, as [TwoTierFontCache.list] names it. */
+public data class StoredFile(
+	val url: String,
+	val size: Long,
+	val families: List<String>,
+)
+
 // Fonts, kept in memory and on disk, keyed by what is in them.
 //
 // An anime series ships the same three fonts attached to every episode. Keyed by
@@ -36,17 +43,39 @@ public class TwoTierFontCache(
 	// L1: the resolved family for a font already looked at this session.
 	private val memory: MutableMap<String, List<String>> = mutableMapOf()
 
-	// What is on disk, by normalised display name.
+	// What is on disk, by normalized display name.
 	private val index: MutableMap<String, IndexEntry> = mutableMapOf()
 
 	// Content digests already handed to the current renderer.
 	private val registered: MutableSet<String> = mutableSetOf()
 
 	private class IndexEntry(
+		val url: String,
 		val path: Path,
 		val assName: String?,
 		var lastUsedMs: Long?,
 	)
+
+	/** Every stored font, also those a past run of the app left on disk. */
+	public fun list(): List<StoredFile> {
+		adoptOrphans()
+		return index.entries
+			.filter { files.exists(it.value.path) }
+			.map { StoredFile(it.value.url, files.size(it.value.path), memory[it.key] ?: listOf(it.value.url)) }
+	}
+
+	/** Removes a font by the address [list] names it with. A file two names share stays for the other. */
+	public fun delete(url: String) {
+		val key: String = normalize(url)
+		val entry = index.remove(key) ?: return
+		memory.remove(key)
+		if (index.values.none { it.path == entry.path }) files.delete(entry.path)
+	}
+
+	/** Drops what is held in memory; the files stay, and the next use reads them again. */
+	public fun clearMemory() {
+		memory.clear()
+	}
 
 	public fun put(
 		displayName: String,
@@ -56,8 +85,8 @@ public class TwoTierFontCache(
 		if (bytes.isEmpty()) return
 
 		val path = files.put(displayName, bytes)
-		val key: String = normalise(displayName)
-		index[key] = IndexEntry(path, assName, lastUsedMs = null)
+		val key: String = normalize(displayName)
+		index[key] = IndexEntry(displayName, path, assName, lastUsedMs = null)
 		// Names only. The disk holds the bytes; a 23 MB face kept here as well
 		// is what filled a 190 MB TV heap.
 		memory[key] = canonicalFamilies(displayName, bytes, assName)
@@ -65,7 +94,7 @@ public class TwoTierFontCache(
 
 	/** The names a cached file answers to, without keeping its bytes. */
 	public fun namesOf(displayName: String): List<String>? {
-		val key: String = normalise(displayName)
+		val key: String = normalize(displayName)
 		val entry: IndexEntry = index[key] ?: return null
 		if (!files.exists(entry.path)) {
 			index.remove(key)
@@ -76,7 +105,7 @@ public class TwoTierFontCache(
 	}
 
 	public fun get(displayName: String): CachedFont? {
-		val key: String = normalise(displayName)
+		val key: String = normalize(displayName)
 
 		val entry: IndexEntry = index[key] ?: return null
 		if (!files.exists(entry.path)) {
@@ -100,11 +129,11 @@ public class TwoTierFontCache(
 		requiredFamilies: Set<String>,
 		nowMs: Long,
 	) {
-		val required = requiredFamilies.mapTo(mutableSetOf(), ::normalise)
+		val required = requiredFamilies.mapTo(mutableSetOf(), ::normalize)
 		for (name in index.keys.toList()) {
 			val loaded = if (name in memory) null else get(name)
 			val names = memory[name] ?: continue
-			if (required.isEmpty() || names.any { normalise(it) in required }) {
+			if (required.isEmpty() || names.any { normalize(it) in required }) {
 				registerFace(renderer, name, loaded, nowMs)
 			}
 		}
@@ -169,7 +198,7 @@ public class TwoTierFontCache(
 			if (bytes.isEmpty()) continue
 
 			val family = TtfNameParser.extractFontName(bytes, path.name.substringBefore('.'))
-			index[normalise(family)] = IndexEntry(path, assName = null, lastUsedMs = null)
+			index[normalize(family)] = IndexEntry(family, path, assName = null, lastUsedMs = null)
 		}
 	}
 
@@ -178,7 +207,7 @@ public class TwoTierFontCache(
 	// Case and surrounding space only. Anything cleverer — stripping weights,
 	// collapsing hyphens — would merge "Roboto Light" into "Roboto" and render
 	// half a show in the wrong weight.
-	private fun normalise(name: String): String = name.trim().lowercase()
+	private fun normalize(name: String): String = name.trim().lowercase()
 }
 
 private const val THIRTY_DAYS_MS = 30L * 24 * 60 * 60 * 1000

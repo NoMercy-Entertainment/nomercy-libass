@@ -27,7 +27,7 @@ internal class NativeAssSession(
 	val scripts = ScriptFonts()
 
 	// Held here: libass keeps only the native pointer to it.
-	private val messages = AssLog(scripts::miss)
+	private val messages = AssLog(scripts::hear)
 
 	init {
 		lib.assSetMessageCb(library, messages, null)
@@ -123,6 +123,7 @@ internal class NativeAssSession(
 		fontsDirty = true
 		lastStill = null
 		imageReader.clear()
+		scripts.forgetFaces()
 	}
 
 	private fun refreshFonts(target: Pointer) {

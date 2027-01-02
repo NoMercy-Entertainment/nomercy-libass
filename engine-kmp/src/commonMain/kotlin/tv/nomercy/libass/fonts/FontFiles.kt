@@ -38,6 +38,8 @@ internal class FontFiles(
 
 	fun read(path: Path): ByteArray = fileSystem.read(path) { readByteArray() }
 
+	fun size(path: Path): Long = fileSystem.metadata(path).size ?: 0L
+
 	fun delete(path: Path) {
 		if (exists(path)) fileSystem.delete(path)
 	}

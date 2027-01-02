@@ -71,6 +71,8 @@ internal class AppleAssRenderer(
 
 	override fun takeUnshippedLetters(): List<MissingCharacter> = scripts.takeUnshipped()
 
+	override fun selectedFaces(): List<SelectedFace> = scripts.faces
+
 	private fun receiveFonts() {
 		for (file in scripts.take()) {
 			if (nm_script_font(library, file) == 0) {
@@ -105,6 +107,7 @@ internal class AppleAssRenderer(
 		}
 		fallback.add(name)
 		fontsDirty = true
+		scripts.forgetFaces()
 	}
 
 	override fun clearFonts() {
@@ -324,7 +327,7 @@ private fun heard(
 	context: COpaquePointer?,
 ) {
 	val scripts = context?.asStableRef<ScriptFonts>()?.get() ?: return
-	missingCharacter(message?.toKString().orEmpty())?.let(scripts::miss)
+	scripts.hear(message?.toKString().orEmpty())
 }
 
 internal const val FONT_PROVIDER_NONE: Int = 0

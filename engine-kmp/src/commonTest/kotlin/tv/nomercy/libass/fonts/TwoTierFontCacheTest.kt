@@ -33,6 +33,31 @@ class TwoTierFontCacheTest {
 	}
 
 	@Test
+	fun listsStoredFontsAndDeletesOneByItsName() {
+		cache.put("One.ttf", fontCacheBytes(1, size = 32), assName = "One")
+		cache.put("Two.ttf", fontCacheBytes(2, size = 48), assName = "Two")
+
+		assertEquals(
+			listOf(StoredFile("One.ttf", 32, listOf("One")), StoredFile("Two.ttf", 48, listOf("Two"))),
+			cache.list(),
+		)
+
+		cache.delete("One.ttf")
+
+		assertEquals(listOf("Two.ttf"), cache.list().map { it.url })
+		assertEquals(1, fs.list("/cache/fonts".toPath()).size)
+	}
+
+	@Test
+	fun clearingTheMemoryKeepsTheFilesAndReadsThemAgain() {
+		cache.put("one.ttf", fontCacheBytes(1), assName = "One")
+
+		cache.clearMemory()
+
+		assertEquals("One", cache.get("one.ttf")?.registerName)
+	}
+
+	@Test
 	fun theSameFontUnderTwoNamesIsStoredOnce() {
 		// An anime series attaches the same three fonts to every episode, often
 		// under slightly different filenames. Keyed by name that is twelve

@@ -38,9 +38,9 @@ private const val MESSAGE_BYTES = 1024
 
 private val cFormat: CFormat by lazy { Native.load(Platform.C_LIBRARY_NAME, CFormat::class.java) }
 
-// Prints what libass would print itself, and reports each letter it could not draw.
+// Prints what libass would print itself, and hands each line to the listener.
 internal class AssLog(
-	private val missing: (MissingCharacter) -> Unit,
+	private val heard: (String) -> Unit,
 ) : AssMessages {
 	override fun invoke(
 		level: Int,
@@ -53,6 +53,6 @@ internal class AssLog(
 		cFormat.vsnprintf(buffer, SizeT(buffer.size), format, arguments)
 		val message = Native.toString(buffer, "UTF-8")
 		System.err.println("[ass] $message")
-		missingCharacter(message)?.let(missing)
+		heard(message)
 	}
 }

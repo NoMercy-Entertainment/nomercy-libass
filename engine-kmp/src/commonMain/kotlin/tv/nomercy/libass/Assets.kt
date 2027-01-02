@@ -48,35 +48,57 @@ internal fun ByteArray.assLines(): Sequence<String> =
 		if (start < size) yield(decodeToString(start, size))
 	}
 
+private fun FontOrder.candidates(
+	urls: List<String>,
+	listed: Map<String, List<String>>,
+) {
+	for (url in urls) listed[fontFileKey(url)]?.let { candidate(url, it) }
+}
+
 internal class Assets(
 	private val fetch: RendererFetch,
 	private val disk: TwoTierFontCache? = null,
 	private val position: FontPosition = FontPosition(),
-	private val limits: GovernorOptions = GovernorOptions(),
+	private val options: LibassEngineOptions = LibassEngineOptions(),
 	private val report: (RendererError) -> Unit,
 ) {
-	private val cache = linkedMapOf<String, ByteArray>()
-	private var size = 0
+	// The run that left files for later keeps its budget and what it already has.
+	private class Later(
+		val order: FontOrder,
+		val batch: FontBatch,
+	)
+
+	private val limits = options.limits()
+	private val cache = FontMemory(limits.maxFontBytes)
+	private val key: (String) -> String = options.cacheKey ?: { it }
+	private var later: Later? = null
 	var files: List<String> = emptyList()
 		private set
 
 	fun close() {
+		forgetLater()
 		files = emptyList()
-		cache.clear()
-		size = 0
+		clearMemory()
 	}
 
-	private fun remember(
-		url: String,
-		data: ByteArray,
-	) {
-		size -= cache.remove(url)?.size ?: 0
-		while (size > limits.maxFontBytes - data.size) {
-			val oldest = cache.keys.first()
-			size -= checkNotNull(cache.remove(oldest)).size
-		}
-		cache[url] = data
-		size += data.size
+	fun clearMemory() {
+		cache.clear()
+		disk?.clearMemory()
+	}
+
+	fun forgetLater() {
+		later = null
+	}
+
+	// The deferred files the position calls for now.
+	fun due(): List<AssetRef> = later?.order?.wake().orEmpty()
+
+	// Loads files that were deferred, and names the ones that reached the renderer.
+	suspend fun loadLater(refs: List<AssetRef>): List<String> {
+		val batch = later?.batch ?: return emptyList()
+		val before = batch.attached.size
+		consume(refs.iterator(), batch)
+		return batch.attached.drop(before)
 	}
 
 	// Start the warning clock only after the script can draw. Keep the
@@ -87,7 +109,8 @@ internal class Assets(
 		attach: (String, ByteArray) -> Unit,
 		active: () -> Boolean,
 	) = coroutineScope {
-		val order = FontOrder(position)
+		forgetLater()
+		val order = FontOrder(position, timed = track.source !is TrackSource.Header)
 		var warning: Job? = null
 		try {
 			val resolved =
@@ -189,13 +212,6 @@ internal class Assets(
 		return selected
 	}
 
-	private fun FontOrder.candidates(
-		urls: List<String>,
-		listed: Map<String, List<String>>,
-	) {
-		for (url in urls) listed[fontFileKey(url)]?.let { candidate(url, it) }
-	}
-
 	private suspend fun read(
 		url: String,
 		failure: Failure,
@@ -217,7 +233,8 @@ internal class Assets(
 		active: () -> Boolean,
 	): List<Pair<String, ByteArray>> =
 		coroutineScope {
-			val keep = if (disk == null) ::remember else null
+			val keep: ((String, ByteArray) -> Unit)? =
+				if (disk == null) ({ url, data -> cache[key(url)] = data }) else null
 			val batch = FontBatch(active, report, attach, keep, limits.maxFontBytes)
 			val fonts = refs.filter { it.kind == AssetKind.Font }
 			val queue = order?.queue(fonts) ?: fonts.iterator()
@@ -225,6 +242,7 @@ internal class Assets(
 			workers.forEach { it.await() }
 			batch.checkActive()
 			files = batch.attached
+			later = order?.takeIf { it.deferred.isNotEmpty() }?.let { Later(it, batch) }
 			batch.result
 		}
 
@@ -235,9 +253,9 @@ internal class Assets(
 		while (queue.hasNext()) {
 			batch.checkActive()
 			val url = queue.next().url
-			val stored = cache[url] ?: disk?.get(url)?.bytes
+			val stored = cache[key(url)] ?: disk?.get(key(url))?.bytes
 			val bytes = stored ?: read(url, Failure.FONT_MISSING) ?: continue
-			if (batch.accept(url, bytes) && stored == null) disk?.put(url, bytes)
+			if (batch.accept(url, bytes) && stored == null) disk?.put(key(url), bytes)
 		}
 	}
 }
