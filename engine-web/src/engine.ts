@@ -54,6 +54,7 @@ function scheduling(ctx: EngineContext) {
 			if (ranges !== ctx.plan) {
 				ctx.plan = ranges.slice();
 				ctx.invalidate();
+				ctx.moved?.();
 			}
 		},
 	} as const satisfies Pick<TrackRenderer, 'setTargetFps' | 'setPlan'>;
@@ -139,7 +140,9 @@ export function createLibassEngine(options: LibassEngineOptions = {}): Promise<T
 			frames: ctx.frames,
 			fonts: ctx.fontFiles.length,
 			fontFiles: ctx.fontFiles.slice(),
+			selectedFaces: [...ctx.faces.values()],
 		}),
+		clearMemory: () => ctx.clearMemory(),
 		on(event, handler) {
 			return subscribe(ctx.handlers, event, handler);
 		},

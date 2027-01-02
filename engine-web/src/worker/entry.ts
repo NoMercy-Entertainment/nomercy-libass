@@ -1,3 +1,4 @@
+import type { SelectedFace } from '../contract.js';
 import type { Command, MissingCharacter, Reply, WorkerFiles, WorkerRequest } from './protocol.js';
 import { FrameLimitError } from './masks.js';
 import { Native, type Module } from './native.js';
@@ -13,8 +14,10 @@ declare function NoMercyLibass(options: {
 declare function postMessage(reply: Reply, transfer: Transferable[]): void;
 
 const missing: MissingCharacter[] = [];
+const faces: SelectedFace[] = [];
 const log = nativeLog(console, (letter) =>
-	missing.push(letter));
+	missing.push(letter), (face) =>
+	faces.push(face));
 
 async function initialize(files?: WorkerFiles) {
 	if (!files)
@@ -90,6 +93,10 @@ function execute(engine: Native, command: Command, id: number): Reply {
 
 	if (missing.length) {
 		reply.missing = missing.splice(0);
+	}
+
+	if (faces.length) {
+		reply.faces = faces.splice(0);
 	}
 
 	return reply;

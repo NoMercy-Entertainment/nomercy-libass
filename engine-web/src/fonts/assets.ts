@@ -23,11 +23,16 @@ export class Assets {
 	constructor(private options: LibassEngineOptions,
 		private report: (error: RendererError) => void) {}
 
+	key(url: string) {
+		return this.options.cacheKey?.(url) ?? url;
+	}
+
 	private async bytes(url: string, kind: AssetRef['kind'], signal: AbortSignal,
 		validate?: (value: Uint8Array) => void | Promise<StoredEntry>,
 		cached?: (entry: StoredEntry) => void): Promise<Uint8Array> {
 		const cache = this.options.storage;
-		const hit = await cache?.get(url);
+		const key = this.key(url);
+		const hit = await cache?.get(key);
 
 		if (signal.aborted)
 			throw new RendererError('libass:track/aborted');
@@ -52,7 +57,7 @@ export class Assets {
 		if (signal.aborted)
 			throw new RendererError('libass:track/aborted');
 
-		await cache?.put(url, bytes, metadata ?? noFaces);
+		await cache?.put(key, bytes, metadata ?? noFaces);
 
 		return bytes;
 	}
@@ -221,6 +226,9 @@ export class Assets {
 
 		await Promise.all(Array.from({ length: Math.min(queue.length, parallel) }, next));
 
+		// A file that is not due yet stays open for the run that will want it.
+		order?.deferred.forEach((ref) => batch.unclaim(ref.url));
+
 		for (const error of batch.missing(order)) {
 			if (signal.aborted) break;
 
@@ -240,7 +248,7 @@ export class Assets {
 				if (data.length > batch.limit)
 					throw new RendererError('libass:font/unreadable');
 
-				return inspectFont(data, url, Boolean(this.options.storage), (faces) => {
+				return inspectFont(data, this.key(url), Boolean(this.options.storage), (faces) => {
 					reserved = batch.reserve(data, faces);
 				});
 			}, (entry) => {

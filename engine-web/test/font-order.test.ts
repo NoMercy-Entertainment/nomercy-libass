@@ -149,10 +149,34 @@ it('reorders only pending fonts at a seek without waiting to draw or fetching tw
 	expect(vi.getTimerCount()).toBe(0);
 });
 
+it('asks for a late font only once playback comes within its window', async () => {
+	const { files, engine } = await setup();
+
+	try {
+		await engine.loadTrack(input);
+
+		for (let step = 0; step < 4; step++) {
+			await files.next();
+		}
+
+		expect(files.requests).toEqual(['Dialogue.ttf', 'Title.ttf', 'Shop.ttf']);
+		await engine.render({ ...time, mediaTimeMs: 59000, discontinuity: 0 });
+		await files.next();
+		expect(files.requests).toHaveLength(3);
+		await engine.render({ ...time, mediaTimeMs: 61000, discontinuity: 0 });
+		await files.next();
+		expect(files.requests.at(-1)).toBe('Ending.ttf');
+		expect(files.requests).toHaveLength(4);
+	} finally {
+		await engine.close();
+		await files.next();
+	}
+});
+
 it.each([
-	[30000, 120000, ['Dialogue', 'Title', 'extra', 'Shop', 'Ending']],
-	[10000, 120000, ['Dialogue', 'extra', 'Title', 'Shop', 'Ending']],
-	[10000, 20000, ['Dialogue', 'extra', 'Title', 'Ending', 'Shop']],
+	[30000, 120000, ['Dialogue', 'Title', 'extra', 'Shop']],
+	[10000, 120000, ['Dialogue', 'extra', 'Title', 'Shop']],
+	[10000, 20000, ['Dialogue', 'extra', 'Title']],
 ] as const)('uses %i ms for immediate fonts and %i ms for prefetch',
 	async (blockingWindowMs, prefetchLeadMs, expected) => {
 		const files = download();
@@ -173,6 +197,8 @@ it.each([
 				expect(files.requests.at(-1)).toBe(family + '.ttf');
 				await files.next();
 			}
+
+			expect(files.requests).toHaveLength(expected.length);
 		} finally {
 			await engine.close();
 		}

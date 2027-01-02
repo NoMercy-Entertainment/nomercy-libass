@@ -1,4 +1,5 @@
 import { valid, type Command, type MissingCharacter, type Reply, type WorkerRequest } from './protocol.js';
+import type { SelectedFace } from '../contract.js';
 import type { workerFiles } from '../worker-files.js';
 import { RendererError } from '../options.js';
 
@@ -17,7 +18,10 @@ export class Bridge {
 		private assets: ReturnType<typeof workerFiles>,
 		private timeoutMs = 10000,
 		private onCrash?: () => void,
-		private onMissing?: (missing: MissingCharacter[]) => void,
+		private heard?: {
+			missing(letters: MissingCharacter[]): void;
+			faces(chosen: SelectedFace[]): void;
+		},
 	) {}
 
 	private crashed(worker: Worker): void {
@@ -49,7 +53,11 @@ export class Bridge {
 		this.pending.delete(id);
 
 		if (reply.missing) {
-			this.onMissing?.(reply.missing);
+			this.heard?.missing(reply.missing);
+		}
+
+		if (reply.faces) {
+			this.heard?.faces(reply.faces);
 		}
 
 		if (error !== undefined) {

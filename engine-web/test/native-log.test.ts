@@ -52,6 +52,21 @@ it('keeps a real failure an error', () => {
 	expect(output.error.mock.calls).toEqual([['[ass] Error opening memory font']]);
 });
 
+it('reports the face libass picked for a requested family', () => {
+	const chose = vi.fn();
+	const print = nativeLog(recorder().output, undefined, chose);
+
+	print('[ass] fontselect: (Open Sans, 700, 0) -> OpenSans-Bold, 0, OpenSans-Bold');
+	print('[ass] fontselect: failed to find any fallback with glyph 0x2B74 for font: (Arial, 400, 0)');
+
+	expect(chose.mock.calls).toEqual([[{
+		family: 'Open Sans',
+		weight: 700,
+		italic: false,
+		face: 'OpenSans-Bold',
+	}]]);
+});
+
 it('keeps the startup lines out of the console errors', () => {
 	const { output, print } = recorder();
 

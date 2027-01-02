@@ -44,7 +44,18 @@ class MemoryFiles {
 		return file;
 	}
 
-	private remove(url: string) {
+	list() {
+		return [...this.files].map(([url, { asset }]) =>
+			({ url, size: asset.bytes.length, faces: asset.faces }));
+	}
+
+	clear() {
+		this.files.clear();
+		this.recent.clear();
+		this.size = 0;
+	}
+
+	remove(url: string) {
 		const content = this.files.get(url)?.content;
 
 		if (!content) return;
@@ -117,6 +128,9 @@ export function memoryStorage(limitBytes: number) {
 		get: async (url) => files.get(url),
 		put: async (url, bytes, entry) => files.put(url, bytes, entry),
 		findFont: async (name) => files.find(name),
+		list: async () => files.list(),
+		delete: async (url) => files.remove(url),
+		clearMemory: async () => files.clear(),
 		lease(url, owner) {
 			const key = { owner };
 			const active = leases.get(url) ?? new Set<{ owner: string }>();

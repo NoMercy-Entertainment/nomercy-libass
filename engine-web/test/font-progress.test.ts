@@ -2,7 +2,8 @@ import { expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import faces from '../../contract/cases/name-table.json' with { type: 'json' };
 import { createLibassEngine, memoryStorage } from '../src/index.js';
-import { track, workerAt, workers } from './fake-worker.js';
+import { time, track, workerAt, workers } from './fake-worker.js';
+import { testSurface } from './surface.js';
 
 function pendingFont() {
 	let complete = (_bytes: Uint8Array) => {};
@@ -60,6 +61,29 @@ it('lists only acknowledged font files and clears them with the track', async ()
 	await engine.clearTrack();
 	expect(loaded.fontFiles).toEqual(['attachment-42.ttf']);
 	expect(engine.stats().fontFiles).toEqual([]);
+	await engine.close();
+});
+
+it('lists the faces the worker reported and clears them with the track', async () => {
+	const { engine } = await delayedBatch();
+	const chosen = {
+		family: 'One',
+		weight: 400,
+		italic: false,
+		face: 'OneRegular',
+	};
+
+	await engine.loadTrack(track);
+	const worker = workerAt(workers.length - 1);
+
+	worker.postMessage = ({ id }) =>
+		worker.onmessage?.({ data: { id, faces: [chosen] } });
+
+	engine.setSurface(testSurface(320, 180));
+	await engine.render(time);
+	expect(engine.stats().selectedFaces).toEqual([chosen]);
+	await engine.clearTrack();
+	expect(engine.stats().selectedFaces).toEqual([]);
 	await engine.close();
 });
 

@@ -1,5 +1,5 @@
 import { maxCanvasBytes, type CanvasPixels, type CanvasPlan } from '../canvas-painter.js';
-import type { SubtitleImage, TrackEvent } from '../contract.js';
+import type { SelectedFace, SubtitleImage, TrackEvent } from '../contract.js';
 
 export type WorkerFiles = {
 	glue: string;
@@ -65,6 +65,7 @@ export type MissingCharacter = { code: number; font: string };
 export type Reply = {
 	id: number;
 	missing?: MissingCharacter[];
+	faces?: SelectedFace[];
 	images?: SubtitleImage[];
 	canvas?: CanvasPixels;
 	error?: string;

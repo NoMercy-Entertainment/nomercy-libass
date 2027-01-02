@@ -75,6 +75,10 @@ export class FontBatch {
 		return true;
 	}
 
+	unclaim(url: string) {
+		this.requested.delete(url);
+	}
+
 	failed(url: string, error: RendererError) {
 		this.failures.set(url, error);
 	}
@@ -86,7 +90,8 @@ export class FontBatch {
 	* missing(order?: FontOrder) {
 		const needed = new Map(order?.required);
 
-		for (const url of this.available) {
+		// A deferred file is not missing: nothing asked for it yet.
+		for (const url of [...this.available, ...order?.deferred.keys() ?? []]) {
 			order?.families.get(url)?.forEach((family) => needed.delete(family));
 		}
 

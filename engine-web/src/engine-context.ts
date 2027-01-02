@@ -1,6 +1,6 @@
 import type {
 	Lease, LibassEngineOptions, PlannedRange, PresentationTime, RendererEvents,
-	RendererState, Surface, TrackEvent,
+	RendererState, SelectedFace, Surface, TrackEvent,
 } from './contract.js';
 import type { HeldEvents } from './event-track.js';
 import type { CanvasMode } from './canvas-painter.js';
@@ -45,6 +45,10 @@ export class EngineContext {
 	// Set for a track that comes in parts: its lines, and who reads the new ones.
 	held: HeldEvents | undefined;
 	added: ((events: readonly TrackEvent[]) => void) | undefined;
+	// Told when the position or the plan changes, while fonts still wait.
+	moved: (() => void) | undefined;
+	// One family can hold two faces: its own, and a fallback for a letter it lacks.
+	readonly faces = new Map<string, SelectedFace>();
 	recovering = false;
 	recovery: Promise<void> | undefined;
 	disabled = false;
@@ -86,8 +90,11 @@ export class EngineContext {
 
 		const assets = workerFiles(options.workerUrl);
 
-		this.bridge = new Bridge(assets, this.limits.renderWatchdogMs, crashed,
-			(missing) => this.missing?.(missing));
+		this.bridge = new Bridge(assets, this.limits.renderWatchdogMs, crashed, {
+			missing: (letters) => this.missing?.(letters),
+			faces: (chosen) => chosen.forEach((face) =>
+				this.faces.set([face.family, face.weight, face.italic, face.face].join('|'), face)),
+		});
 
 		this.storage = options.storage ?? memoryStorage(this.limits.maxFontBytes);
 		this.assets = new Assets({ ...options, storage: this.storage }, this.report);
@@ -101,7 +108,9 @@ export class EngineContext {
 			: undefined;
 	}
 
-	hold(url: string) {
+	hold(address: string) {
+		const url = this.assets.key(address);
+
 		if (!this.leases.has(url)) {
 			this.leases.set(url, this.storage.lease(url, this.owner));
 		}
@@ -117,6 +126,10 @@ export class EngineContext {
 
 	releaseOwner() {
 		return this.storage.release(this.owner);
+	}
+
+	async clearMemory() {
+		await this.storage.clearMemory?.();
 	}
 
 	transition(next: RendererState) {
@@ -139,6 +152,8 @@ export class EngineContext {
 		this.missing = undefined;
 		this.held = undefined;
 		this.added = undefined;
+		this.moved = undefined;
+		this.faces.clear();
 		this.recovery = undefined;
 		this.recovering = false;
 		this.controller?.abort();

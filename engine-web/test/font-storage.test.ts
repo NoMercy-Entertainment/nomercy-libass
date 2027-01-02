@@ -166,6 +166,62 @@ it.each(['clear', 'close'])('does not pin cancelled files on %s from the loading
 	}
 });
 
+it('lists stored subtitle and font files and deletes one by its address', async () => {
+	const face = await fontBytes();
+	const storage = memoryStorage(face.length * 2);
+	const assets = new Assets({ storage, fetch: async () => face.slice() }, (error) => {
+		throw error;
+	});
+
+	await storage.put('track.ass', new Uint8Array(4), { faces: [] });
+	await assets.fonts(refs.slice(0, 1), new AbortController().signal);
+
+	expect((await storage.list()).map(({ url, size }) => [url, size]))
+		.toEqual([['track.ass', 4], ['primary.ttf', face.length]]);
+
+	await storage.delete('primary.ttf');
+	expect(await storage.get('primary.ttf')).toBeNull();
+	expect((await storage.list()).map(({ url }) => url)).toEqual(['track.ass']);
+});
+
+it('reads a font again after the engine cleared the memory', async () => {
+	const face = await fontBytes();
+	const fetch = vi.fn(async () => face.slice());
+	const engine = await createLibassEngine({ fetch });
+	const load = async () => {
+		await engine.loadTrack({ ...track, fonts: { urls: ['primary.ttf'] } });
+		await vi.advanceTimersByTimeAsync(0);
+	};
+
+	await load();
+	await load();
+	expect(fetch).toHaveBeenCalledTimes(1);
+	await engine.clearMemory?.();
+	await load();
+	expect(fetch).toHaveBeenCalledTimes(2);
+	await engine.close();
+});
+
+it('stores a signed address under its cache key and fetches the signed one', async () => {
+	const face = await fontBytes();
+	const storage = memoryStorage(face.length);
+	const fetch = vi.fn(async (_url: string) => face.slice());
+	const assets = new Assets({
+		storage,
+		fetch,
+		cacheKey: (url) => url.replace(/\?.*$/u, ''),
+	}, (error) => {
+		throw error;
+	});
+	const signed = (token: string) =>
+		[{ kind: 'font' as const, url: 'primary.ttf?token=' + token }];
+
+	await assets.fonts(signed('one'), new AbortController().signal);
+	await assets.fonts(signed('two'), new AbortController().signal);
+	expect(fetch.mock.calls.map(([url]) => url)).toEqual(['primary.ttf?token=one']);
+	expect((await storage.list()).map(({ url }) => url)).toEqual(['primary.ttf']);
+});
+
 it.each(['loading', 'ready'])('lets a replacement from the %s event supersede the first load', async (phase) => {
 	const { storage, insert } = await filledStore();
 	const engine = await createLibassEngine({ storage });

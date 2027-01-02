@@ -1,3 +1,4 @@
+import type { SelectedFace } from '../contract.js';
 import type { MissingCharacter } from './protocol.js';
 
 type Output = Pick<Console, 'debug' | 'warn' | 'error'>;
@@ -7,12 +8,35 @@ const fontSearch = /^(?:Glyph 0x[\da-f]+ not found, |Got a font face that alread
 const missingGlyph = /^Glyph 0x[\da-f]+ not found in font for /iu;
 const missingLetter = /^Glyph 0x(?<code>[\da-f]+) not found in font for \((?<font>[^,]*),/iu;
 
+// "fontselect: (family, weight, italic) -> file or name, index, PostScript name"
+const selection =
+	/^fontselect: \((?<family>.*), (?<weight>\d+), (?<italic>\d+)\) -> .*, -?\d+, (?<face>.*)$/u;
+
+function selectedFace(message: string): SelectedFace | undefined {
+	const parts = selection.exec(message)?.groups;
+
+	if (!parts) return;
+
+	return {
+		family: String(parts['family']),
+		weight: Number(parts['weight']),
+		italic: parts['italic'] !== '0',
+		face: String(parts['face']),
+	};
+}
+
 // libass repeats its font search for every frame it draws, so a problem is reported once.
-export function nativeLog(output: Output, found?: (missing: MissingCharacter) => void) {
+export function nativeLog(output: Output, found?: (missing: MissingCharacter) => void,
+	chose?: (face: SelectedFace) => void) {
 	const reported = new Set<string>();
 
 	const print = (line: string) => {
 		const message = line.replace(/^\[ass\] /u, '');
+		const face = selectedFace(message);
+
+		if (face) {
+			chose?.(face);
+		}
 
 		if (startup.test(message) || fontSearch.test(message)) {
 			output.debug(line);
