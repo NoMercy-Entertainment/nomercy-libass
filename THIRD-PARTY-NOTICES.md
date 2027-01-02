@@ -13,7 +13,7 @@ with a changed FriBidi, or a changed version of any other part.
 
 ## libass 0.17.5
 
-Reads and draws the subtitles. ISC License. Source: https://github.com/libass/libass. Built without changes to its source.
+Reads and draws the subtitles. ISC License. Source: https://github.com/libass/libass. Built with the changes in [native/patches/libass](https://github.com/NoMercy-Entertainment/nomercy-libass/tree/master/native/patches/libass), which limit the memory of one picture.
 
 ```text
 ISC License
