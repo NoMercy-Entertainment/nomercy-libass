@@ -116,7 +116,8 @@ internal class Assets(
 			val resolved =
 				resolve(track, order) { bytes ->
 					ready(bytes)
-					if (track.fonts.manifestUrl != null || track.fonts.urls.isNotEmpty()) {
+					val named = track.fonts.urls + options.fallbackFonts
+					if (track.fonts.manifestUrl != null || named.isNotEmpty()) {
 						warning = launch(start = CoroutineStart.UNDISPATCHED) { warnIfLate(active) }
 					}
 				}
@@ -159,7 +160,8 @@ internal class Assets(
 				list.cancel()
 				json?.let { urls = selectFonts(track.fonts, it.decodeToString(), wanted, order) }
 			}
-			ResolvedTrack(refs + urls.distinct().map { AssetRef(it, AssetKind.Font) })
+			val wantedFiles = (urls + options.fallbackFonts).distinct()
+			ResolvedTrack(refs + wantedFiles.map { AssetRef(it, AssetKind.Font) })
 		}
 
 	private suspend fun subtitle(

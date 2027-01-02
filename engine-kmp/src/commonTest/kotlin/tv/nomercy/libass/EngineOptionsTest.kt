@@ -154,6 +154,21 @@ class EngineOptionsTest {
 			engine.close()
 		}
 
+	@Test
+	fun fallbackFontsAreLoadedWithEveryTrack() =
+		runTest {
+			val calls = mutableListOf<String>()
+			val options = LibassEngineOptions(fallbackFonts = listOf("/narrow.ttf"))
+			val engine =
+				LibassEngine(RecordingRenderer(), options = options) { url, _ ->
+					calls += url
+					fontWithNames("Narrow", "Narrow")
+				}
+			engine.loadTrack(direct.copy(fonts = FontSources()))
+			assertEquals(listOf("/narrow.ttf"), calls)
+			engine.close()
+		}
+
 	private fun options(limits: GovernorOptions) = LibassEngineOptions(limits)
 
 	private fun engine(
