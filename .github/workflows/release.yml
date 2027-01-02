@@ -296,6 +296,11 @@ jobs:
           bash native/scripts/build-libmpv.sh
           LD_LIBRARY_PATH="$PWD/native/build/reference/lib" LIBMPV_REFERENCE="$PWD/native/build/reference/out/libmpv.so.2" \
             /usr/bin/python3 conformance/tools/mpv-reference.py
+      - name: Compare the browser directly with libmpv
+        working-directory: engine-web
+        run: |
+          REFERENCE_FRAMES=../engine-kmp/build/conformance-mpv GPU=1 node --experimental-strip-types test/conformance.ts
+          REFERENCE_FRAMES=../engine-kmp/build/conformance-mpv CANVAS=1 node --experimental-strip-types test/conformance.ts
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: npm

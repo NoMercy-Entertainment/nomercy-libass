@@ -132,6 +132,8 @@ def compare(name, rate, matrix):
         raise ValueError(f"{name}: wrong frame count")
     failed = maximum = 0
     moving = False
+    # libmpv's own frames, so the browser can be compared with them directly.
+    packer, packed = zlib.compressobj(), []
     with ExitStack() as stack:
         capture = Capture(bind, check, width, height)
         refs = []
@@ -150,6 +152,7 @@ def compare(name, rate, matrix):
                     first_rgb, first_alpha = black, alpha
                 else:
                     moving = not (np.array_equal(first_rgb, black) and np.array_equal(first_alpha, alpha))
+            packed.append(packer.compress(np.dstack((alpha, black)).astype(np.uint8).tobytes()))
             start = index * frame_bytes
             engine = pixels(frames[start:start + frame_bytes], width, height)
             diff_rgb = np.abs(black - engine[:, :, 1:]).max()
@@ -160,6 +163,9 @@ def compare(name, rate, matrix):
                     print(f"first diff at {at}s: RGB {diff_rgb}, alpha {diff_a}", flush=True)
                 failed += 1
             maximum = max(maximum, peak)
+    reference = ROOT / f"engine-kmp/build/conformance-mpv/{name}-{rate}.argb.z"
+    reference.parent.mkdir(parents=True, exist_ok=True)
+    reference.write_bytes(b"".join(packed) + packer.flush())
     if "x" not in rate and moving != (fps > 1):
         raise ValueError(f"{name} {rate}: unexpected motion in reference (moving={moving})")
     print(f"{name} {rate}: {count} frames, {failed} failed, maximum delta {maximum}", flush=True)

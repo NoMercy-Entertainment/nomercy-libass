@@ -8,6 +8,8 @@ import { extname, resolve, sep } from 'node:path';
 import { chromium, firefox } from 'playwright';
 
 const root = resolve('dist');
+// The frames the browser is compared with: the JVM renderer's, or libmpv's.
+const frames = process.env.REFERENCE_FRAMES ?? '../engine-kmp/build/conformance';
 const types = new Map([['.js', 'text/javascript'], ['.wasm', 'application/wasm']]);
 
 function emptyResponse(res: ServerResponse) {
@@ -30,7 +32,7 @@ const server = createServer(async (req, res) => {
 
 	const frame = /^\/([a-z0-9-]+-\d+(?:x\d+)?\.argb\.z)$/u.exec(req.url ?? '');
 	const path = frame
-		? resolve('../engine-kmp/build/conformance', frame[1] ?? '')
+		? resolve(frames, frame[1] ?? '')
 		: resolve(root, '.' + req.url);
 
 	if (path === root)
