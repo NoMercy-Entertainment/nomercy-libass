@@ -85,16 +85,17 @@ class EngineOptionsTest {
 	fun blockingWindowMsDecidesWhichCuesLoadBeforeAnUnlistedFile() =
 		runTest {
 			assertEquals(
-				listOf("Intro", "Unlisted", "Dialogue", "Signs", "Credits"),
+				// SUBS-23: the ending lies past the prefetch lead, so its font waits.
+				listOf("Intro", "Unlisted", "Dialogue", "Signs"),
 				downloads(GovernorOptions(blockingWindowMs = 5000)),
 			)
 		}
 
 	@Test
-	fun prefetchLeadMsDecidesWhichLaterCuesKeepTheirOrder() =
+	fun prefetchLeadMsDecidesWhichLaterCuesWait() =
 		runTest {
 			assertEquals(
-				listOf("Intro", "Unlisted", "Dialogue", "Credits", "Signs"),
+				listOf("Intro", "Unlisted", "Dialogue"),
 				downloads(GovernorOptions(blockingWindowMs = 5000, prefetchLeadMs = 30_000)),
 			)
 		}
