@@ -1,6 +1,7 @@
 *.sh text eol=lf
 Dockerfile* text eol=lf
 *.env text eol=lf
+*.patch text eol=lf
 .github/workflows/*.yml text eol=lf
 *.bat text eol=crlf
 *.jar binary

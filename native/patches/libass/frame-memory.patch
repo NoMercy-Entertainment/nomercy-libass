@@ -1,0 +1,307 @@
+Limit the memory of one picture.
+
+libass trims its bitmap caches only between two frames. This gives the bitmaps made for one
+frame a byte budget. A bitmap that does not fit is left out and not cached, and libass prints
+one warning for that frame.
+
+--- a/libass/ass_bitmap.h
++++ b/libass/ass_bitmap.h
+@@ -32,8 +32,26 @@
+     int32_t w, h;         // width, height
+     ptrdiff_t stride;
+     uint8_t *buffer;      // h * stride buffer
++    unsigned frame;       // last frame that counted this bitmap
+ } Bitmap;
+
++// Most bytes of bitmaps that one frame may use
++#define FRAME_BITMAP_MAX_SIZE ((size_t) 384 * 1024 * 1024)
++
++// The bitmaps the current frame uses, new ones and cached ones
++typedef struct bitmap_memory {
++    unsigned frame;
++    size_t used;
++    unsigned refused;
++} BitmapMemory;
++
++// Checks for short-lived memory; counts a refusal
++bool ass_bitmap_memory_fits(const BitmapEngine *engine, size_t size);
++// The same check for memory the frame keeps; counts the bytes
++bool ass_bitmap_memory_take(const BitmapEngine *engine, size_t size);
++// Counts a bitmap from the cache once per frame
++bool ass_bitmap_memory_reuse(const BitmapEngine *engine, Bitmap *bm);
++
+ bool ass_alloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32_t h, bool zero);
+ bool ass_realloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32_t h);
+ bool ass_copy_bitmap(const BitmapEngine *engine, Bitmap *dst, const Bitmap *src);
+--- a/libass/ass_bitmap_engine.h
++++ b/libass/ass_bitmap_engine.h
+@@ -85,6 +85,8 @@
+     FilterFunc *shrink_horz, *shrink_vert;
+     FilterFunc *expand_horz, *expand_vert;
+     ParamFilterFunc *blur_horz[5], *blur_vert[5];
++
++    struct bitmap_memory *memory;
+ } BitmapEngine;
+
+ enum {
+--- a/libass/ass_bitmap.c
++++ b/libass/ass_bitmap.c
+@@ -100,17 +100,52 @@
+     ass_aligned_free(tmp);
+ }
+
++bool ass_bitmap_memory_fits(const BitmapEngine *engine, size_t size)
++{
++    BitmapMemory *memory = engine->memory;
++    if (size <= FRAME_BITMAP_MAX_SIZE - memory->used)
++        return true;
++    memory->refused++;
++    return false;
++}
++
++bool ass_bitmap_memory_take(const BitmapEngine *engine, size_t size)
++{
++    if (!ass_bitmap_memory_fits(engine, size))
++        return false;
++    engine->memory->used += size;
++    return true;
++}
++
++static size_t bitmap_memory_size(const BitmapEngine *engine, const Bitmap *bm)
++{
++    return bm->stride * bm->h + ((size_t) 1 << engine->align_order);
++}
++
++bool ass_bitmap_memory_reuse(const BitmapEngine *engine, Bitmap *bm)
++{
++    if (!bm->buffer || bm->frame == engine->memory->frame)
++        return true;
++    if (!ass_bitmap_memory_take(engine, bitmap_memory_size(engine, bm)))
++        return false;
++    bm->frame = engine->memory->frame;
++    return true;
++}
++
+ bool ass_alloc_bitmap(const BitmapEngine *engine, Bitmap *bm,
+                       int32_t w, int32_t h, bool zero)
+ {
+     unsigned align = 1 << engine->align_order;
+     size_t s = ass_align(align, w);
+     // Too often we use ints as offset for bitmaps => use INT_MAX.
+     if (s > (INT_MAX - align) / FFMAX(h, 1))
+         return false;
++    if (!ass_bitmap_memory_take(engine, s * h + align))
++        return false;
+     uint8_t *buf = ass_aligned_alloc(align, s * h + align, zero);
+     if (!buf)
+         return false;
++    bm->frame = engine->memory->frame;
+     bm->w = w;
+     bm->h = h;
+     bm->stride = s;
+@@ -121,8 +156,10 @@
+ bool ass_realloc_bitmap(const BitmapEngine *engine, Bitmap *bm, int32_t w, int32_t h)
+ {
+     uint8_t *old = bm->buffer;
++    size_t old_size = bitmap_memory_size(engine, bm);
+     if (!ass_alloc_bitmap(engine, bm, w, h, false))
+         return false;
++    engine->memory->used -= old_size;
+     ass_aligned_free(old);
+     return true;
+ }
+--- a/libass/ass_blur.c
++++ b/libass/ass_blur.c
+@@ -188,6 +188,8 @@
+     uint64_t size = (((uint64_t) end_w + stripe_width - 1) & ~(stripe_width - 1)) * end_h;
+     if (size > INT_MAX / 4)
+         return false;
++    if (!ass_bitmap_memory_fits(engine, 4 * size))
++        return false;
+
+     int16_t *tmp = ass_aligned_alloc(2 * stripe_width, 4 * size, false);
+     if (!tmp)
+--- a/libass/ass_cache.c
++++ b/libass/ass_cache.c
+@@ -422,6 +422,12 @@
+     }
+     void *value = (char *) item + CACHE_ITEM_SIZE;
+     item->size = desc->construct_func(new_key, value, priv);
++    if (!item->size) {
++        // No room in this frame; a later one may have it
++        desc->destruct_func(new_key, value);
++        free(item);
++        return NULL;
++    }
+     assert(item->size);
+
+     CacheItem **bucketptr = &cache->map[bucket];
+--- a/libass/ass_render.h
++++ b/libass/ass_render.h
+@@ -335,6 +335,7 @@
+     CacheStore cache;
+
+     BitmapEngine engine;
++    BitmapMemory bitmap_memory;
+
+     ASS_Style user_override_style;
+ };
+--- a/libass/ass_render.c
++++ b/libass/ass_render.c
+@@ -134,6 +134,7 @@
+     flags |= ASS_FLAG_LARGE_TILES;
+ #endif
+     priv->engine = ass_bitmap_engine_init(flags);
++    priv->engine.memory = &priv->bitmap_memory;
+
+     priv->cache.font_cache = ass_font_cache_create();
+     priv->cache.bitmap_cache = ass_bitmap_cache_create();
+@@ -692,6 +693,11 @@
+     return bm->stride * bm->h;
+ }
+
++static void hide_image(ASS_Image *img)
++{
++    img->w = img->h = img->stride = 0;
++}
++
+ /**
+  * Iterate through a list of bitmaps and blend with clip vector, if
+  * applicable. The blended bitmaps are added to a free list which is freed
+@@ -726,8 +732,12 @@
+         return;
+
+     Bitmap *clip_bm = ass_cache_get(render_priv->cache.bitmap_cache, &key, state);
+-    if (!clip_bm)
++    if (!clip_bm || !ass_bitmap_memory_reuse(&render_priv->engine, clip_bm)) {
++        // Without its clip a picture could cover the whole screen
++        for (ASS_Image *cur = head; cur; cur = cur->next)
++            hide_image(cur);
+         return;
++    }
+
+     // Iterate through bitmaps and blend/clip them
+     for (ASS_Image *cur = head; cur; cur = cur->next) {
+@@ -771,6 +781,10 @@
+             }
+
+             // Allocate new buffer and add to free list
++            if (!ass_bitmap_memory_take(&render_priv->engine, as * ah + align)) {
++                hide_image(cur);
++                continue;
++            }
+             nbuffer = ass_aligned_alloc(align, as * ah + align, false);
+             if (!nbuffer)
+                 break;
+@@ -784,12 +798,16 @@
+             // Regular clip
+             if (ax + aw < bx || ay + ah < by || ax > bx + bw ||
+                 ay > by + bh || !h || !w) {
+-                cur->w = cur->h = cur->stride = 0;
++                hide_image(cur);
+                 continue;
+             }
+
+             // Allocate new buffer and add to free list
+             unsigned ns = ass_align(align, w);
++            if (!ass_bitmap_memory_take(&render_priv->engine, ns * h + align)) {
++                hide_image(cur);
++                continue;
++            }
+             nbuffer = ass_aligned_alloc(align, ns * h + align, false);
+             if (!nbuffer)
+                 break;
+@@ -1410,7 +1410,8 @@
+         return;
+
+     info->bm = ass_cache_get(render_priv->cache.bitmap_cache, &key, state);
+-    if (!info->bm || !info->bm->buffer)
++    if (!info->bm || !info->bm->buffer ||
++            !ass_bitmap_memory_reuse(&render_priv->engine, info->bm))
+         info->bm = NULL;
+
+     *pos_o = *pos;
+@@ -1534,7 +1534,8 @@
+         return;
+
+     info->bm_o = ass_cache_get(render_priv->cache.bitmap_cache, &key, state);
+-    if (!info->bm_o || !info->bm_o->buffer) {
++    if (!info->bm_o || !info->bm_o->buffer ||
++            !ass_bitmap_memory_reuse(&render_priv->engine, info->bm_o)) {
+         info->bm_o = NULL;
+         *pos_o = *pos;
+     } else if (!info->bm)
+@@ -1551,6 +1569,7 @@
+     RenderContext *state = priv;
+     BitmapHashKey *k = key;
+     Bitmap *bm = value;
++    unsigned refused = state->renderer->bitmap_memory.refused;
+
+     double m[3][3];
+     restore_transform(m, k);
+@@ -1569,6 +1588,8 @@
+     ass_outline_free(&outline[0]);
+     ass_outline_free(&outline[1]);
+
++    if (state->renderer->bitmap_memory.refused != refused)
++        return 0;
+     return sizeof(BitmapHashKey) + sizeof(Bitmap) + bitmap_size(bm) +
+            sizeof(OutlineHashValue) + outline_size(&k->outline->outline[0]) + outline_size(&k->outline->outline[1]);
+ }
+@@ -2589,7 +2589,9 @@
+         key.bitmap_count = info->bitmap_count;
+         key.bitmaps = info->bitmaps;
+         CompositeHashValue *val = ass_cache_get(render_priv->cache.composite_cache, &key, render_priv);
+-        if (!val)
++        if (!val || !ass_bitmap_memory_reuse(&render_priv->engine, &val->bm) ||
++                !ass_bitmap_memory_reuse(&render_priv->engine, &val->bm_o) ||
++                !ass_bitmap_memory_reuse(&render_priv->engine, &val->bm_s))
+             continue;
+
+         if (val->bm.buffer)
+@@ -2646,6 +2667,7 @@
+     CompositeHashKey *k = key;
+     CompositeHashValue *v = value;
+     memset(v, 0, sizeof(*v));
++    BitmapMemory before = render_priv->bitmap_memory;
+
+     ASS_Rect rect, rect_o;
+     rectangle_reset(&rect);
+@@ -2751,6 +2773,10 @@
+     if ((flags & FILTER_FILL_IN_SHADOW) && !(flags & FILTER_FILL_IN_BORDER))
+         ass_fix_outline(&v->bm, &v->bm_o);
+
++    if (render_priv->bitmap_memory.refused != before.refused) {
++        render_priv->bitmap_memory.used = before.used;
++        return 0;
++    }
+     return sizeof(CompositeHashKey) + sizeof(CompositeHashValue) +
+         k->bitmap_count * sizeof(BitmapRef) +
+         bitmap_size(&v->bm) + bitmap_size(&v->bm_o) + bitmap_size(&v->bm_s);
+@@ -2775,6 +2801,8 @@
+     int h = bottom - top;
+     if (w < 1 || h < 1)
+         return;
++    if (!ass_bitmap_memory_take(&render_priv->engine, (size_t) w * h))
++        return;
+     void *nbuffer = ass_aligned_alloc(1, w * h, false);
+     if (!nbuffer)
+         return;
+@@ -3092,6 +3120,7 @@
+     render_priv->prev_images_root = render_priv->images_root;
+     render_priv->images_root = NULL;
+
++    render_priv->bitmap_memory = (BitmapMemory) {.frame = render_priv->bitmap_memory.frame + 1};
+     check_cache_limits(render_priv, &render_priv->cache);
+
+     return true;
+@@ -3394,6 +3423,9 @@
+         }
+     }
+
++    if (priv->bitmap_memory.refused)
++        ass_msg(priv->library, MSGL_WARN, "Frame exceeds the bitmap memory limit");
++
+     // sort by layer
+     if (cnt > 0)
+         qsort(priv->eimg, cnt, sizeof(EventImages), cmp_event_layer);

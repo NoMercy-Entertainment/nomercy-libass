@@ -65,6 +65,11 @@ fetch() {
 fetch libass "$LIBASS_VERSION" "$LIBASS_SHA256" \
     "https://github.com/libass/libass/releases/download/$LIBASS_VERSION/libass-$LIBASS_VERSION.tar.gz"
 
+for change in "$ROOT"/patches/libass/*.patch; do
+    [ -f "$change" ] || continue
+    patch -d "$SRC/libass" -p1 --fuzz=0 < "$change"
+done
+
 fetch freetype "$FREETYPE_VERSION" "$FREETYPE_SHA256" \
     "https://github.com/freetype/freetype/archive/refs/tags/VER-${FREETYPE_VERSION//./-}.tar.gz"
 
