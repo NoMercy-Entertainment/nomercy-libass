@@ -10,6 +10,7 @@ package tv.nomercy.libass
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -149,5 +150,20 @@ class ScriptFontsTest {
 		fonts.clear()
 
 		assertTrue(fonts.faces.isEmpty())
+	}
+
+	@Test
+	fun remembersOnceThatLibassLeftPiecesOut() {
+		val fonts = ScriptFonts()
+
+		fonts.hear("Frame exceeds the bitmap memory limit")
+
+		assertTrue(fonts.takePiecesLeftOut())
+		assertFalse(fonts.takePiecesLeftOut())
+
+		fonts.hear("Frame exceeds the bitmap memory limit")
+		fonts.clear()
+
+		assertFalse(fonts.takePiecesLeftOut())
 	}
 }

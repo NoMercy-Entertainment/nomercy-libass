@@ -73,10 +73,16 @@ function apply(engine: Native, command: Command) {
 
 	if (command.kind === 'prepare') {
 		engine.prepare(command.time, command.canvas);
+
+		// A prepared picture with pieces left out is drawn live, so that it is reported.
+		if (log.takePiecesLeftOut()) {
+			engine.refusePreparation();
+		}
 	}
 }
 
 function execute(engine: Native, command: Command, id: number): Reply {
+	log.takePiecesLeftOut();
 	apply(engine, command);
 
 	const reply: Reply = { id };
@@ -88,6 +94,11 @@ function execute(engine: Native, command: Command, id: number): Reply {
 
 		if (images) {
 			reply.images = images;
+		}
+
+		// libass warns at every draw; only a picture that is new is reported.
+		if (log.takePiecesLeftOut() && images) {
+			reply.piecesLeftOut = true;
 		}
 	}
 

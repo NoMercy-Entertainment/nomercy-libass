@@ -26,6 +26,9 @@ internal interface ScriptFontRenderer {
 	fun takeUnshippedLetters(): List<MissingCharacter>
 
 	fun selectedFaces(): List<SelectedFace>
+
+	// True once after libass left pieces out of a picture.
+	fun takePiecesLeftOut(): Boolean
 }
 
 private class Block(
@@ -163,6 +166,9 @@ internal fun chineseLetter(
 internal fun missingCharacter(message: String): MissingCharacter? =
 	glyphMessage.find(message)?.destructured?.let { (code, font) -> MissingCharacter(code.toInt(HEX), font) }
 
+// Printed by native/patches/libass/frame-memory.patch.
+private const val FRAME_OVER_LIMIT = "Frame exceeds the bitmap memory limit"
+
 // "fontselect: (family, weight, italic) -> file or name, index, PostScript name"
 private val selection = Regex("""^fontselect: \((.*), (\d+), (\d+)\) -> .*, -?\d+, (.*)$""")
 
@@ -191,7 +197,13 @@ internal class ScriptFonts {
 	var faces: List<SelectedFace> = emptyList()
 		private set
 
+	@kotlin.concurrent.Volatile
+	private var piecesLeftOut = false
+
+	fun takePiecesLeftOut(): Boolean = piecesLeftOut.also { piecesLeftOut = false }
+
 	fun hear(message: String) {
+		if (message == FRAME_OVER_LIMIT) piecesLeftOut = true
 		missingCharacter(message)?.let(::miss)
 		val face = selectedFace(message) ?: return
 		if (face !in faces) faces = faces + face
@@ -249,6 +261,7 @@ internal class ScriptFonts {
 		warned.clear()
 		unshipped.clear()
 		builtInGiven = false
+		piecesLeftOut = false
 		forgetFaces()
 	}
 }

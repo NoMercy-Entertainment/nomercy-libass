@@ -5,6 +5,8 @@ import { chromium, type Page } from 'playwright';
 
 const heapLimit = 256 * 1024 * 1024;
 const frameLimitMs = 2000;
+const wideHeapLimit = 1024 * 1024 * 1024;
+const wideMaskLimit = 1024 * 1024 * 1024;
 const moments = [0, 1500, 5500, 9500, 12000, 36000];
 
 const frame = {
@@ -72,6 +74,7 @@ type Reply = {
 	heap: number;
 	took: number;
 	failure: string;
+	piecesLeftOut: boolean;
 };
 
 // Runs in the page: one command to the worker, answered with the heap it left.
@@ -85,6 +88,7 @@ function post({ worker, command }: { worker: Worker; command: object }) {
 	};
 	const start = performance.now();
 	let failure = '';
+	let piecesLeftOut = false;
 
 	return new Promise<Reply>((done, fail) => {
 		worker.onerror = (event) => fail(Error(event.message));
@@ -95,6 +99,8 @@ function post({ worker, command }: { worker: Worker; command: object }) {
 					? JSON.stringify(event.data.error)
 					: '';
 
+				piecesLeftOut = event.data.piecesLeftOut === true;
+
 				return;
 			}
 
@@ -102,6 +108,7 @@ function post({ worker, command }: { worker: Worker; command: object }) {
 				heap: event.data.heap,
 				took: performance.now() - start,
 				failure,
+				piecesLeftOut,
 			});
 		};
 
@@ -113,7 +120,7 @@ function post({ worker, command }: { worker: Worker; command: object }) {
 	});
 }
 
-async function measure(page: Page, text: string) {
+async function measure(page: Page, text: string, maskLimit: number) {
 	const worker = await page.evaluateHandle(() => new Worker('harness.js'));
 	const send = (command: object) => page.evaluate(post, { worker, command });
 	const load = {
@@ -129,6 +136,7 @@ async function measure(page: Page, text: string) {
 	for (const time of moments) {
 		const reply = await send({
 			...frame,
+			limit: maskLimit,
 			kind: 'render',
 			time,
 		});
@@ -141,6 +149,7 @@ async function measure(page: Page, text: string) {
 		slowest,
 		heap: Math.max(...replies.map((reply) => reply.heap)),
 		failure: replies.map((reply) => reply.failure).join(''),
+		piecesLeftOut: replies.some((reply) => reply.piecesLeftOut),
 	};
 }
 
@@ -241,6 +250,20 @@ async function checkParts(page: Page) {
 	}
 }
 
+// Wide letters fill libass's own bitmap limit. The mask budget is out of the way,
+// so that the report can only come from libass.
+async function checkWideLetters(page: Page) {
+	const text = await readFile('../conformance/cases/memory/wide-letters.bin', 'utf8');
+	const { heap, failure, piecesLeftOut } = await measure(page, text, wideMaskLimit);
+
+	console.log('wide-letters.bin heap', mebibytes(heap), 'MiB, limit', mebibytes(wideHeapLimit),
+		'MiB, pieces left out', piecesLeftOut, failure);
+
+	if (failure || !heap || heap > wideHeapLimit || !piecesLeftOut) {
+		process.exitCode = 1;
+	}
+}
+
 const channel = process.env['CHROME_CHANNEL'];
 const browser = await chromium.launch(channel
 	? { channel }
@@ -258,7 +281,7 @@ try {
 		const text = await readFile('../conformance/cases/memory/' + name, 'utf8');
 
 		await page.goto('http://127.0.0.1:' + address.port + '/');
-		const { heap, slowest, failure } = await measure(page, text);
+		const { heap, slowest, failure } = await measure(page, text, frame.limit);
 		const mebibytes = Math.round(heap / 1024 / 1024);
 
 		console.log(name, 'heap', mebibytes, 'MiB, slowest', Math.round(slowest), 'ms', failure);
@@ -274,6 +297,7 @@ try {
 
 	await page.goto('http://127.0.0.1:' + address.port + '/');
 	await checkParts(page);
+	await checkWideLetters(page);
 	await page.close();
 } finally {
 	await browser.close();

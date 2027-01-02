@@ -8,10 +8,6 @@
 
 package tv.nomercy.libass
 
-import com.sun.management.OperatingSystemMXBean
-import java.lang.management.ManagementFactory
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.test.Test
 import kotlin.test.assertIs
@@ -20,7 +16,6 @@ import kotlin.time.measureTime
 
 private const val FRAME_WIDTH = 854
 private const val FRAME_HEIGHT = 480
-private const val MEBIBYTE = 1024L * 1024L
 private const val GROWTH_LIMIT_MEBIBYTES = 384L
 private const val FRAME_LIMIT_MILLISECONDS = 2_000L
 private val MOMENTS = longArrayOf(0L, 1_500L, 5_500L, 9_500L, 12_000L, 36_000L)
@@ -37,35 +32,21 @@ class TinyPictureSizeLimitTest {
 		val script = checkNotNull(javaClass.getResourceAsStream(resource)).use { it.readBytes() }
 		val renderer = LibassRequirement.rendererOrSkip() ?: return
 		assertIs<ByteTrackRenderer>(renderer)
-		val peak = AtomicLong()
 		var slowest = 0L
-		val base = committedBytes()
-		var watching = true
-		val watcher =
-			thread {
-				while (watching) {
-					peak.accumulateAndGet(committedBytes(), ::max)
-					Thread.sleep(2)
+		val grown =
+			try {
+				committedGrowthMebibytes {
+					renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
+					renderer.loadTrackBytes(script)
+					for (moment in MOMENTS) {
+						slowest = max(slowest, measureTime { renderer.render(moment) }.inWholeMilliseconds)
+					}
 				}
+			} finally {
+				renderer.release()
 			}
-		try {
-			renderer.frameSize(FRAME_WIDTH, FRAME_HEIGHT)
-			renderer.loadTrackBytes(script)
-			for (moment in MOMENTS) {
-				slowest = max(slowest, measureTime { renderer.render(moment) }.inWholeMilliseconds)
-				peak.accumulateAndGet(committedBytes(), ::max)
-			}
-		} finally {
-			watching = false
-			watcher.join()
-			renderer.release()
-		}
-		val grown = (peak.get() - base) / MEBIBYTE
 		println("$resource grew ${grown}MiB, slowest frame ${slowest}ms")
 		assertTrue(grown < GROWTH_LIMIT_MEBIBYTES, "grew ${grown}MiB")
 		assertTrue(slowest < FRAME_LIMIT_MILLISECONDS, "slowest frame ${slowest}ms")
 	}
-
-	private fun committedBytes(): Long =
-		(ManagementFactory.getOperatingSystemMXBean() as OperatingSystemMXBean).committedVirtualMemorySize
 }

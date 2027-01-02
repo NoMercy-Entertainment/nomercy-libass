@@ -56,6 +56,44 @@ it.each([
 	await engine.close();
 });
 
+it('reports pieces libass left out without drawing the picture again', async () => {
+	const engine = await ready();
+	const worker = workerAt(0);
+	const notice = vi.fn();
+	const sent = vi.spyOn(worker, 'postMessage').mockImplementationOnce(({ id }) =>
+		worker.onmessage?.({
+			data: {
+				id,
+				images: [],
+				piecesLeftOut: true,
+			},
+		}));
+
+	engine.on('diagnostic', notice);
+	await engine.render(time);
+
+	expect(notice).toHaveBeenCalledExactlyOnceWith({ code: 'memory/frame-over-cap' });
+	expect(sent).toHaveBeenCalledOnce();
+	await engine.close();
+});
+
+it('reports a picture that is cut and over the mask budget once', async () => {
+	const engine = await ready();
+	const worker = workerAt(0);
+	const notice = vi.fn();
+
+	vi.spyOn(worker, 'postMessage')
+		.mockImplementationOnce(({ id }) => worker.onmessage?.({ data: { id, overBudget: true } }))
+		.mockImplementationOnce(({ id }) =>
+			worker.onmessage?.({ data: { id, piecesLeftOut: true } }));
+
+	engine.on('diagnostic', notice);
+	await engine.render(time);
+
+	expect(notice).toHaveBeenCalledExactlyOnceWith({ code: 'memory/frame-over-cap' });
+	await engine.close();
+});
+
 it('ignores a late limit report after a new surface generation', async () => {
 	const engine = await ready();
 	const worker = workerAt(0);

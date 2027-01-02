@@ -71,6 +71,7 @@ export type Reply = {
 	error?: string;
 	unavailable?: true;
 	overBudget?: true;
+	piecesLeftOut?: true;
 };
 
 function image(value: unknown): value is SubtitleImage {
@@ -100,6 +101,7 @@ export function valid(value: unknown): value is Reply {
 		'id' in value && typeof value.id === 'number' &&
 		(!('overBudget' in value) || (value.overBudget === true &&
 			!('images' in value) && !('error' in value))) &&
+			(!('piecesLeftOut' in value) || value.piecesLeftOut === true) &&
 			(!('canvas' in value) || ('images' in value && canvas(value.canvas))) &&
 			(!('error' in value) || typeof value.error === 'string') &&
 			(!('unavailable' in value) || (value.unavailable === true && 'error' in value && !('images' in value))) &&

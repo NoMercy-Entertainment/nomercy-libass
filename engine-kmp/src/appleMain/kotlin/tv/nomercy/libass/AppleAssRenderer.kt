@@ -73,6 +73,8 @@ internal class AppleAssRenderer(
 
 	override fun selectedFaces(): List<SelectedFace> = scripts.faces
 
+	override fun takePiecesLeftOut(): Boolean = scripts.takePiecesLeftOut()
+
 	private fun receiveFonts() {
 		for (file in scripts.take()) {
 			if (nm_script_font(library, file) == 0) {

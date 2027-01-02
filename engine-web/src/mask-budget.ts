@@ -1,5 +1,5 @@
 import type { EngineContext } from './engine-context.js';
-import type { Command } from './worker/protocol.js';
+import type { Command, Reply } from './worker/protocol.js';
 import type { RenderedFrame } from './contract.js';
 import { nextBoundary } from './frame.js';
 import { ENGINE_DEFAULTS, RendererError } from './options.js';
@@ -58,6 +58,7 @@ export class MaskBudget {
 		const current = () => ctx.token === base.token && ctx.generation === base.generation;
 		const recovered = this.recover(ctx, base, input.force);
 		let retry = false;
+		let told = false;
 
 		while (current()) {
 			const rasterSize = this.raster(input, ctx.limits);
@@ -70,17 +71,15 @@ export class MaskBudget {
 			if (!current())
 				return undefined;
 
+			told = this.tell(ctx, reply, told);
+
+			if (!current())
+				return undefined;
+
 			if (!reply.overBudget)
 				return { reply, rasterSize };
 
 			ctx.collisions = undefined;
-
-			if (!retry) {
-				ctx.handlers.diagnostic.forEach((fn) => fn({ code: 'memory/frame-over-cap' }));
-			}
-
-			if (!current())
-				return undefined;
 
 			if (this.step === 2)
 				return this.stop(ctx);
@@ -91,6 +90,16 @@ export class MaskBudget {
 		}
 
 		return undefined;
+	}
+
+	// Once per picture, whether the masks are over the budget or libass left pieces out.
+	private tell(ctx: EngineContext, reply: Reply, told: boolean): boolean {
+		if (told || !(reply.overBudget || reply.piecesLeftOut))
+			return told;
+
+		ctx.handlers.diagnostic.forEach((fn) => fn({ code: 'memory/frame-over-cap' }));
+
+		return true;
 	}
 
 	private stop(ctx: EngineContext): undefined {

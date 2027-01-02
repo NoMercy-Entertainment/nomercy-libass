@@ -67,6 +67,20 @@ it('reports the face libass picked for a requested family', () => {
 	}]]);
 });
 
+it('remembers once that libass left pieces out, and again for the next picture', () => {
+	const print = nativeLog(recorder().output);
+	const line = '[ass] Frame exceeds the bitmap memory limit';
+
+	print(line);
+
+	expect(print.takePiecesLeftOut()).toBe(true);
+	expect(print.takePiecesLeftOut()).toBe(false);
+
+	print(line);
+
+	expect(print.takePiecesLeftOut()).toBe(true);
+});
+
 it('keeps the startup lines out of the console errors', () => {
 	const { output, print } = recorder();
 

@@ -145,10 +145,15 @@ export class Native {
 				canvas,
 			};
 		} catch {
-			// Preparation is optional. Refuse another allocation for this track.
-			this.dropAhead();
-			this.pressure = true;
+			// Preparation is optional.
+			this.refusePreparation();
 		}
+	}
+
+	// No more prepared pictures, and so no more allocation for them, on this track.
+	refusePreparation(): void {
+		this.dropAhead();
+		this.pressure = true;
 	}
 
 	private current(input: Request, ready: AheadFrame | undefined) {

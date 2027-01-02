@@ -41,6 +41,11 @@ After five seconds at a reduced size the engine can try one step up at a cue bou
 forced redraw. If even the smallest frame exceeds the limit, the engine reports
 `libass:engine/out-of-memory` (7109) and the caller must clear the layer.
 
+libass itself gives one picture at most 384 MiB of bitmaps, per renderer. A piece that does
+not fit is left out; a piece that it clips is hidden rather than drawn unclipped. The engine
+then emits `memory/frame-over-cap`, once for each new picture. This limit alone does not
+retry at a smaller size and does not fail the renderer.
+
 ## A cropped picture
 
 When the player zooms the video and cuts off its edges, `videoRect` is the part on screen.

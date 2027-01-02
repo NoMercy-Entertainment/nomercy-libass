@@ -186,16 +186,29 @@ internal class FrameOutput(
 			if (frame == null || frame === busyFrame) {
 				return missed(token, next, redraw, frame === busyFrame)
 			}
-			if (frame.images.sumOf { it.pixels.size.toLong() } <= budget.limit) {
+			val over = frame.images.sumOf { it.pixels.size.toLong() } > budget.limit
+			notified = tell(over, frame.changed || redraw, notified)
+			if (!over) {
 				previous = time
 				return accepted(token, next, redraw, frame)
 			}
 			previous = null
-			if (!notified) diagnostic("memory/frame-over-cap")
-			notified = true
 			if (!budget.reduce()) throw RendererError(Failure.ENGINE_OUT_OF_MEMORY)
 			setRaster(checkNotNull(budget.raster))
 			redraw = true
 		}
+	}
+
+	// Once per picture. libass warns at every draw, so its cut counts only for a new picture.
+	private fun tell(
+		over: Boolean,
+		newPicture: Boolean,
+		told: Boolean,
+	): Boolean {
+		val leftOut = (native as? ScriptFontRenderer)?.takePiecesLeftOut() == true
+		val cut = over || (leftOut && newPicture)
+		if (told || !cut) return told
+		diagnostic("memory/frame-over-cap")
+		return true
 	}
 }

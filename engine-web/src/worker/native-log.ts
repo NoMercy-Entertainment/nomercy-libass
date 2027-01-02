@@ -25,14 +25,20 @@ function selectedFace(message: string): SelectedFace | undefined {
 	};
 }
 
+// Printed by native/patches/libass/frame-memory.patch.
+const frameOverLimit = 'Frame exceeds the bitmap memory limit';
+
 // libass repeats its font search for every frame it draws, so a problem is reported once.
 export function nativeLog(output: Output, found?: (missing: MissingCharacter) => void,
 	chose?: (face: SelectedFace) => void) {
 	const reported = new Set<string>();
+	let piecesLeftOut = false;
 
 	const print = (line: string) => {
 		const message = line.replace(/^\[ass\] /u, '');
 		const face = selectedFace(message);
+
+		piecesLeftOut ||= message === frameOverLimit;
 
 		if (face) {
 			chose?.(face);
@@ -60,6 +66,17 @@ export function nativeLog(output: Output, found?: (missing: MissingCharacter) =>
 		}
 	};
 
+	const takePiecesLeftOut = () => {
+		const left = piecesLeftOut;
+
+		piecesLeftOut = false;
+
+		return left;
+	};
+
 	// A new font may hold a letter that was missing, so the next report counts again.
-	return Object.assign(print, { fontsChanged: () => reported.clear() });
+	return Object.assign(print, {
+		fontsChanged: () => reported.clear(),
+		takePiecesLeftOut,
+	});
 }

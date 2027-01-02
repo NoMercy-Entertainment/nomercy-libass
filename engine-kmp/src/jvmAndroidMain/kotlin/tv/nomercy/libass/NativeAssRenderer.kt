@@ -52,6 +52,8 @@ internal class NativeAssRenderer(
 
 	override fun selectedFaces(): List<SelectedFace> = session.scripts.faces
 
+	override fun takePiecesLeftOut(): Boolean = session.scripts.takePiecesLeftOut()
+
 	override fun addFont(
 		name: String,
 		data: ByteArray,
