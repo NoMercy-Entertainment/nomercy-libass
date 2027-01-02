@@ -7,6 +7,7 @@ export type Chunk = {
 	stem: string;
 	gpu: boolean;
 	canvas: boolean;
+	tolerance: number;
 	surface: Surface;
 };
 
@@ -127,9 +128,7 @@ export async function compare(chunk: Chunk, overlay: MaskCompositor | undefined)
 
 		maximum = Math.max(delta, maximum);
 
-		if (delta > (chunk.canvas
-			? 0
-			: 1)) {
+		if (delta > chunk.tolerance) {
 			failures++;
 		}
 	}

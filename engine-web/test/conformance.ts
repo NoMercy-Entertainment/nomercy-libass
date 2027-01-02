@@ -93,6 +93,10 @@ async function comparisons() {
 
 const canvas = process.env.CANVAS === '1';
 const gpu = process.env.GPU === '1';
+// WebGL and libmpv each round a blend their own way, so they may be one step off.
+const tolerance = canvas && !process.env.REFERENCE_FRAMES
+	? 0
+	: 1;
 
 if (canvas && gpu)
 	throw Error('Run CANVAS=1 and GPU=1 separately');
@@ -185,6 +189,7 @@ try {
 			stem,
 			gpu,
 			canvas,
+			tolerance,
 			surface: { ...surface, sourceVideo },
 		});
 		const expected = baseline.trim().split(/\r?\n/u);
