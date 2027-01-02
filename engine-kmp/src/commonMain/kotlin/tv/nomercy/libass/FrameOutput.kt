@@ -13,6 +13,7 @@ import tv.nomercy.libass.AssRenderer
 import tv.nomercy.libass.busyFrame
 
 private const val MILLIS_PER_SECOND = 1000
+private const val OVER_CAP = "memory/frame-over-cap"
 
 internal class FrameOutput(
 	private val native: AssRenderer,
@@ -35,6 +36,10 @@ internal class FrameOutput(
 	private var previousBoundary: Long? = null
 	private var targetFps: Double? = null
 	val fontPosition = FontPosition(limits)
+
+	init {
+		(native as? ScriptFontRenderer)?.reportCuts { diagnostic(OVER_CAP) }
+	}
 
 	fun invalidate() {
 		generation++
@@ -208,7 +213,7 @@ internal class FrameOutput(
 		val leftOut = (native as? ScriptFontRenderer)?.takePiecesLeftOut() == true
 		val cut = over || (leftOut && newPicture)
 		if (told || !cut) return told
-		diagnostic("memory/frame-over-cap")
+		diagnostic(OVER_CAP)
 		return true
 	}
 }

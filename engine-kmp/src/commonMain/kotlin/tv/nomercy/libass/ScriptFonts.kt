@@ -29,6 +29,9 @@ internal interface ScriptFontRenderer {
 
 	// True once after libass left pieces out of a picture.
 	fun takePiecesLeftOut(): Boolean
+
+	// For pictures that reach the screen without passing FrameOutput.
+	fun reportCuts(listener: () -> Unit) = Unit
 }
 
 private class Block(
@@ -201,6 +204,14 @@ internal class ScriptFonts {
 	private var piecesLeftOut = false
 
 	fun takePiecesLeftOut(): Boolean = piecesLeftOut.also { piecesLeftOut = false }
+
+	@kotlin.concurrent.Volatile
+	var onCutShown: (() -> Unit)? = null
+
+	// Call when a new picture is up on a path that does not pass FrameOutput.
+	fun pictureShown() {
+		if (takePiecesLeftOut()) onCutShown?.invoke()
+	}
 
 	fun hear(message: String) {
 		if (message == FRAME_OVER_LIMIT) piecesLeftOut = true

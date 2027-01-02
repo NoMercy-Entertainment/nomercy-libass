@@ -45,6 +45,7 @@ libass itself gives one picture at most 384 MiB of bitmaps, per renderer. A piec
 not fit is left out; a piece that it clips is hidden rather than drawn unclipped. The engine
 then emits `memory/frame-over-cap`, once for each new picture. This limit alone does not
 retry at a smaller size and does not fail the renderer.
+On Android's direct surface, the diagnostic arrives on the drawing thread.
 
 ## A cropped picture
 

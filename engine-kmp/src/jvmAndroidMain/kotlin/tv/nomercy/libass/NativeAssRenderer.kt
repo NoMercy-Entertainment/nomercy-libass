@@ -54,6 +54,10 @@ internal class NativeAssRenderer(
 
 	override fun takePiecesLeftOut(): Boolean = session.scripts.takePiecesLeftOut()
 
+	override fun reportCuts(listener: () -> Unit) {
+		session.scripts.onCutShown = listener
+	}
+
 	override fun addFont(
 		name: String,
 		data: ByteArray,
@@ -203,7 +207,10 @@ internal class NativeAssRenderer(
 		id: Any,
 		ms: Long,
 		changed: Boolean,
-	) = session.pressure.replayed(id, ms, changed)
+	) {
+		session.pressure.replayed(id, ms, changed)
+		if (changed) session.scripts.pictureShown()
+	}
 
 	internal fun shouldStartAhead(
 		id: Any,
@@ -225,7 +232,24 @@ internal class NativeAssRenderer(
 		queue: MaskReadAhead? = null,
 		repaint: Boolean = false,
 		replace: (Long) -> Unit,
-	): Boolean = direct.draw(id, ms, cache, replaceGroups, queue, repaint, replace)
+	): Boolean {
+		var shown = false
+		// A null stays null: the drawer groups only when there is somewhere to send groups.
+		val groups =
+			replaceGroups?.let { send ->
+				{ heads: LongArray ->
+					shown = true
+					send(heads)
+				}
+			}
+		val drawn =
+			direct.draw(id, ms, cache, groups, queue, repaint) { address ->
+				shown = true
+				replace(address)
+			}
+		if (shown) session.scripts.pictureShown()
+		return drawn
+	}
 
 	override fun release(): Unit =
 		locked {

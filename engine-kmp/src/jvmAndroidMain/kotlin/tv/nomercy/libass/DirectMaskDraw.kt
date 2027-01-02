@@ -185,7 +185,8 @@ internal class DirectMaskDraw(
 		val expand = session.pressure.observe(monitor, ms, elapsed, changed[0] != 0)
 		val ahead = session.comparisonAhead || session.restoredStill
 		val force = !same || ahead
-		if (force || changed[0] != 0) replace(Pointer.nativeValue(head))
+		// A draw that stays off screen must not leave its cut for the next picture.
+		if (force || changed[0] != 0) replace(Pointer.nativeValue(head)) else session.scripts.takePiecesLeftOut()
 		session.restoredStill = false
 		session.comparisonAhead = false
 		return expand

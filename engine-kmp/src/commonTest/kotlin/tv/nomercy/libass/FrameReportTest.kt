@@ -34,6 +34,16 @@ private class CutFrames(
 	override fun selectedFaces(): List<SelectedFace> = emptyList()
 
 	override fun takePiecesLeftOut(): Boolean = scripts.takePiecesLeftOut()
+
+	override fun reportCuts(listener: () -> Unit) {
+		scripts.onCutShown = listener
+	}
+
+	// The direct surface draws without FrameOutput and only says that a new picture is up.
+	fun showDirectly(cut: Boolean) {
+		if (cut) scripts.hear(LEFT_OUT)
+		scripts.pictureShown()
+	}
 }
 
 class FrameReportTest {
@@ -60,6 +70,17 @@ class FrameReportTest {
 		output.render(1, model, time)
 		native.changed = false
 		output.render(1, model, time.copy(mediaTimeMs = 1999))
+
+		assertEquals(listOf("memory/frame-over-cap"), notices)
+	}
+
+	@Test
+	fun reportsACutPictureOfTheDirectSurfaceOnce() {
+		val notices = mutableListOf<String>()
+		val native = CutFrames()
+		FrameOutput(native, { throw it }, { notices.add(it) })
+		native.showDirectly(cut = true)
+		native.showDirectly(cut = false)
 
 		assertEquals(listOf("memory/frame-over-cap"), notices)
 	}
